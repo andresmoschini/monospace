@@ -6,7 +6,7 @@
     "schedule:weekly",
     "helpers:pinGitHubActionDigests"
   ],
-  "enabledManagers": ["cargo", "npm", "github-actions", "nvm"],
+  "enabledManagers": ["cargo", "rust-toolchain", "npm", "github-actions", "nvm"],
   "minimumReleaseAge": "7 days",
   "packageRules": [
     {
@@ -19,6 +19,12 @@
       "matchUpdateTypes": ["minor"],
       "matchCurrentVersion": ">=1.0.0",
       "automerge": true
+    },
+    {
+      "description": "Limit Node.js updates to LTS releases",
+      "matchDatasources": ["node-version"],
+      "versioning": "node",
+      "ignoreUnstable": true
     },
     {
       "description": "Group npm tooling updates",
