@@ -29,7 +29,7 @@ fn run(args: &[&str]) -> Output {
 }
 
 /// The failure the binary reported, with its prefix and both terminals back.
-fn reported(output: &Output) -> String {
+fn reported(output: Output) -> String {
     assert!(
         !output.status.success(),
         "the application succeeded on a path it cannot read"
@@ -40,7 +40,7 @@ fn reported(output: &Output) -> String {
         String::from_utf8_lossy(&output.stdout)
     );
 
-    String::from_utf8_lossy(&output.stderr).into_owned()
+    String::from_utf8_lossy_owned(output.stderr)
 }
 
 #[test]
@@ -51,7 +51,7 @@ fn a_path_that_cannot_be_read_is_reported() {
     ));
     let named = path.to_str().expect("the temp path is UTF-8");
 
-    let stderr = reported(&run(&[named]));
+    let stderr = reported(run(&[named]));
 
     assert!(
         stderr.starts_with("monospace: "),
@@ -68,7 +68,7 @@ fn a_path_that_is_not_a_description_is_reported() {
     let path = write_description("not-a-description", "{ this is not JSON }");
     let named = path.to_str().expect("the temp path is UTF-8");
 
-    let stderr = reported(&run(&[named]));
+    let stderr = reported(run(&[named]));
 
     assert!(
         stderr.starts_with("monospace: "),

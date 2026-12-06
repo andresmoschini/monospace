@@ -406,7 +406,7 @@ mod tests {
 
     #[test]
     fn pending_lines_finds_nothing_in_an_agreed_spec() {
-        assert!(pending_lines(&spec(true)).is_empty());
+        assert_eq!(pending_lines(&spec(true)), Vec::new());
     }
 
     #[test]

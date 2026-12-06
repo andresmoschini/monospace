@@ -66,15 +66,13 @@ impl TextEditorState {
     /// **The wrap is `Word(1)` and not the framework's default.** `TextWrap::Shift` means no
     /// wrapping at all, which is not what D6 of #304 asks for.
     pub(crate) fn new(id: ShapeId, text: Option<&Text>) -> Self {
-        let seed = text
-            .map(|text| {
-                text.lines()
-                    .iter()
-                    .map(|line| line.iter().map(Glyph::as_str).collect::<String>())
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .unwrap_or_default();
+        let seed = text.map_or_default(|text| {
+            text.lines()
+                .iter()
+                .map(|line| line.iter().map(Glyph::as_str).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
 
         let mut state = Self {
             id,

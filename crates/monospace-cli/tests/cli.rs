@@ -511,7 +511,7 @@ fn picture_of_a_connector_hanging_from(label: &str, at: &str) -> String {
     ]);
     assert!(output.status.success(), "exited with {}", output.status);
     assert!(output.stderr.is_empty(), "wrote to stderr");
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    String::from_utf8_lossy_owned(output.stdout)
 }
 
 /// A file may name a side of another figure and an offset, and the picture it draws is the
@@ -624,7 +624,7 @@ fn a_file_naming_a_shape_it_does_not_hold_draws_the_box_and_no_connector_and_suc
         ]);
         assert!(output.status.success(), "exited with {}", output.status);
         assert!(output.stderr.is_empty(), "wrote to stderr");
-        String::from_utf8_lossy(&output.stdout).into_owned()
+        String::from_utf8_lossy_owned(output.stdout)
     };
 
     assert_eq!(
