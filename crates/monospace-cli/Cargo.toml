@@ -23,10 +23,10 @@ monospace-glyph-sets.workspace = true
 
 [dev-dependencies]
 # The characterization in `src/sweep.rs`, at the same version the other two crates pin for theirs.
-insta = "=1.48.0"
+insta = "=1.49.0"
 # Only the tests build and rewrite JSON by hand (`serde_json::json!`), to vary one field of the
 # shipped description. Production code reaches JSON through `monospace-description` alone.
-serde_json = "=1.0.151"
+serde_json = "=1.0.154"
 
 [lints]
 workspace = true
