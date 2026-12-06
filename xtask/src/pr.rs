@@ -589,13 +589,13 @@ mod tests {
                     None.\n\
                     \n\
                     Closes #34\n";
-        assert!(empty_sections(body).is_empty());
+        assert_eq!(empty_sections(body), Vec::<String>::new());
     }
 
     #[test]
     fn text_after_a_comment_on_the_same_line_is_content() {
         let body = "## What changes\n<!-- prompt --> It changes this.\n";
-        assert!(empty_sections(body).is_empty());
+        assert_eq!(empty_sections(body), Vec::<String>::new());
     }
 
     /// A body with no `## ` heading at all has nothing that could have been filled in, and used to
@@ -660,7 +660,7 @@ mod tests {
                     ## Why now\n\
                     \n\
                     None.\n";
-        assert!(empty_sections(body).is_empty());
+        assert_eq!(empty_sections(body), Vec::<String>::new());
     }
 
     /// A longer fence closes only on a fence at least as long, which is the rule that keeps a
