@@ -28,8 +28,8 @@ cargo xtask setup        # runs npm ci
 ```
 
 The first downloads a toolchain even if you already have the same version under a different name,
-because rustup treats `stable` and `1.98.1` as different installations. The second takes about half
-a minute the first time.
+because rustup treats `stable` and the pinned version in `rust-toolchain.toml` as different
+installations. The second takes about half a minute the first time.
 
 There is no third step for the hooks: a session installs them, whichever harness it is — a Claude
 Code session through the `SessionStart` entry in `.claude/settings.json`, an Antigravity session
