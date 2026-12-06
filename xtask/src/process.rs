@@ -118,7 +118,7 @@ pub(crate) fn capture_untrimmed(
         .map_err(|error| format!("xtask: could not run `{program}`: {error}"))?;
 
     if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+        Ok(String::from_utf8_lossy_owned(output.stdout))
     } else {
         Err(format!(
             "xtask: `{program} {}` failed: {}",

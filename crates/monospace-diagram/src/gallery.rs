@@ -228,15 +228,13 @@ fn surface(buffer: &Buffer, size: Size) -> String {
         }
     }
 
-    let widths: Vec<usize> = (0..COLUMNS.len())
-        .map(|column| {
-            rows.iter()
-                .map(|row| row[column].chars().count())
-                .chain(std::iter::once(COLUMNS[column].len()))
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
+    let widths = Vec::from_fn(COLUMNS.len(), |column| {
+        rows.iter()
+            .map(|row| row[column].chars().count())
+            .chain(std::iter::once(COLUMNS[column].len()))
+            .max()
+            .unwrap_or(0)
+    });
 
     let line = |cells: &[String]| {
         let padded: Vec<String> = cells
