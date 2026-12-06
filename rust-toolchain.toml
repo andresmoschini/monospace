@@ -4,7 +4,7 @@
 #
 # The rule this serves is in AGENTS.md, under The rules, and where they live.
 [toolchain]
-channel = "1.98.1"
+channel = "1.100.1"
 profile = "minimal"
 components = ["rustfmt", "clippy", "rust-src"]
 targets = ["wasm32-unknown-unknown"]
