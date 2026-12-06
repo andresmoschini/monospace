@@ -26,7 +26,7 @@ monospace-glyph-sets.workspace = true
 insta = "=1.49.0"
 # Only the tests build and rewrite JSON by hand (`serde_json::json!`), to vary one field of the
 # shipped description. Production code reaches JSON through `monospace-description` alone.
-serde_json = "=1.0.154"
+serde_json = "=1.0.156"
 
 [lints]
 workspace = true
