@@ -16,6 +16,7 @@ insta
 ISIG
 keymap
 kofi
+lastmod
 lightbox
 Moschini
 msvc
@@ -31,6 +32,7 @@ ratatui
 rpds
 RUSTFLAGS
 safecrlf
+scriptable
 speckit
 statusline
 stdlib

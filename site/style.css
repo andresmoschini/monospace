@@ -415,6 +415,30 @@ samp {
   gap: 1rem;
 }
 
+/* The connector demo below the call to action, so the routing is above the fold. */
+.hero-demo {
+  max-width: 40rem;
+  margin: 2.5rem auto 0;
+  padding: 0;
+}
+
+.hero-demo img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+}
+
+.hero-demo figcaption {
+  margin-top: 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;
