@@ -60,5 +60,18 @@ ratatui-widgets = "=0.3.2"
 # The pictures of the screen are snapshots, and this is what writes them.
 insta = "=1.49.0"
 
+# `cargo binstall monospace` downloads the archive `release.yml` already attaches instead of
+# compiling the crate. The names below mirror that workflow: `monospace-v<version>-<target>` is both
+# the archive's stem and its top-level directory, five targets are built, and only Windows is a zip.
+# A change to the archive naming there has to be made here as well. The metadata ships with the
+# crate, so it takes effect from the first version published after it was added.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }{ archive-suffix }"
+bin-dir = "{ name }-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
+
 [lints]
 workspace = true
