@@ -88,6 +88,32 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Verify every archive and its checksum arrived
+        shell: bash
+        run: |
+          cd dist
+          for target in \
+            x86_64-unknown-linux-gnu \
+            aarch64-unknown-linux-gnu \
+            x86_64-apple-darwin \
+            aarch64-apple-darwin \
+            x86_64-pc-windows-msvc; do
+            case "$target" in
+              *windows*) extension=zip ;;
+              *) extension=tar.gz ;;
+            esac
+            archive="monospace-${GITHUB_REF_NAME}-${target}.${extension}"
+            if [ ! -f "$archive" ]; then
+              echo "missing $archive" >&2
+              exit 1
+            fi
+            if [ ! -f "$archive.sha256" ]; then
+              echo "missing checksum for $archive" >&2
+              exit 1
+            fi
+          done
+          sha256sum -c ./*.sha256
+
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}

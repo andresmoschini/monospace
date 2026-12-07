@@ -48,6 +48,13 @@ The application is the [`monospace`](https://crates.io/crates/monospace) crate o
 cargo install monospace
 ```
 
+With [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall), the same crate installs from
+the pre-built archive instead of compiling:
+
+```sh
+cargo binstall monospace
+```
+
 The libraries it is built from are published beside it, under the same version:
 [`monospace-core`](https://crates.io/crates/monospace-core),
 [`monospace-diagram`](https://crates.io/crates/monospace-diagram),
