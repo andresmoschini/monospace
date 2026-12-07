@@ -187,8 +187,10 @@ The stroke names the renderer ships are `ascii`, `light`, `double`, `heavy`, `li
 box, a line, a connector and the junctions where they meet.
 
 The symbol styles are `solid`, `outline`, `solid-pointer`, `small-solid`, `small-outline`, `arrow`
-and `ascii`. The four pointer styles answer only the four directions, so a destination that should
-carry a diamond or a circle wants `solid` or `outline`.
+and `ascii`. A `symbol` terminal draws the head for the direction the endpoint leaves in, so the
+style chooses its look and not its shape; there is no field that picks a diamond or a circle for a
+connector head. The four pointer styles answer only the four directions, and a style that does not
+answer a pair draws a space.
 
 An unknown stroke or style is not refused: the cells it would draw come out blank. Check the
 spelling against those two lists before looking for a bug in the geometry.

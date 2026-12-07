@@ -26,5 +26,5 @@ special viewer. It targets Linux, macOS and Windows.
 
 ## Optional
 
-- [Portable skill](https://github.com/andresmoschini/monospace/blob/main/skills/monospace/SKILL.md): an agent-facing guide to drawing with `monospace-cli`
+- [Portable skill](https://github.com/andresmoschini/monospace/blob/main/skills/monospace-diagrams/SKILL.md): an agent-facing guide to drawing with `monospace-cli`
 - [Contributing](https://github.com/andresmoschini/monospace/blob/main/CONTRIBUTING.md): the process, the commands and the quality gate

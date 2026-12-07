@@ -19,7 +19,8 @@ downloads.
 ![Monospace routing connectors between two boxes in the terminal](site/assets/demo-connectors.gif)
 
 ```sh
-cargo install monospace
+cargo install monospace        # compile from source
+cargo binstall monospace       # or download the pre-built archive
 ```
 
 Pre-built binaries for Linux, macOS and Windows are on the
@@ -114,8 +115,8 @@ Ask for a description rather than for ASCII art:
 
 The full format, the connector endpoints and the mistakes worth checking are in
 [docs/ai-agents.md](docs/ai-agents.md). The repository also ships [`llms.txt`](llms.txt) for an
-agent that reads a single index, and a portable [`SKILL.md`](skills/monospace/SKILL.md) for an agent
-that supports skills.
+agent that reads a single index, and a portable [`SKILL.md`](skills/monospace-diagrams/SKILL.md) for
+an agent that supports skills.
 
 ## Why this project exists
 
@@ -264,33 +265,33 @@ prints every style the catalog holds and the seven symbols each draws, which is
 
 ### Layout
 
-| Path                           | What it is                                                                               |
-| ------------------------------ | ---------------------------------------------------------------------------------------- |
-| `crates/monospace-core`        | The library. All domain logic lives here, and nothing else.                              |
-| `crates/monospace-diagram`     | The model: a diagram as an ordered set of shapes, drawable.                              |
-| `crates/monospace-editing`     | A diagram being edited, and the steps behind and ahead of it.                            |
-| `crates/monospace-glyph-sets`  | The glyph tables the core does not ship as built-in data.                                |
-| `crates/monospace-description` | The JSON file format, read into a `Diagram`.                                             |
-| `crates/monospace-cli`         | The command-line application. Holds no logic of its own.                                 |
-| `crates/monospace`             | The interactive application: the frame, the menu, the diagram and the way out.           |
-| `xtask/`                       | Repository automation. `cargo xtask check` is the gate.                                  |
-| `site/`                        | The static landing page published to GitHub Pages. See [site/README.md](site/README.md). |
-| `docs/ai-agents.md`            | Driving `monospace-cli` from an agent: the format, the windows and the errors.           |
-| `llms.txt`                     | A single index of the project for tools that read one.                                   |
-| `skills/monospace/SKILL.md`    | A portable skill that teaches an agent to draw with `monospace-cli`.                     |
-| `docs/model.md`                | The domain's design, its provenance, and its open questions.                             |
-| `docs/diagram-model.md`        | The diagram model's rules: shapes, order, positions.                                     |
-| `docs/diagram-demo.md`         | What a diagram can draw, every picture generated from its description.                   |
-| `docs/editing-model.md`        | The editing layer above it: commands, steps, giving back.                                |
-| `docs/application-model.md`    | The layer above that one: the frame, the state, the actions.                             |
-| `docs/connector-editing.md`    | The non-binding direction for editing connectors and their terminals.                    |
-| `docs/contextual-ui.md`        | The non-binding direction for the contextual bar and its workflows.                      |
-| `docs/glyph-sets.md`           | The glyph tables and how they degrade.                                                   |
-| `docs/symbols.md`              | The seven symbols, the styles that draw them, and the sheet.                             |
-| `docs/tui-conventions.md`      | A survey of terminal interface conventions. Decides nothing.                             |
-| `docs/memory-cost.md`          | What a diagram and a session cost, measured. Decides nothing.                            |
-| `docs/workflow.md`             | Why the process works the way it does, written at length.                                |
-| `specs/`                       | One spec per change that had a decision to agree first.                                  |
+| Path                                 | What it is                                                                               |
+| ------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `crates/monospace-core`              | The library. All domain logic lives here, and nothing else.                              |
+| `crates/monospace-diagram`           | The model: a diagram as an ordered set of shapes, drawable.                              |
+| `crates/monospace-editing`           | A diagram being edited, and the steps behind and ahead of it.                            |
+| `crates/monospace-glyph-sets`        | The glyph tables the core does not ship as built-in data.                                |
+| `crates/monospace-description`       | The JSON file format, read into a `Diagram`.                                             |
+| `crates/monospace-cli`               | The command-line application. Holds no logic of its own.                                 |
+| `crates/monospace`                   | The interactive application: the frame, the menu, the diagram and the way out.           |
+| `xtask/`                             | Repository automation. `cargo xtask check` is the gate.                                  |
+| `site/`                              | The static landing page published to GitHub Pages. See [site/README.md](site/README.md). |
+| `docs/ai-agents.md`                  | Driving `monospace-cli` from an agent: the format, the windows and the errors.           |
+| `llms.txt`                           | A single index of the project for tools that read one.                                   |
+| `skills/monospace-diagrams/SKILL.md` | A portable skill that teaches an agent to draw with `monospace-cli`.                     |
+| `docs/model.md`                      | The domain's design, its provenance, and its open questions.                             |
+| `docs/diagram-model.md`              | The diagram model's rules: shapes, order, positions.                                     |
+| `docs/diagram-demo.md`               | What a diagram can draw, every picture generated from its description.                   |
+| `docs/editing-model.md`              | The editing layer above it: commands, steps, giving back.                                |
+| `docs/application-model.md`          | The layer above that one: the frame, the state, the actions.                             |
+| `docs/connector-editing.md`          | The non-binding direction for editing connectors and their terminals.                    |
+| `docs/contextual-ui.md`              | The non-binding direction for the contextual bar and its workflows.                      |
+| `docs/glyph-sets.md`                 | The glyph tables and how they degrade.                                                   |
+| `docs/symbols.md`                    | The seven symbols, the styles that draw them, and the sheet.                             |
+| `docs/tui-conventions.md`            | A survey of terminal interface conventions. Decides nothing.                             |
+| `docs/memory-cost.md`                | What a diagram and a session cost, measured. Decides nothing.                            |
+| `docs/workflow.md`                   | Why the process works the way it does, written at length.                                |
+| `specs/`                             | One spec per change that had a decision to agree first.                                  |
 
 ## Guiding principles
 

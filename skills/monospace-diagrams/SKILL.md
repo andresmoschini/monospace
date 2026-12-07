@@ -43,7 +43,7 @@ The envelope has two required fields. `next_id` is a nonzero ordinal greater tha
 
 ```json
 {
-  "next_id": 3,
+  "next_id": 4,
   "shapes": [
     {
       "kind": "box",
@@ -60,6 +60,19 @@ The envelope has two required fields. `next_id` is a nonzero ordinal greater tha
       "size": { "width": 14, "height": 3 },
       "stroke": "light",
       "text": "API"
+    },
+    {
+      "kind": "connector",
+      "id": 3,
+      "from": {
+        "at": { "kind": "reference", "shape": 1, "anchor": "right" },
+        "terminal": { "kind": "arm" }
+      },
+      "to": {
+        "at": { "kind": "reference", "shape": 2, "anchor": "left" },
+        "terminal": { "kind": "symbol", "style": "solid" }
+      },
+      "stroke": "light"
     }
   ]
 }
