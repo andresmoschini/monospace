@@ -165,7 +165,7 @@ commands that shape can take.
 
 Behind that, and all of it enforced rather than merely intended:
 
-- **162** tests in `monospace-core`, **1068** across the workspace.
+- **162** tests in `monospace-core`, **1073** across the workspace.
 - **1856** renderings across 8 snapshots, pinning every arrangement of the connector's route — a
   range too wide to assert by hand, so a change to it is **reported** rather than reviewed: how many
   cases moved, in which families, and three examples with before and after.
