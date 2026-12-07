@@ -151,16 +151,27 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: tap/.nvmrc
+          cache: npm
+          cache-dependency-path: tap/package-lock.json
 
       - name: Update the tap manifests
         shell: bash
         run: tap/scripts/update-monospace.sh "${GITHUB_REF_NAME}" dist
 
-      # A check before the push, so a release fails rather than publishing a formula whose asset
-      # or checksum is not on the release page.
-      - name: Check the updated manifests against the release
+      - name: Install the tools the tap's gate runs
         shell: bash
-        run: node tap/tools/gate.mjs check --online manifests
+        env:
+          # The editorconfig-checker wrapper reads this to lift the release API rate limit.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tap/scripts/setup-gate.sh
+
+      # The whole gate, not only the manifests: the tap's CI runs it on every push, so a subset
+      # here means the first run against the new version happens after the commit, on main. This
+      # way a release fails before it writes, and a re-run after the fix pushes.
+      - name: Check the updated tap against the release
+        shell: bash
+        working-directory: tap
+        run: node tools/gate.mjs check --online
 
       - name: Commit and push the tap
         shell: bash
