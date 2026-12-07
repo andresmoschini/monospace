@@ -124,6 +124,58 @@ jobs:
             --generate-notes \
             --verify-tag
 
+  # The tap is a separate public repository, so it gets its own job, its own checkout and its own
+  # token: a fine-grained PAT scoped to andresmoschini/homebrew-tap with Contents: Read and write,
+  # set here as HOMEBREW_TAP_TOKEN. A separate job keeps a tap failure from withholding the
+  # crates.io publication and lets the job be re-run on its own; `crates-io` needs only `publish`.
+  tap:
+    name: Update the Homebrew and Scoop tap
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Check out the Homebrew and Scoop tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: andresmoschini/homebrew-tap
+          path: tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
+      - name: Install the Node version the tap uses
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: tap/.nvmrc
+
+      - name: Update the tap manifests
+        shell: bash
+        run: tap/scripts/update-monospace.sh "${GITHUB_REF_NAME}" dist
+
+      # A check before the push, so a release fails rather than publishing a formula whose asset
+      # or checksum is not on the release page.
+      - name: Check the updated manifests against the release
+        shell: bash
+        run: node tap/tools/gate.mjs check --online manifests
+
+      - name: Commit and push the tap
+        shell: bash
+        working-directory: tap
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/monospace.rb bucket/monospace.json
+          if git diff --cached --quiet; then
+            echo "The tap is already at ${GITHUB_REF_NAME}; nothing to commit."
+            exit 0
+          fi
+          git commit -m "monospace ${GITHUB_REF_NAME}"
+          git push origin HEAD:main
+
   # Publishes every crate of the workspace to crates.io, in dependency order, once the binaries are
   # on the Releases page. `xtask` is left out by its own `publish = false`. The token is the
   # repository secret CARGO_REGISTRY_TOKEN, scoped on crates.io to publish-update for these crates.

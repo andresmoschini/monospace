@@ -622,6 +622,119 @@
           </p>
 
           <div class="download-grid">
+            <!-- Homebrew Card -->
+            <div class="download-card">
+              <div class="download-card-top">
+                <div class="download-platform-header">
+                  <span class="download-platform-name">Homebrew</span>
+                  <span class="badge badge-active">macOS and Linux</span>
+                </div>
+                <span class="download-meta">Homebrew formula</span>
+              </div>
+              <div class="download-card-body">
+                Installs the pre-built binary from the tap, and upgrades it with
+                <code>brew upgrade</code>.
+                <div class="terminal-code-block">
+                  <code>brew install andresmoschini/tap/monospace</code>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    data-copy="brew install andresmoschini/tap/monospace"
+                    title="Copy to clipboard"
+                    aria-label="Copy brew install command"
+                  >
+                    Copy
+                  </button>
+                </div>
+              </div>
+              <div class="download-card-bottom">
+                <a
+                  href="https://github.com/andresmoschini/homebrew-tap"
+                  class="btn btn-secondary"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >View the tap</a
+                >
+              </div>
+            </div>
+
+            <!-- Scoop Card -->
+            <div class="download-card">
+              <div class="download-card-top">
+                <div class="download-platform-header">
+                  <span class="download-platform-name">Scoop</span>
+                  <span class="badge badge-active">Windows</span>
+                </div>
+                <span class="download-meta">Scoop manifest</span>
+              </div>
+              <div class="download-card-body">
+                Add the bucket once with
+                <code
+                  >scoop bucket add andresmoschini
+                  https://github.com/andresmoschini/homebrew-tap</code
+                >, then install the same release.
+                <div class="terminal-code-block">
+                  <code>scoop install andresmoschini/monospace</code>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    data-copy="scoop install andresmoschini/monospace"
+                    title="Copy to clipboard"
+                    aria-label="Copy scoop install command"
+                  >
+                    Copy
+                  </button>
+                </div>
+              </div>
+              <div class="download-card-bottom">
+                <a
+                  href="https://github.com/andresmoschini/homebrew-tap"
+                  class="btn btn-secondary"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >View the bucket</a
+                >
+              </div>
+            </div>
+
+            <!-- Crates.io Card -->
+            <div id="crates-io" class="download-card download-card-featured">
+              <div class="download-card-top">
+                <div class="download-platform-header">
+                  <span class="download-platform-name">crates.io</span>
+                  <span class="badge badge-active" data-config="crates-status"
+                    >Available on crates.io</span
+                  >
+                </div>
+                <span class="download-meta">Cargo package</span>
+              </div>
+              <div class="download-card-body">
+                Compile and install locally with Rust toolchain:
+                <div class="terminal-code-block">
+                  <code>cargo install monospace</code>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    data-copy="cargo install monospace"
+                    title="Copy to clipboard"
+                    aria-label="Copy cargo install command"
+                  >
+                    Copy
+                  </button>
+                </div>
+              </div>
+              <div class="download-card-bottom">
+                <a
+                  href="https://crates.io/crates/monospace"
+                  class="btn btn-primary"
+                  data-config="crates-link"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >View on crates.io</a
+                >
+              </div>
+            </div>
+
             <!-- Windows Card -->
             <div class="download-card">
               <div class="download-card-top">
@@ -699,44 +812,6 @@
                   class="btn btn-secondary"
                   data-download-platform="linux-arm64"
                   >Download for ARM64</a
-                >
-              </div>
-            </div>
-
-            <!-- Crates.io Card -->
-            <div id="crates-io" class="download-card download-card-featured">
-              <div class="download-card-top">
-                <div class="download-platform-header">
-                  <span class="download-platform-name">crates.io</span>
-                  <span class="badge badge-active" data-config="crates-status"
-                    >Available on crates.io</span
-                  >
-                </div>
-                <span class="download-meta">Cargo package</span>
-              </div>
-              <div class="download-card-body">
-                Compile and install locally with Rust toolchain:
-                <div class="terminal-code-block">
-                  <code>cargo install monospace</code>
-                  <button
-                    type="button"
-                    class="copy-btn"
-                    data-copy="cargo install monospace"
-                    title="Copy to clipboard"
-                    aria-label="Copy cargo install command"
-                  >
-                    Copy
-                  </button>
-                </div>
-              </div>
-              <div class="download-card-bottom">
-                <a
-                  href="https://crates.io/crates/monospace"
-                  class="btn btn-primary"
-                  data-config="crates-link"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  >View on crates.io</a
                 >
               </div>
             </div>
