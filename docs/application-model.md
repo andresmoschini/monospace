@@ -126,18 +126,18 @@ before `[d] Duplicate · [Del] Delete · [Esc] Deselect`.
 and the chrome's own.** The session is what the person is working on, the drawing is what the last
 frame put on the screen, the origin is where in the plane that drawing was seen from, the selection
 is the shape that drawing answered with, and the chrome's own is what the widgets of the screen hold
-between frames — which label of the bar is selected, whether a drop-down is open, which of the two
-leaves holds the keyboard, and what the message dialog, the open dialog, the save dialog, the export
-dialog, and the text editor hold (`MsgDialogState`, `OpenDialogState`, `SaveDialogState`,
-`ExportDialogState`, and `TextEditorState`). **Each of the five is an `Overlay` of its own state**:
-down, or up over the state of the widget inside it, so an overlay that is down holds no buffer, no
-field and no box. Opening the text editor selects all the text of the box. They are one thing
-because they change together: a frame that changes one of them changes the others. Replacing the
-session on `New`, `OpenFile` or `OpenDemo` resets the state as a fresh startup does: the diagram is
-drawn at `(0, 0)`, nothing is selected, the undo and redo history is empty, and the dialogs are
-down. Saving via `SaveFile` writes the description to disk and exporting via `ExportTextFile`
-renders the diagram over its footprint to plain text; both leave the session, its selection, and its
-history untouched.
+between frames — which label of the bar is selected, whether the bar holds the keyboard with its
+drop-down open (one coupled state, [#416](https://github.com/andresmoschini/monospace/issues/416)),
+and what the message dialog, the open dialog, the save dialog, the export dialog, and the text
+editor hold (`MsgDialogState`, `OpenDialogState`, `SaveDialogState`, `ExportDialogState`, and
+`TextEditorState`). **Each of the five is an `Overlay` of its own state**: down, or up over the
+state of the widget inside it, so an overlay that is down holds no buffer, no field and no box.
+Opening the text editor selects all the text of the box. They are one thing because they change
+together: a frame that changes one of them changes the others. Replacing the session on `New`,
+`OpenFile` or `OpenDemo` resets the state as a fresh startup does: the diagram is drawn at `(0, 0)`,
+nothing is selected, the undo and redo history is empty, and the dialogs are down. Saving via
+`SaveFile` writes the description to disk and exporting via `ExportTextFile` renders the diagram
+over its footprint to plain text; both leave the session, its selection, and its history untouched.
 
 **The drawing of the last frame is kept because a click is a question about it.** A click on the
 diagram asks which shape decided the position it landed on, and the answer belongs to the drawing
@@ -217,13 +217,19 @@ nothing is selected (`IDLE`) or inside any sub-mode, `d` is neither offered nor 
 
 **The focus is the chrome's own, and it is not the selection.** Which of the two leaves — the bar
 and the diagram region — holds the keyboard is a fact about the chrome, held between frames: it
-starts on the region, a left press moves it to the rectangle it lands in, and `Esc` on a bar with no
-drop-down open gives it back. The first `Esc` is the drop-down's, because closing one is the only
-thing the key does there. The region keeps its outer rectangle beside its interior, because a press
-on the border gives it the keyboard without selecting a shape. **The selection's inversion is not a
-cue for it**: inverting the selected shape is
-[#177](https://github.com/andresmoschini/monospace/issues/177)'s, and a focused region looks the
-same as an unfocused one. The status bar is not a leaf: a press on it moves nothing.
+starts on the region, and **bar focus and an open drop-down are one state**
+([#416](https://github.com/andresmoschini/monospace/issues/416)) — focusing the bar always opens its
+drop-down, and there is no intermediate state where the bar holds the keyboard with no drop-down
+open. A left press on a menu label or open drop-down gives the keyboard to the bar; a left press
+anywhere else — the diagram's border, its interior, blank space on row 0 right of `Help`, or the
+status bar — closes any open drop-down and returns the keyboard to the region. A single `Esc` while
+the bar is open closes the drop-down and returns the keyboard to the region. The region keeps its
+outer rectangle beside its interior, because a press on the border gives it the keyboard without
+selecting a shape. **The selection's inversion is not a cue for it**: inverting the selected shape
+is [#177](https://github.com/andresmoschini/monospace/issues/177)'s, and a focused region looks the
+same as an unfocused one. The status bar and blank row-0 space are not leaves: while the bar is
+closed, a press there moves nothing; while a drop-down is open, a press there dismisses it without
+changing the diagram selection.
 
 **The application keeps no history of its own, and the walk is the session's.** The steps behind and
 ahead are the session's, and the state holds no position and no copy of a step: `Session::undo` and
@@ -294,11 +300,13 @@ of it changes that part when the event reaches it — the bar opens its drop-dow
 selection — and nothing it changes reaches the session. What a handler says about a change of its
 own is `Reply::Repaint`, the frame being owed again. **A leaf is not a meaning**: the keyboard moves
 where the event is addressed, and a press that moved it owes the frame even where no handler
-answers. The bar's three keys — `F10`, `Alt` plus a navigation character and the `Esc` with nothing
-left to close — are read by the bar, so the bar is the one handler that moves the keyboard (D4 and
-rule 5 of #189). **These three are about the screen and not about what a person means to do**, and
-undo never holds one: a selection, an open drop-down and the leaf that holds the keyboard are not
-what anybody takes back.
+answers. The bar's three keys — `F10` toggling the bar open and closed, `Alt` plus a label's
+navigation character opening or toggling that label directly, and `Esc` closing the open drop-down
+and returning focus to the region in one press — are read by the bar, so the bar is the one handler
+that moves the keyboard ([#189](https://github.com/andresmoschini/monospace/issues/189), amended in
+[#416](https://github.com/andresmoschini/monospace/issues/416)). **These three are about the screen
+and not about what a person means to do**, and undo never holds one: a selection, an open drop-down
+and the leaf that holds the keyboard are not what anybody takes back.
 
 **An action that is carried out repaints.** An entry taken closes the drop-down before its meaning
 is carried out, so the frame that follows is owed by the action rather than by a second one: a
@@ -631,16 +639,19 @@ takes every other key, are not asked first; a shortcut nobody has claimed is ans
 chrome, so a key the widget uses stays the widget's. A forced exit that reached the chrome as a key
 would be answered by the chrome, and the point of it is that it is answered by nothing.
 
-**The chrome's own keys are the chrome's.** The navigation character that opens a drop-down, the
-arrows that move it, `Enter` that takes an entry and `Esc` that closes it belong to the widget,
-which answers to them without asking anybody. What the application answers to is a **shortcut**: a
-key that means an action, with a reach that says whether anything may consume it first. The table of
-shortcuts is the application's own, and the menu draws the shortcut of an entry rather than
-answering to it. **A leaf's handler answers the keys it owns, so not every key is a row of that
-table**: the bar answers its own three, and the region answers the keys its contextual table offers
-— the arrows, `Shift` plus the arrows, `s`, the stroke digits, `d`, `Delete` and `Esc` — while it
-holds the keyboard. The handler is handed the focus along with its own state, as the bar already is,
-and the table's two reaches say how far a shortcut is asked rather than which leaf answers it.
+**The chrome's own keys are the chrome's.** While a drop-down is open, the arrows that move across
+labels and entries, `Enter` and enabled navigation characters that take an entry, and re-activating
+the open top-level label belong to the widget (with the bar handler closing focus on re-activation
+and owning `F10`, `Alt` plus a label's navigation character, and `Esc`,
+[#416](https://github.com/andresmoschini/monospace/issues/416)). What the application answers to is
+a **shortcut**: a key that means an action, with a reach that says whether anything may consume it
+first. The table of shortcuts is the application's own, and the menu draws the shortcut of an entry
+rather than answering to it. **A leaf's handler answers the keys it owns, so not every key is a row
+of that table**: the bar answers its own three, and the region answers the keys its contextual table
+offers — the arrows, `Shift` plus the arrows, `s`, the stroke digits, `d`, `Delete` and `Esc` —
+while it holds the keyboard. The handler is handed the focus along with its own state, as the bar
+already is, and the table's two reaches say how far a shortcut is asked rather than which leaf
+answers it.
 
 **The table of shortcuts and the menu are two places that can disagree.** The menu shows the
 shortcut of each entry on the right of it, and the application answers to the shortcut with a table
@@ -681,15 +692,18 @@ of a drag. The application says which axes carry one, where it sits and that it 
 content fits, and derives the offset it shows from the origin; what the bar looks like and what a
 press on it means are not this layer's.
 
-**`Alt` reaches the menu's own navigation character**, and it is not a second menu: the application
-translates `Alt` plus a label's character into the press the widget answers, and the keyboard moves
-to the bar with the same press, so the labels remain the only table of names. A combination that
-names no label changes nothing and moves no keyboard.
+**`Alt` addresses a top-level label directly**, and it is not a second menu: the bar resolves `Alt`
+plus a label's navigation character against its label list to focus the bar and open that label's
+drop-down in one press — or close it and return focus to the region if that label is already open
+([#416](https://github.com/andresmoschini/monospace/issues/416)) — without forwarding a bare
+character into an open drop-down. A combination that names no label changes nothing and moves no
+keyboard.
 
-**`F10` asks for the bar and nothing else.** It is the key every terminal reports, where a bare
+**`F10` toggles the menu bar open and closed.** It is the key every terminal reports, where a bare
 `Alt` is not one — the framework asks for the terminal's extended keys only off Windows, and a
-terminal that does not answer sends nothing for `Alt` alone — so the keyboard reaches the bar with a
-press that opens no drop-down and leaves the arrows and the navigation character to open one.
+terminal that does not answer sends nothing for `Alt` alone — so `F10` opens the bar and its
+selected label's drop-down from the region, and closes the drop-down returning focus to the region
+when pressed again while open ([#416](https://github.com/andresmoschini/monospace/issues/416)).
 
 **The drawing is the framework's and the core's.** The buffer, the layout and the styles the chrome
 is drawn with are the framework's, and the application names them rather than writing them. The
@@ -716,13 +730,17 @@ framework's buffer one at a time.
 - The region between them takes the rest of the screen, whatever its size.
 - The bar's row is drawn on every frame.
 - A region that stops being drawn does not keep what was last in it.
-- The navigation character opens the drop-down and `Esc` closes it.
-- `Alt` plus a label's navigation character focuses the bar and opens that label's drop-down, and a
-  combination that names no label changes nothing; `F10` focuses the bar and opens nothing.
-- The diagram region holds the keyboard at startup, and a left press moves it to the rectangle it
-  lands in; a press on the border gives the region the keyboard without selecting a shape. `Esc`
-  closes the drop-down, and the next one gives the keyboard back to the region; `Esc` in the region
-  drops the active selection and owes a repaint, or changes nothing when nothing is selected.
+- `Alt` plus a label's navigation character focuses the bar and opens that label's drop-down (or
+  closes it if that label is already open), and a combination that names no label changes nothing;
+  `F10` toggles the bar and its selected drop-down open and closed.
+- The diagram region holds the keyboard at startup, and bar focus and an open drop-down are one
+  state; a left press on a label opens its drop-down, a press on the border gives the region the
+  keyboard without selecting a shape, and a press on blank row-0 space or the status bar does
+  nothing when closed and dismisses an open drop-down without changing the selection. A single `Esc`
+  closes the open drop-down and gives the keyboard back to the region; `Esc` in the region drops the
+  active selection and owes a repaint, or changes nothing when nothing is selected.
+- Re-activating the already-open top-level label (bare navigation character or double-click) closes
+  the drop-down and returns focus to the region.
 - The control the keyboard is on is drawn in reverse video over the theme's colors, and the region
   has no focus cue of its own.
 - A drop-down leaves the region byte-identical when it closes.

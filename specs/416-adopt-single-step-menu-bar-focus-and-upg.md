@@ -1,6 +1,7 @@
 ---
-status: agreed
+status: implemented
 decided: "#417"
+implemented: "#418"
 date: 2026-12-07
 ---
 
@@ -252,21 +253,28 @@ specify the intended transitions for the building stage.
 
 ## What proves it
 
-- Unit tests in `crates/monospace/src/menu.rs`, `chrome.rs`, `callbacks.rs`, and `frame.rs` covering
-  all transitions in the Behavior section and Examples table, including:
-  - `F10` opening the bar with its drop-down and toggling it closed on a second `F10`.
-  - Single `Esc` closing the drop-down and returning focus to `Focus::Region`.
-  - `Alt+F` opening `File` from `Region`, `Alt+E` switching from `File` to `Edit` without triggering
-    `Export as Text`, and `Alt+F` closing `File` when already open.
-  - Bare `'f'` and double-click on open `File` closing the drop-down and returning focus to
-    `Focus::Region`.
-  - Clicking empty space on row 0 right of `Help` doing nothing when closed and dismissing the menu
-    when open; clicking the status bar doing nothing when closed and dismissing when open.
-  - Unclaimed shortcuts (`Ctrl+Z`, `Ctrl+Q`, `Ctrl+C`), `Delete` protection while open, sub-mode
-    preservation across `F10` + `Esc`, and `#231` disabled `Edit > Undo` / `Redo` behavior all
-    remaining green.
-- Full `cargo xtask check` passing with `rat-salsa =4.0.5`, `rat-theme4 =4.5.4`,
-  `rat-widget =3.4.0`, and `rat-scrolled 2.0.3`.
+- `menu::tests::f10_toggles_the_bar_open_and_closed` and
+  `callbacks::tests::f10_toggles_the_menu_bar_open_and_closed` prove `F10` toggles the bar and its
+  drop-down open and closed (D2).
+- `menu::tests::a_single_escape_closes_the_drop_down_and_gives_the_keyboard_back`,
+  `menu::tests::alt_navigation_opens_the_drop_down_and_single_escape_closes_it`, and
+  `callbacks::tests::a_single_escape_closes_the_drop_down_and_gives_the_keyboard_back` prove a
+  single `Esc` closes the drop-down and returns focus to `Focus::Region` (D1).
+- `menu::tests::alt_e_while_file_is_open_switches_to_edit_without_triggering_export` and
+  `menu::tests::alt_on_the_open_label_closes_and_returns_to_region` prove direct `Alt+<label>`
+  resolution without bare-character collisions (D3, D4).
+- `menu::tests::bare_navigation_character_of_the_open_label_closes_and_returns_to_region` and
+  `menu::tests::double_click_on_the_open_label_closes_and_returns_to_region` prove re-activating an
+  open top-level label closes the menu and returns focus to `Focus::Region` (D4).
+- `callbacks::tests::a_click_on_the_status_bar_moves_nothing`,
+  `callbacks::tests::a_click_on_nothing_dismisses_an_open_drop_down`,
+  `callbacks::tests::a_press_inside_the_region_moves_the_keyboard_and_selects`, and
+  `callbacks::tests::a_press_on_the_border_moves_the_keyboard_and_selects_nothing` prove narrowed
+  `Target::Bar` and dismissal on `Target::Nothing` (D5).
+- Existing tests for unclaimed shortcuts (`Ctrl+Z`, `Ctrl+Q`, `Ctrl+Shift+Q`), `Delete` protection
+  while open, sub-mode preservation across `F10` + `Esc`, and `#231` disabled `Edit > Undo` / `Redo`
+  guards all pass alongside full `cargo xtask check` with `rat-salsa =4.0.5`, `rat-theme4 =4.5.4`,
+  `rat-widget =3.4.0`, and `rat-scrolled 2.0.3` (D6).
 
 ## Open questions
 

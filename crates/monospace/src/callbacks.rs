@@ -156,10 +156,12 @@ fn route(event: &Event, state: &mut AppState) -> Reply {
         return before;
     }
 
-    // **Where the event is addressed is read once**: the keyboard moves to the leaf the press
-    // lands in, and the region is handed the same target rather than reading the press again.
-    let target = target_of(event, state);
-    let moved = state.chrome_mut().move_to(target);
+    // **Where the event is addressed is read once**: a left press moves the keyboard to the leaf
+    // it lands in (or closes an open menu on `Target::Nothing`, D5 of #416), and the region is
+    // handed the same target rather than reading the press again.
+    let press_target = target_of(event, state);
+    let moved = press_target.is_some_and(|target| state.chrome_mut().move_to(target));
+    let target = press_target.unwrap_or(Target::Nothing);
 
     let answer = menu::handle(event, state.chrome_mut())
         .or_else(|| {
@@ -175,20 +177,22 @@ fn route(event: &Event, state: &mut AppState) -> Reply {
     if moved { answer.and_repaint() } else { answer }
 }
 
-/// Where the event is addressed, or [`Target::Nothing`] where it is not a press.
+/// Where a left press is addressed, or `None` where the event is not a left press.
 ///
 /// **Only a left press is addressed**: a release, a drag, a turn of the wheel and a key belong to
-/// the handler that reads them, and the keyboard does not move for them.
-fn target_of(event: &Event, state: &AppState) -> Target {
+/// the handler that reads them, and the keyboard does not move for them. Returning `Option`
+/// separates "not a press" from a press on [`Target::Nothing`] (blank row-0 space or the status
+/// bar), which dismisses an open drop-down (D5 of #416).
+fn target_of(event: &Event, state: &AppState) -> Option<Target> {
     let Event::Mouse(mouse) = event else {
-        return Target::Nothing;
+        return None;
     };
 
     if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
-        return Target::Nothing;
+        return None;
     }
 
-    state.target_at(Position::new(mouse.column, mouse.row))
+    Some(state.target_at(Position::new(mouse.column, mouse.row)))
 }
 
 /// Carries a meaning out into the state, and does nothing else.
@@ -2185,13 +2189,13 @@ mod tests {
         );
     }
 
-    /// **A left press inside the region's rectangle gives it the keyboard, and inside the interior
-    /// it selects as well.** The bar held it first, so the press is what moves it.
+    /// **A left press inside the region's rectangle gives it the keyboard, closes the drop-down,
+    /// and inside the interior selects as well.** The Help drop-down is open so `(3, 3)` is
+    /// uncovered.
     #[test]
     fn a_press_inside_the_region_moves_the_keyboard_and_selects() {
         let mut state = a_drawn_state_over(A_BOX);
-        state.chrome_mut().move_to_bar();
-        let _ = draw(&mut state);
+        open_the_drop_down(&mut state, 'h');
 
         let outcome = send(&click(3, 3), &mut state);
 
@@ -2201,14 +2205,18 @@ mod tests {
             "the press left the keyboard on the bar"
         );
         assert!(
+            !state.chrome().popup_active(),
+            "the press left the drop-down open"
+        );
+        assert!(
             state.diagram().selected().is_some(),
             "the press inside the interior selected nothing"
         );
         assert!(matches!(outcome, Control::Changed), "{outcome:?}");
     }
 
-    /// **The border is the region's without being the window's**: a press there gives it the
-    /// keyboard and selects nothing, and a selection already made survives.
+    /// **The border is the region's without being the window's**: a press on any uncovered border
+    /// side gives it the keyboard, closes the open drop-down, and preserves an existing selection.
     #[test]
     fn a_press_on_the_border_moves_the_keyboard_and_selects_nothing() {
         let mut state = a_drawn_state_over(A_BOX);
@@ -2225,8 +2233,7 @@ mod tests {
             (WIDTH - 1, 3, "the right border"),
             (3, HEIGHT - 3, "the bottom border"),
         ] {
-            state.chrome_mut().move_to_bar();
-            let _ = draw(&mut state);
+            open_the_drop_down(&mut state, 'h');
 
             let outcome = send(&click(column, row), &mut state);
 
@@ -2234,6 +2241,10 @@ mod tests {
                 state.chrome().leaf(),
                 Focus::Region,
                 "{what} did not give the region the keyboard"
+            );
+            assert!(
+                !state.chrome().popup_active(),
+                "{what} left the drop-down open"
             );
             assert_eq!(
                 state.diagram().selected(),
@@ -2244,29 +2255,77 @@ mod tests {
         }
     }
 
-    /// **The status line is not a leaf**: a press there moves the keyboard nowhere and owes no
-    /// frame.
+    /// **The status line and blank row-0 space are `Target::Nothing`** (D5 of #416): when no menu
+    /// is open a click there moves nothing and owes no frame; when a drop-down is open it closes
+    /// the drop-down and returns focus to the region without changing the diagram selection.
     #[test]
     fn a_click_on_the_status_bar_moves_nothing() {
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
         let selected = state.diagram().selected();
-        state.chrome_mut().move_to_bar();
-        let _ = draw(&mut state);
 
-        let outcome = send(&click(3, HEIGHT - 1), &mut state);
+        for (column, row, what) in [
+            (3, HEIGHT - 1, "the status bar"),
+            (WIDTH - 1, 0, "blank row-0 space"),
+        ] {
+            let outcome = send(&click(column, row), &mut state);
 
-        assert_eq!(
-            state.chrome().leaf(),
-            Focus::Bar,
-            "the status line took the keyboard"
-        );
-        assert_eq!(
-            state.diagram().selected(),
-            selected,
-            "the status line changed the selection"
-        );
-        assert!(matches!(outcome, Control::Continue), "{outcome:?}");
+            assert_eq!(
+                state.chrome().leaf(),
+                Focus::Region,
+                "{what} moved focus while closed"
+            );
+            assert!(
+                !state.chrome().popup_active(),
+                "{what} opened a drop-down while closed"
+            );
+            assert_eq!(
+                state.diagram().selected(),
+                selected,
+                "{what} changed the selection"
+            );
+            assert!(
+                matches!(outcome, Control::Continue),
+                "{what} owed a frame while closed: {outcome:?}"
+            );
+        }
+    }
+
+    /// **Clicking `Target::Nothing` (the status bar or blank space on row 0 right of `Help`) while
+    /// a drop-down is open dismisses the menu and returns focus to the region** (D5 of #416).
+    #[test]
+    fn a_click_on_nothing_dismisses_an_open_drop_down() {
+        let mut state = a_drawn_state_over(A_BOX);
+        let _ = send(&click(3, 3), &mut state);
+        let selected = state.diagram().selected();
+
+        for (column, row, what) in [
+            (3, HEIGHT - 1, "the status bar"),
+            (WIDTH - 1, 0, "blank row-0 space"),
+        ] {
+            open_the_drop_down(&mut state, 'f');
+
+            let outcome = send(&click(column, row), &mut state);
+
+            assert_eq!(
+                state.chrome().leaf(),
+                Focus::Region,
+                "{what} left focus on the bar"
+            );
+            assert!(
+                !state.chrome().popup_active(),
+                "{what} left the drop-down open"
+            );
+            assert_eq!(
+                state.diagram().selected(),
+                selected,
+                "{what} changed the selection"
+            );
+            assert!(
+                matches!(outcome, Control::Changed),
+                "{what} did not repaint: {outcome:?}"
+            );
+        }
     }
 
     /// **A press on a label gives the bar the keyboard and opens that label's drop-down**, which is
@@ -3036,11 +3095,11 @@ mod tests {
         assert!(!state.chrome().popup_active(), "a drop-down opened");
     }
 
-    /// **`Esc` closes the drop-down, and the next one gives the keyboard back to the region**
-    /// (rule 5): the key is the widget's while there is something to close, and the bar's way out
-    /// after it. Neither press reaches the diagram.
+    /// **A single `Esc` closes the drop-down and returns the keyboard to the region** (D1 of #416):
+    /// the press never reaches the diagram, and the bar label stops being reversed on the next
+    /// frame.
     #[test]
-    fn a_second_escape_gives_the_keyboard_back_to_the_region() {
+    fn a_single_escape_closes_the_drop_down_and_gives_the_keyboard_back() {
         let mut state = a_drawn_state();
         open_the_drop_down(&mut state, 'f');
 
@@ -3054,24 +3113,10 @@ mod tests {
         );
         assert_eq!(
             state.chrome().leaf(),
-            Focus::Bar,
-            "the first escape left the bar"
+            Focus::Region,
+            "escape did not give the keyboard back"
         );
         let (column, row) = frame::cell_of(&frame, "File");
-        assert!(
-            reversed(&frame, column, row),
-            "the label stopped looking focused with the bar still holding the keyboard"
-        );
-
-        let outcome = send(&key(KeyCode::Esc), &mut state);
-        let frame = draw(&mut state);
-
-        assert!(matches!(outcome, Control::Changed), "{outcome:?}");
-        assert_eq!(
-            state.chrome().leaf(),
-            Focus::Region,
-            "the second escape did not give the keyboard back"
-        );
         assert!(
             !reversed(&frame, column, row),
             "a label is reversed with the region holding the keyboard"
@@ -3100,10 +3145,11 @@ mod tests {
         assert!(!state.chrome().popup_active(), "escape opened a drop-down");
     }
 
-    /// **`F10` asks for the bar where a bare `Alt` cannot** (D4, amended): it moves the keyboard and
-    /// opens nothing, so the bar looks focused while the region stays the picture under it.
+    /// **`F10` toggles the menu bar open and closed** (D2 of #416): from the region it focuses the
+    /// bar and immediately opens the drop-down; pressed again while open it closes the drop-down
+    /// and returns the keyboard to the region.
     #[test]
-    fn f10_gives_the_bar_the_keyboard_without_opening_a_drop_down() {
+    fn f10_toggles_the_menu_bar_open_and_closed() {
         let mut state = a_drawn_state();
         assert_eq!(
             state.chrome().leaf(),
@@ -3120,12 +3166,33 @@ mod tests {
             Focus::Bar,
             "F10 did not give the bar the keyboard"
         );
-        assert!(!state.chrome().popup_active(), "F10 opened a drop-down");
+        assert!(
+            state.chrome().popup_active(),
+            "F10 did not open a drop-down"
+        );
 
         let (column, row) = frame::cell_of(&frame, "File");
         assert!(
             reversed(&frame, column, row),
             "the bar does not look focused"
+        );
+
+        let outcome = send(&key(KeyCode::F(10)), &mut state);
+        let frame = draw(&mut state);
+
+        assert!(matches!(outcome, Control::Changed), "{outcome:?}");
+        assert_eq!(
+            state.chrome().leaf(),
+            Focus::Region,
+            "second F10 left focus on the bar"
+        );
+        assert!(
+            !state.chrome().popup_active(),
+            "second F10 left the drop-down open"
+        );
+        assert!(
+            !reversed(&frame, column, row),
+            "a label stayed reversed after F10 closed the bar"
         );
     }
 
@@ -5060,7 +5127,7 @@ mod tests {
         let _ = send(&click(2, 2), &mut state);
         let selected = state.diagram().selected();
         assert!(selected.is_some(), "the box was not selected");
-        state.chrome_mut().move_to_bar();
+        state.chrome_mut().open_bar();
         let _ = draw(&mut state);
 
         let outcome = send(&click(39, 5), &mut state);

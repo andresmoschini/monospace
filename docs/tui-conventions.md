@@ -297,11 +297,13 @@ line and a pop-up, and the two are drawn apart: the line with the rest of the fr
 after whatever it covers. The pop-up hangs from the label it belongs to and **covers the body rather
 than pushing it down**, which is what MC does and what the framework's own split is for.
 
-**The keys are the framework's, and they are the ones of §3.5.** The navigation character of a label
-opens its drop-down, `←` `→` change the label, `↑` `↓` move inside the drop-down, `Enter` takes the
-entry and `Esc` closes the drop-down. **The entry's own navigation character takes it too**, which
-is §3.3's finding that the bare letter fires, and a letter that is the nav char of an entry is a
-letter that fires.
+**The keys are the framework's, and they are the ones of §3.5.** Focusing the bar opens its
+drop-down immediately (amended in `rat-menu 3.3.0`), `←` `→` change the open drop-down, `↑` `↓` move
+inside the drop-down, `Enter` takes the entry, and re-activating the open top-level label closes the
+drop-down. `Esc` is no longer handled by `PopupMenuState` in `rat-menu 3.3.0`; closing on `Esc` is
+owned by the application, which removes focus from the bar to close the drop-down. **The entry's own
+navigation character takes it too**, which is §3.3's finding that the bare letter fires, and a
+letter that is the nav char of an entry is a letter that fires.
 
 **The shortcut on the right of an entry is drawn and not routed.** `rat-menu`'s own source says of
 the right-aligned text of an item: _"Hotkey handling is not included in this crate."_ So the widget

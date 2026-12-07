@@ -83,14 +83,16 @@ impl AppState {
 
     /// What a left press at `at` lands on.
     ///
-    /// **The drop-down is the bar's** (rule 1 of #189): a press on an open entry gives the keyboard
-    /// to the bar rather than to the region behind it, so the pop-up is asked about before the
-    /// region's rectangle. Everything else is the region's own answer, taken by
+    /// **The drop-down is the bar's** (rule 1 of #189) and **only the labels on row 0 belong to
+    /// the bar** (D5 of #416): empty space to the right of `Help` is [`Target::Nothing`] rather
+    /// than a menu target, while a press on an open entry gives the keyboard to the bar rather
+    /// than to the region behind it. Everything else is the region's own answer, taken by
     /// [`DiagramState::target_at`].
     pub(crate) fn target_at(&self, at: Position) -> Target {
-        if self.chrome.menu().area.contains(at)
-            || (self.chrome.popup_active() && self.chrome.menu().popup.area.contains(at))
-        {
+        let menu = self.chrome.menu();
+        let on_label = menu.bar.item_areas.iter().any(|area| area.contains(at));
+        let on_popup = self.chrome.popup_active() && menu.popup.area.contains(at);
+        if on_label || on_popup {
             Target::Bar
         } else {
             self.diagram.target_at(at)

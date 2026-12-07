@@ -16,9 +16,9 @@ categories.workspace = true
 # three crates the framework itself draws with. Each is pinned with `=`, because the framework and
 # the application exchange types and a second version of any of them would mean a second `Buffer`
 # and a second event type in the tree. Every one of them was re-checked against crates.io on
-# 2026-10-20 and every one is more than seven days old: rat-salsa 4.0.3 published 2026-03-08,
-# rat-widget 3.2.1 published 2026-03-09, rat-theme4 4.5.3 published 2026-03-08, ratatui-core 0.1.2,
-# ratatui-widgets 0.3.2 and ratatui-crossterm 0.1.2 published 2026-06-19.
+# 2026-12-07 and every one is more than seven days old: rat-salsa 4.0.5 and rat-theme4 4.5.4
+# published 2026-11-27, rat-widget 3.4.0 published 2026-11-29, ratatui-core 0.1.2, ratatui-widgets
+# 0.3.2 and ratatui-crossterm 0.1.2 published 2026-06-19.
 #
 # The rest are this workspace's own, and they are what the application reads and draws with: the
 # editing layer that holds the session, the diagram model its shapes are read from, the format both
@@ -44,11 +44,11 @@ monospace-core.workspace = true
 # The nine glyph tables the drawing is rendered with, shared with the command line.
 monospace-glyph-sets.workspace = true
 # The event loop, the terminal and its restoration.
-rat-salsa = "=4.0.3"
+rat-salsa = "=4.0.5"
 # The palette and the styles the chrome is drawn in.
-rat-theme4 = "=4.5.3"
+rat-theme4 = "=4.5.4"
 # The menu bar, the drop-down it opens and the status line.
-rat-widget = "=3.2.1"
+rat-widget = "=3.4.0"
 # The buffer, the layout and the styles the drawing is made of.
 ratatui-core = "=0.1.2"
 # The event type the loop's poll hands over. It carries the one `crossterm` of the tree.

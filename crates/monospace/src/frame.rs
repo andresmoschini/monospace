@@ -369,12 +369,11 @@ mod tests {
     /// been drawn, and a key that arrives before that finds nothing to open.
     fn open_the_drop_down(state: &mut AppState, global: &AppGlobal, navigation: char) {
         let _ = paint(state, global, WIDTH, HEIGHT);
-        state.chrome_mut().move_to_bar();
-        let event = Event::Key(KeyEvent::new(KeyCode::Char(navigation), KeyModifiers::NONE));
+        let event = Event::Key(KeyEvent::new(KeyCode::Char(navigation), KeyModifiers::ALT));
         let _ = crate::menu::handle(&event, state.chrome_mut());
         assert!(
             state.chrome().popup_active(),
-            "the navigation character did not open the drop-down"
+            "Alt+{navigation} did not open the drop-down"
         );
     }
 
@@ -897,9 +896,8 @@ mod tests {
         }
     }
 
-    /// **The region has no focus cue of its own** (D2 of #189): it is the body, and it is drawn the
-    /// same whether or not it holds the keyboard. A cue lives on a control that has one, so the
-    /// frame that moves the keyboard to the bar leaves every cell of the region untouched.
+    /// **The region has no focus cue of its own** (D2 of #189): it is the body, and its uncovered
+    /// cells — including its frame — are drawn the same whether or not it holds the keyboard.
     #[test]
     fn the_region_is_drawn_the_same_with_and_without_the_keyboard() {
         let mut state = a_state_over(A_BOX);
@@ -907,13 +905,18 @@ mod tests {
         let area = Rect::new(0, 0, WIDTH, HEIGHT);
         let region = regions(area).region;
 
-        state.chrome_mut().move_to_region();
+        state.chrome_mut().close();
         let without = paint(&mut state, &global, WIDTH, HEIGHT);
-        state.chrome_mut().move_to_bar();
+        state.chrome_mut().open_bar();
         let with = paint(&mut state, &global, WIDTH, HEIGHT);
+        let popup = state.chrome().menu().popup.area;
+        assert!(!popup.is_empty(), "the open drop-down has no area");
 
         for line in region.top()..region.bottom() {
             for column in region.left()..region.right() {
+                if popup.contains((column, line).into()) {
+                    continue;
+                }
                 assert_eq!(
                     with[(column, line)].symbol(),
                     without[(column, line)].symbol(),
@@ -1225,7 +1228,7 @@ mod tests {
 
         // The drop-down closes, the box is removed, and the same drop-down opens over the newest
         // position.
-        state.chrome_mut().menu_mut().set_popup_active(false);
+        state.chrome_mut().close();
         let shape = ShapeId::new(NonZeroU16::new(1).expect("1 is not zero"));
         state.diagram_mut().perform(Command::Remove { id: shape });
         let _ = paint(&mut state, &global, WIDTH, HEIGHT);
@@ -1243,7 +1246,7 @@ mod tests {
         assert_row_disabled(&delete_buffer, redo_area, "disabled Redo after delete");
 
         // Undo the deletion: Undo becomes disabled and Redo becomes enabled.
-        state.chrome_mut().menu_mut().set_popup_active(false);
+        state.chrome_mut().close();
         state.diagram_mut().undo();
         let _ = paint(&mut state, &global, WIDTH, HEIGHT);
         open_the_drop_down(&mut state, &global, 'e');
