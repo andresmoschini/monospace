@@ -92,20 +92,23 @@ jobs:
         shell: bash
         run: |
           cd dist
-          shopt -s nullglob
           for target in \
             x86_64-unknown-linux-gnu \
             aarch64-unknown-linux-gnu \
             x86_64-apple-darwin \
             aarch64-apple-darwin \
             x86_64-pc-windows-msvc; do
-            archives=("monospace-"*"$target".tar.gz "monospace-"*"$target".zip)
-            if [ "${#archives[@]}" -ne 1 ]; then
-              echo "expected one archive for $target, found ${#archives[@]}" >&2
+            case "$target" in
+              *windows*) extension=zip ;;
+              *) extension=tar.gz ;;
+            esac
+            archive="monospace-${GITHUB_REF_NAME}-${target}.${extension}"
+            if [ ! -f "$archive" ]; then
+              echo "missing $archive" >&2
               exit 1
             fi
-            if [ ! -f "${archives[0]}.sha256" ]; then
-              echo "missing checksum for ${archives[0]}" >&2
+            if [ ! -f "$archive.sha256" ]; then
+              echo "missing checksum for $archive" >&2
               exit 1
             fi
           done

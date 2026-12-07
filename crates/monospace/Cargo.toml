@@ -65,12 +65,17 @@ insta = "=1.49.0"
 # the archive's stem and its top-level directory, five targets are built, and only Windows is a zip.
 # A change to the archive naming there has to be made here as well. The metadata ships with the
 # crate, so it takes effect from the first version published after it was added.
+#
+# The Unix suffix is written as `.tar.gz` rather than `{ archive-suffix }`: binstall expands that
+# placeholder from `pkg-fmt`, and `tgz` renders it as `.tgz`, which is not the asset this workflow
+# builds. Windows overrides both the format and the URL, because the base URL names the tarball.
 [package.metadata.binstall]
-pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }{ archive-suffix }"
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.tar.gz"
 bin-dir = "{ name }-v{ version }-{ target }/{ bin }{ binary-ext }"
 pkg-fmt = "tgz"
 
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.zip"
 pkg-fmt = "zip"
 
 [lints]
