@@ -9,6 +9,7 @@ binstall
 COLORTERM
 commitlintrc
 crossterm
+ditaa
 doctests
 frontmatter
 gtag
@@ -19,6 +20,8 @@ keymap
 kofi
 lastmod
 lightbox
+llms
+mmdc
 Moschini
 msvc
 msgdialog
