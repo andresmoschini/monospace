@@ -1,0 +1,30 @@
+# Monospace
+
+> Monospace is an open-source ASCII and Unicode diagram editor for the terminal, written in Rust. It
+> ships an interactive TUI (`monospace`) and a non-interactive renderer (`monospace-cli`) that turns
+> a JSON description into a fixed-size text diagram with self-routing connectors.
+
+Monospace draws boxes, lines, labels and orthogonal connectors in monospaced characters, so a
+diagram diffs with `git diff`, lives inside a Markdown fence, and reads in a terminal without a
+special viewer. It targets Linux, macOS and Windows.
+
+## Install
+
+- `cargo install monospace` — the interactive editor
+- `cargo install monospace-cli` — the non-interactive renderer
+- Pre-built binaries: https://github.com/andresmoschini/monospace/releases/latest
+- crates.io: https://crates.io/crates/monospace
+
+## Docs
+
+- [README](https://github.com/andresmoschini/monospace/blob/main/README.md): what it is, install, status
+- [AI agents guide](https://github.com/andresmoschini/monospace/blob/main/docs/ai-agents.md): the JSON format, windows, connectors and common mistakes
+- [Diagram model](https://github.com/andresmoschini/monospace/blob/main/docs/diagram-model.md): shapes, order, positions and attachment
+- [Glyph sets](https://github.com/andresmoschini/monospace/blob/main/docs/glyph-sets.md): the nine stroke tables and how they degrade
+- [Symbols](https://github.com/andresmoschini/monospace/blob/main/docs/symbols.md): the seven symbols and the styles that draw them
+- [Project page](https://andresmoschini.github.io/monospace/): gallery, downloads and FAQ
+
+## Optional
+
+- [Portable skill](https://github.com/andresmoschini/monospace/blob/main/skills/monospace/SKILL.md): an agent-facing guide to drawing with `monospace-cli`
+- [Contributing](https://github.com/andresmoschini/monospace/blob/main/CONTRIBUTING.md): the process, the commands and the quality gate
