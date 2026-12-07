@@ -69,7 +69,21 @@ pre-built binaries on the [project page](https://andresmoschini.github.io/monosp
 
 ## Install
 
-The application is the [`monospace`](https://crates.io/crates/monospace) crate on crates.io:
+On macOS and Linux, Homebrew installs the pre-built binary:
+
+```sh
+brew tap andresmoschini/tap
+brew install andresmoschini/tap/monospace
+```
+
+On Windows, Scoop installs the same release:
+
+```sh
+scoop bucket add andresmoschini https://github.com/andresmoschini/homebrew-tap
+scoop install andresmoschini/monospace
+```
+
+Or compile the [`monospace`](https://crates.io/crates/monospace) crate from crates.io:
 
 ```sh
 cargo install monospace
