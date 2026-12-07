@@ -16,7 +16,7 @@ site/
 │   ├── demo-connectors.gif                 # Connector auto-routing demonstration
 │   ├── demo-edit-text-resize.gif           # In-place text editing and resizing demo
 │   ├── demo-undo-menu.gif                  # Menu navigation and undo/redo history demo
-│   ├── hero.png                            # Terminal showcase canvas (hero visual)
+│   ├── hero.png                            # Social preview image (Open Graph and Twitter)
 │   ├── screenshot-diagram-edit-menu.png    # Interactive editor interface preview
 │   ├── screenshot-diagram-note.png         # Architecture diagram with notes preview
 │   ├── screenshot-sequence-diagram-selection.png # Sequence diagram preview
