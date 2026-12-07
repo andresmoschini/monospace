@@ -5,6 +5,7 @@
 # questioning forever. Prefer adding a dictionary to cspell.jsonc when one exists for the domain,
 # unless it is a large dictionary pulled in for a single word.
 Andrés
+binstall
 COLORTERM
 commitlintrc
 crossterm
@@ -16,6 +17,7 @@ insta
 ISIG
 keymap
 kofi
+lastmod
 lightbox
 Moschini
 msvc
@@ -31,6 +33,7 @@ ratatui
 rpds
 RUSTFLAGS
 safecrlf
+scriptable
 speckit
 statusline
 stdlib

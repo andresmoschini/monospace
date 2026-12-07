@@ -33,8 +33,12 @@ site/
 
 ## 2. Updating download URLs and crates.io links
 
-All dynamic and release-dependent URLs are centralized in [`site/config.js`](./config.js). **Do not
-hardcode release URLs inside `index.html`.**
+All dynamic and release-dependent URLs are centralized in [`site/config.js`](./config.js), which is
+the source of truth **at runtime**. The `#download` section of `index.html` also carries the last
+release's links and its `Available` badges statically, so the page works with JavaScript disabled
+and a crawler reads the same downloads a visitor does. When cutting a release, update both: the
+values in `config.js` and the `href`/badge text in `index.html`. `config.js` re-applies the same
+values on load, and still turns a placeholder into `Coming soon` when one is left behind.
 
 Open `site/config.js` and edit the values in `window.MONOSPACE_CONFIG`:
 
@@ -179,7 +183,9 @@ GitHub Pages deployment requires the repository Pages source to be set to **GitH
 The page carries the metadata search engines and social networks read:
 
 - `title`, `meta name="description"` and `link rel="canonical"` name the page and its one public
-  URL.
+  URL. The title, Open Graph title and Twitter title all use one descriptor,
+  `Monospace — Terminal ASCII & Unicode Diagram Editor`, so the name is not split across variants in
+  search results.
 - Open Graph and Twitter tags use absolute URLs, so the preview image resolves wherever the link is
   shared.
 - Two `application/ld+json` blocks describe the project as a `SoftwareApplication` and answer four

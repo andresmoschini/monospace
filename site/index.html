@@ -12,20 +12,20 @@
       }
       gtag("js", new Date());
     </script>
-    <title>Monospace — ASCII &amp; Box-Drawing Diagram Editor (Rust)</title>
+    <title>Monospace — Terminal ASCII &amp; Unicode Diagram Editor</title>
     <meta
       name="description"
-      content="Draw ASCII and box-drawing diagrams in your terminal. A Rust editor and CLI for plain-text flowcharts and architecture sketches that diff in git."
+      content="Open-source ASCII and Unicode diagram editor for the terminal: self-routing connectors, an interactive TUI, and a scriptable CLI that writes plain text."
     />
     <link rel="canonical" href="https://andresmoschini.github.io/monospace/" />
     <meta name="robots" content="index, follow" />
     <meta name="author" content="Andrés Moschini" />
     <meta name="theme-color" content="#151921" />
 
-    <meta property="og:title" content="Monospace — ASCII &amp; Box-Drawing Diagram Editor (Rust)" />
+    <meta property="og:title" content="Monospace — Terminal ASCII &amp; Unicode Diagram Editor" />
     <meta
       property="og:description"
-      content="ASCII diagramming, built one honest commit at a time. Draw boxes, connectors and architecture sketches in plain text that diffs cleanly and lives in git."
+      content="Open-source ASCII and Unicode diagram editor for the terminal. Self-routing connectors, an interactive TUI, and a scriptable CLI that writes plain text that diffs in git."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://andresmoschini.github.io/monospace/" />
@@ -35,6 +35,7 @@
       property="og:image"
       content="https://andresmoschini.github.io/monospace/assets/hero.png"
     />
+    <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1136" />
     <meta property="og:image:height" content="883" />
     <meta
@@ -43,13 +44,10 @@
     />
 
     <meta name="twitter:card" content="summary_large_image" />
-    <meta
-      name="twitter:title"
-      content="Monospace — ASCII &amp; Box-Drawing Diagram Editor (Rust)"
-    />
+    <meta name="twitter:title" content="Monospace — Terminal ASCII &amp; Unicode Diagram Editor" />
     <meta
       name="twitter:description"
-      content="Draw ASCII and box-drawing diagrams in your terminal. A Rust editor and CLI for plain-text flowcharts and architecture sketches that diff in git."
+      content="Open-source ASCII and Unicode diagram editor for the terminal. Self-routing connectors, an interactive TUI, and a scriptable CLI that writes plain text that diffs in git."
     />
     <meta
       name="twitter:image"
@@ -76,7 +74,13 @@
         "name": "Monospace",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Windows, macOS, Linux",
-        "description": "Draw ASCII and box-drawing diagrams in your terminal. A Rust editor and CLI for plain-text flowcharts and architecture sketches that diff in git.",
+        "description": "Open-source ASCII and Unicode diagram editor for the terminal: self-routing connectors, an interactive TUI, and a scriptable CLI that writes plain text.",
+        "featureList": [
+          "Self-routing orthogonal connectors",
+          "Interactive terminal editor (TUI)",
+          "Scriptable command-line renderer",
+          "Plain-text output that diffs in git"
+        ],
         "url": "https://andresmoschini.github.io/monospace/",
         "codeRepository": "https://github.com/andresmoschini/monospace",
         "installUrl": "https://crates.io/crates/monospace",
@@ -174,7 +178,7 @@
             <span class="github-badge-text">View on GitHub</span>
           </a>
           <a
-            href="#"
+            href="https://github.com/sponsors/andresmoschini"
             class="github-badge sponsor-badge"
             data-config="sponsor-link"
             target="_blank"
@@ -190,7 +194,7 @@
             <span class="github-badge-text">Sponsor</span>
           </a>
           <a
-            href="#"
+            href="https://ko-fi.com/andresmoschini"
             class="github-badge kofi-badge"
             data-config="ko-fi-link"
             data-kofi-trigger="true"
@@ -228,13 +232,28 @@
               >
             </p>
             <p class="hero-desc">
-              A set of applications and libraries for creating plain-text boxes, self-routing
-              connectors, and architecture sketches rendered in honest monospaced characters.
+              Open-source, cross-platform ASCII and Unicode diagram editor for your terminal.
+              Self-routing connectors, an interactive TUI, and a scriptable CLI that writes plain
+              text.
             </p>
             <div class="hero-cta">
               <a href="#download" class="btn btn-primary">Download</a>
               <a href="#crates-io" class="btn btn-secondary">Install with cargo</a>
             </div>
+
+            <!-- The connector demo sits under the call to action so the routing is visible
+                 before any scrolling, rather than only inside the gallery below. -->
+            <figure class="hero-demo">
+              <img
+                src="./assets/demo-connectors.gif"
+                alt="Animated demonstration of Monospace routing a connector between two boxes"
+                width="640"
+                height="400"
+              />
+              <figcaption>
+                Connectors find an orthogonal route between shapes and follow them when they move.
+              </figcaption>
+            </figure>
           </div>
 
           <!-- Hero Main Showcase Visual -->
@@ -617,7 +636,7 @@
             Download pre-built binary packages for your operating system, or install directly from
             source via Cargo. Every archive has a SHA-256 checksum on the
             <a
-              href="https://github.com/andresmoschini/monospace/releases"
+              href="https://github.com/andresmoschini/monospace/releases/latest"
               data-config="release-link"
               >release page</a
             >.
@@ -629,7 +648,7 @@
               <div class="download-card-top">
                 <div class="download-platform-header">
                   <span class="download-platform-name">Windows</span>
-                  <span class="badge" data-download-status="windows">Coming soon</span>
+                  <span class="badge badge-active" data-download-status="windows">Available</span>
                 </div>
                 <span class="download-meta">x86_64 (.zip)</span>
               </div>
@@ -638,7 +657,10 @@
                 or Command Prompt.
               </div>
               <div class="download-card-bottom">
-                <a href="#" class="btn btn-secondary" data-download-platform="windows"
+                <a
+                  href="https://github.com/andresmoschini/monospace/releases/download/v0.1.4/monospace-v0.1.4-x86_64-pc-windows-msvc.zip"
+                  class="btn btn-secondary"
+                  data-download-platform="windows"
                   >Download for Windows</a
                 >
               </div>
@@ -649,7 +671,7 @@
               <div class="download-card-top">
                 <div class="download-platform-header">
                   <span class="download-platform-name">macOS</span>
-                  <span class="badge" data-download-status="macos">Coming soon</span>
+                  <span class="badge badge-active" data-download-status="macos">Available</span>
                 </div>
                 <span class="download-meta">Apple Silicon and Intel (.tar.gz)</span>
               </div>
@@ -658,10 +680,16 @@
                 into your system PATH.
               </div>
               <div class="download-card-bottom">
-                <a href="#" class="btn btn-secondary" data-download-platform="macos-arm64"
+                <a
+                  href="https://github.com/andresmoschini/monospace/releases/download/v0.1.4/monospace-v0.1.4-aarch64-apple-darwin.tar.gz"
+                  class="btn btn-secondary"
+                  data-download-platform="macos-arm64"
                   >Download for Apple Silicon</a
                 >
-                <a href="#" class="btn btn-secondary" data-download-platform="macos-x86_64"
+                <a
+                  href="https://github.com/andresmoschini/monospace/releases/download/v0.1.4/monospace-v0.1.4-x86_64-apple-darwin.tar.gz"
+                  class="btn btn-secondary"
+                  data-download-platform="macos-x86_64"
                   >Download for Intel</a
                 >
               </div>
@@ -672,7 +700,7 @@
               <div class="download-card-top">
                 <div class="download-platform-header">
                   <span class="download-platform-name">Linux</span>
-                  <span class="badge" data-download-status="linux">Coming soon</span>
+                  <span class="badge badge-active" data-download-status="linux">Available</span>
                 </div>
                 <span class="download-meta">x86_64 and ARM64 (.tar.gz)</span>
               </div>
@@ -681,10 +709,16 @@
                 emulators.
               </div>
               <div class="download-card-bottom">
-                <a href="#" class="btn btn-secondary" data-download-platform="linux-x86_64"
+                <a
+                  href="https://github.com/andresmoschini/monospace/releases/download/v0.1.4/monospace-v0.1.4-x86_64-unknown-linux-gnu.tar.gz"
+                  class="btn btn-secondary"
+                  data-download-platform="linux-x86_64"
                   >Download for x86_64</a
                 >
-                <a href="#" class="btn btn-secondary" data-download-platform="linux-arm64"
+                <a
+                  href="https://github.com/andresmoschini/monospace/releases/download/v0.1.4/monospace-v0.1.4-aarch64-unknown-linux-gnu.tar.gz"
+                  class="btn btn-secondary"
+                  data-download-platform="linux-arm64"
                   >Download for ARM64</a
                 >
               </div>
@@ -695,7 +729,9 @@
               <div class="download-card-top">
                 <div class="download-platform-header">
                   <span class="download-platform-name">crates.io</span>
-                  <span class="badge" data-config="crates-status">Coming soon</span>
+                  <span class="badge badge-active" data-config="crates-status"
+                    >Available on crates.io</span
+                  >
                 </div>
                 <span class="download-meta">Cargo package</span>
               </div>
@@ -716,7 +752,7 @@
               </div>
               <div class="download-card-bottom">
                 <a
-                  href="#"
+                  href="https://crates.io/crates/monospace"
                   class="btn btn-primary"
                   data-config="crates-link"
                   target="_blank"
@@ -811,7 +847,7 @@
               </p>
               <div class="support-card-action">
                 <a
-                  href="#"
+                  href="https://github.com/sponsors/andresmoschini"
                   class="btn btn-primary support-btn-github"
                   data-config="sponsor-link"
                   target="_blank"
@@ -924,13 +960,17 @@
                 >
               </li>
               <li>
-                <a href="#" data-config="sponsor-link" target="_blank" rel="noopener noreferrer"
+                <a
+                  href="https://github.com/sponsors/andresmoschini"
+                  data-config="sponsor-link"
+                  target="_blank"
+                  rel="noopener noreferrer"
                   >Sponsor on GitHub</a
                 >
               </li>
               <li>
                 <a
-                  href="#"
+                  href="https://ko-fi.com/andresmoschini"
                   data-config="ko-fi-link"
                   data-kofi-trigger="true"
                   target="_blank"
