@@ -1,14 +1,12 @@
 //! The chrome's own state: the bar, the keyboard, and what a press lands on.
 //!
-//! **The bar and the keyboard are one thing** (rule 1 of #189): the drop-down is the bar's, so a
-//! menu that stays open implies the bar holds the keyboard, and a meaning carried out closes the
-//! one and gives the other back together. [`Chrome`] owns the pair so that no module can do half
-//! of it.
+//! **Bar focus and an open drop-down are one state** (D1 of #416): focusing the bar always opens a
+//! drop-down (`is_bar() == popup_active()`), and closing it always returns the keyboard to the
+//! diagram region. [`Chrome`] owns the pair so that no module can do half of it.
 //!
 //! **The leaf is not a meaning** (D1 of #189): a press, `F10`, `Alt` plus a label's character and
-//! the `Esc` that closes nothing move the keyboard where they are read, and none of them becomes
-//! an action. [`Target`] is the one answer to where a press landed, and [`Keyboard`] is the only
-//! thing that moves the leaf.
+//! `Esc` move the keyboard where they are read, and none of them becomes an action. [`Target`] is
+//! the one answer to where a press landed, and [`Keyboard`] is the only thing that moves the leaf.
 
 use monospace_core::Offset;
 use rat_widget::menu::MenubarState;
@@ -31,9 +29,9 @@ pub(crate) enum Focus {
 /// The keyboard, and the ways it moves.
 ///
 /// **The leaf is not a meaning** (D1 of #189): a press, `F10`, `Alt` plus a label's character and
-/// the `Esc` that closes nothing move the keyboard where they are read, and none of them becomes
-/// an action. **The moves are named here so that no module writes the leaf**: the bar asks for the
-/// keyboard and gives it back, and a press addresses it by its target.
+/// `Esc` move the keyboard where they are read, and none of them becomes an action. **The moves
+/// are named here so that no module writes the leaf**: the bar asks for the keyboard and gives it
+/// back, and a press addresses it by its target.
 ///
 /// **A move says whether it moved**, which is what owes the frame: a key that asks for the leaf
 /// already held changes nothing on the screen.
@@ -73,26 +71,14 @@ impl Keyboard {
         self.leaf = Focus::Region;
         moved
     }
-
-    /// A move to the leaf the target names, saying whether it moved.
-    ///
-    /// **A target in neither leaf leaves it alone**: the status line and empty space are not
-    /// destinations for the keyboard.
-    fn move_to(&mut self, target: Target) -> bool {
-        match target {
-            Target::Bar => self.move_to_bar(),
-            Target::Border | Target::Interior(_) => self.move_to_region(),
-            Target::Nothing => false,
-        }
-    }
 }
 
 /// The chrome's own state: the bar and the keyboard.
 ///
-/// **The pair is one thing** (rule 1 of #189): the drop-down is the bar's, so a menu that stays
-/// open implies the bar holds the keyboard, and a meaning carried out closes the one and gives the
-/// other back together. They travel together so that a handler cannot be handed a bar with the
-/// keyboard somewhere else, and so that the closing has one home.
+/// **Bar focus and an open drop-down are one state** (D1 of #416): focusing the bar always opens a
+/// drop-down, and closing it always returns the keyboard to the region. They travel together so
+/// that no handler can leave the bar focused with no drop-down open or a drop-down open without
+/// focus.
 pub(crate) struct Chrome {
     menu: MenubarState,
 
@@ -115,9 +101,9 @@ impl Chrome {
 
     /// The bar's own state, for the widget that answers its events and the frame that draws it.
     ///
-    /// **The mutable door is the widget's and the frame's**: `rat-menu` opens and closes the
-    /// drop-down itself, and the frame hands it the state to paint. What the application does
-    /// about the pair is [`Self::close`].
+    /// **The mutable door is the widget's and the frame's**: `rat-menu` paints and navigates the
+    /// bar and its drop-down, while [`Self::open_bar`], [`Self::open_label`], and [`Self::close`]
+    /// keep focus and drop-down visibility coupled.
     pub(crate) fn menu_mut(&mut self) -> &mut MenubarState {
         &mut self.menu
     }
@@ -127,22 +113,27 @@ impl Chrome {
         self.menu.popup_active()
     }
 
-    /// The drop-down closes while the bar keeps the keyboard.
-    ///
-    /// **An entry taken is this and not [`Self::close`]**: the meaning is carried out afterwards,
-    /// and that is what gives the keyboard back.
-    pub(crate) fn close_popup(&mut self) {
-        self.menu.set_popup_active(false);
+    /// Focuses the bar and opens the drop-down for the selected label (defaulting to `0`),
+    /// returning whether focus or drop-down state changed (D1 and D2 of #416).
+    pub(crate) fn open_bar(&mut self) -> bool {
+        let moved = self.keyboard.move_to_bar();
+        let opened = !self.menu.popup_active();
+        if self.menu.bar.selected().is_none() {
+            self.menu.bar.select(Some(0));
+        }
+        self.menu.set_popup_active(true);
+        moved || opened
     }
 
-    /// The bar asks for the keyboard, saying whether it moved.
-    pub(crate) fn move_to_bar(&mut self) -> bool {
-        self.keyboard.move_to_bar()
-    }
-
-    /// The bar gives the keyboard back, saying whether it moved.
-    pub(crate) fn move_to_region(&mut self) -> bool {
-        self.keyboard.move_to_region()
+    /// Focuses the bar and opens `label`'s drop-down, clearing stale drop-down selection when
+    /// switching labels, returning whether anything changed (D3 of #416).
+    pub(crate) fn open_label(&mut self, label: usize) -> bool {
+        let switched = self.menu.bar.selected() != Some(label);
+        if switched {
+            self.menu.bar.select(Some(label));
+            self.menu.popup.select(None);
+        }
+        self.open_bar() || switched
     }
 
     /// The leaf that holds the keyboard.
@@ -155,18 +146,27 @@ impl Chrome {
         self.keyboard.is_bar()
     }
 
-    /// A move to the leaf the target names, saying whether it moved.
+    /// Moves focus for a left press at `target`, saying whether focus or drop-down state changed
+    /// (D1 and D5 of #416).
+    ///
+    /// A press on a menu label or open drop-down opens the bar; a press anywhere else — the
+    /// diagram's border, its interior, blank row-0 space, or the status bar — closes any open
+    /// drop-down and returns the keyboard to the region.
     pub(crate) fn move_to(&mut self, target: Target) -> bool {
-        self.keyboard.move_to(target)
+        match target {
+            Target::Bar => self.open_bar(),
+            Target::Border | Target::Interior(_) | Target::Nothing => self.close(),
+        }
     }
 
-    /// **A meaning carried out closes the drop-down and gives the keyboard back together**
-    /// (rule 13 of #189): what a person took from the bar is done, and what is left to do is in
-    /// the drawing. **The two are one operation** because a menu nobody holds the keyboard on is
-    /// not open, and doing one without the other is the state this type exists to prevent.
-    pub(crate) fn close(&mut self) {
-        self.close_popup();
-        self.keyboard.move_to_region();
+    /// Closes the drop-down, clears its item selection, and returns the keyboard to the region
+    /// together, returning whether anything changed (D1 of #416; rule 13 of #189).
+    pub(crate) fn close(&mut self) -> bool {
+        let moved = self.keyboard.move_to_region();
+        let closed = self.menu.popup_active();
+        self.menu.set_popup_active(false);
+        self.menu.popup.select(None);
+        moved || closed
     }
 }
 
@@ -179,7 +179,7 @@ impl Chrome {
 /// drawing (rule 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
-    /// The bar, its labels, and the drop-down it opens.
+    /// A menu bar label, or the drop-down it opens.
     Bar,
 
     /// The region's border: the keyboard's, with no cell of the drawing under it.
@@ -188,6 +188,6 @@ pub(crate) enum Target {
     /// The diagram's interior, at this cell of its window.
     Interior(Offset),
 
-    /// Neither leaf: the status line, or a rectangle no frame drew into.
+    /// Neither leaf: blank space on row 0, the status line, or a rectangle no frame drew into.
     Nothing,
 }

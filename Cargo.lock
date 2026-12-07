@@ -841,9 +841,9 @@ checksum = "f5e21530efd080def42674059771a7a9f10066f79bd0b67ed8a6ef9cbef78917"
 
 [[package]]
 name = "rat-event"
-version = "2.1.0"
+version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8791fc15b399e958369ce532e9bf2bc3588f364d1e508d0ae122d0fb76a3065"
+checksum = "4c49fd594760bd6b892298c87120131ddd73bb1c63aa192112d90dd19537e23a"
 dependencies = [
  "log",
  "ratatui-core",
@@ -852,9 +852,9 @@ dependencies = [
 
 [[package]]
 name = "rat-focus"
-version = "2.1.1"
+version = "2.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de995d0bfa85aa8a716997903487cf250a35159695cf576be220239bbe1e2bfb"
+checksum = "1d117c0be4a88eddc0de95514019475b6ed0f1e43ef79ce2bdf5611fba64e954"
 dependencies = [
  "fxhash",
  "log",
@@ -865,9 +865,9 @@ dependencies = [
 
 [[package]]
 name = "rat-ftable"
-version = "2.2.0"
+version = "2.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "911668e644c6415e2811afa422d4b0873bf54040dd26bd3ca697ed33bc060f9c"
+checksum = "5daa296713d1ed5b32ffe6a557553d1b3173d934a2dfa79102972358852777b0"
 dependencies = [
  "log",
  "rat-cursor",
@@ -881,10 +881,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "rat-menu"
-version = "3.1.1"
+name = "rat-ftable2"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c644bb5dd76f6b3f16dedd38e271ad44d4a68cfcd2b032707d1eeb1a92903cff"
+checksum = "9ecd4440b5c5f50b63e9a812b1c96b39effb513b6ea805df6cf01c2676558ce6"
+dependencies = [
+ "log",
+ "rat-cursor",
+ "rat-event",
+ "rat-focus",
+ "rat-ftable",
+ "rat-reloc",
+ "rat-scrolled",
+ "ratatui-core",
+ "ratatui-crossterm",
+ "ratatui-widgets",
+]
+
+[[package]]
+name = "rat-menu"
+version = "3.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f859359eaf126b31e7a8bac9f7c8c4a3dce97b6fa7ba9a733d0b35043875fe9a"
 dependencies = [
  "log",
  "rat-cursor",
@@ -901,9 +919,9 @@ dependencies = [
 
 [[package]]
 name = "rat-popup"
-version = "3.0.2"
+version = "3.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4e217dd50d20a10739f62d41a81212e5b5e548d56bcdbdf457c91cc236efbf6"
+checksum = "9a00528653dc7647efb787f33824e70af875df2e378641fde75df5dc9c683d34"
 dependencies = [
  "log",
  "rat-cursor",
@@ -926,9 +944,9 @@ dependencies = [
 
 [[package]]
 name = "rat-salsa"
-version = "4.0.3"
+version = "4.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aee974aad1df265451e2b1d11a086999bd5a0585a971671146ce1b52e85ce9a3"
+checksum = "36df0380f52030bf1d50877c35ac5a913fa859ff3d7c57a5176feaa198edeaee"
 dependencies = [
  "crossbeam",
  "log",
@@ -936,14 +954,13 @@ dependencies = [
  "rat-focus",
  "ratatui-core",
  "ratatui-crossterm",
- "ratatui-widgets",
 ]
 
 [[package]]
 name = "rat-scrolled"
-version = "2.0.2"
+version = "2.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "704022f132ae450adce30adcba41c43503ca3d832611905e6c1e90fe8b94c0c3"
+checksum = "0fae8f45556e46672ea09749b3744ceed48d634278acf9c7209f7a39cc0e1dad"
 dependencies = [
  "log",
  "rat-event",
@@ -955,9 +972,9 @@ dependencies = [
 
 [[package]]
 name = "rat-text"
-version = "3.1.0"
+version = "3.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e060ccf18e6a44d3d381d748315503a0bffaee52b9cd724fd71d3d791162ac3f"
+checksum = "9a675534ddc5a6485485e078542f892c5a2e384e1cc30e8ce24198424566c27f"
 dependencies = [
  "chrono",
  "dyn-clone",
@@ -982,9 +999,9 @@ dependencies = [
 
 [[package]]
 name = "rat-theme4"
-version = "4.5.3"
+version = "4.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "003d9f6e99ab047aa7c2ca7b2bbade5b1bc39ef9251a965b6a14c615eecdc1a2"
+checksum = "87de0266a0d180c4eea2ccc5b151295e626aac95219ced34c38ef47d006d770a"
 dependencies = [
  "log",
  "rat-widget",
@@ -994,9 +1011,9 @@ dependencies = [
 
 [[package]]
 name = "rat-widget"
-version = "3.2.1"
+version = "3.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "029ce6c4198efed2080f97d4c452b877abdc1521f963c4d20cb95a2ba4503c2f"
+checksum = "4560195dcd35a57c29ec7eb9309bdd8cd07459f9fbb15b00f35a7a7522f1ec81"
 dependencies = [
  "chrono",
  "log",
@@ -1005,6 +1022,7 @@ dependencies = [
  "rat-event",
  "rat-focus",
  "rat-ftable",
+ "rat-ftable2",
  "rat-menu",
  "rat-popup",
  "rat-reloc",

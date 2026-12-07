@@ -5,18 +5,17 @@
 //! the two are drawn at different moments: the line with the rest of the frame, the pop-up after
 //! the region it covers.
 //!
-//! **The bar is one of the two leaves that hold the keyboard.** Which one holds it is the
-//! application's answer — kept in `AppState` — and the bar is handed it: the widget draws its
-//! selected label differently only while it has the focus, and it answers a key only while it has
-//! it. **The bar asks for the keyboard and gives it back**: `F10` asks for it from either leaf,
-//! `Alt` plus a navigation character brings it with the press, and `Esc` with nothing left to close
-//! gives it back. **A leaf is not a meaning** (D1 of #189): these three keys move the keyboard
-//! where they are read, so the bar moves it and no action names a leaf. The rules about the focus
-//! are #189's.
+//! **The bar is one of the two leaves that hold the keyboard, and focusing it opens its drop-down**
+//! (D1 of #416). Which leaf holds the keyboard is kept in `Chrome`, coupled with whether the
+//! drop-down is open: `F10` toggles the bar open and closed (D2), `Alt` plus a label's navigation
+//! character opens that label or toggles it closed if already open (D3, D4), and a single `Esc`
+//! closes the drop-down and returns the keyboard to the region (D1). **A leaf is not a meaning**
+//! (D1 of #189): these keys move the keyboard where they are read, so no action names a leaf.
 //!
-//! **The framework's keys are the framework's.** The navigation character opens a drop-down, the
-//! arrows move it, `Enter` takes an entry and `Esc` closes it, and all four are the menu
-//! widget's own handling. What the bar adds is what an entry means.
+//! **The framework's in-menu keys remain the framework's.** While a drop-down is open, the arrows
+//! move across labels and entries, `Enter` and enabled navigation characters take an entry, and
+//! re-activating the already-open top-level label closes the menu and returns focus to the region
+//! (D4 of #416). What the bar adds is what an entry means.
 
 use rat_theme4::WidgetStyle;
 use rat_theme4::theme::SalsaTheme;
@@ -196,93 +195,74 @@ const ABOUT: usize = 0;
 /// label that changed. The caller's chain stops there, so nothing after the bar is asked with the
 /// keyboard somewhere other than where it was when the event arrived.
 pub(crate) fn handle(raw: &Event, chrome: &mut Chrome) -> Reply {
-    let bar = chrome.is_bar();
-
-    // **`F10` asks for the bar** (D4, amended): the key every terminal reports, where a bare `Alt`
-    // is not one. It asks for the keyboard and opens nothing, so the bar looks focused with no
-    // drop-down in the way.
-    if !bar && asks_for_the_bar(raw) {
-        chrome.move_to_bar();
+    // **`F10` toggles the menu bar open and closed** (D2 of #416): from the region it focuses the
+    // bar and opens the selected label's drop-down; while open it closes the drop-down and returns
+    // the keyboard to the region.
+    if is_f10(raw) {
+        if chrome.is_bar() {
+            chrome.close();
+        } else {
+            chrome.open_bar();
+        }
         return Reply::Repaint;
     }
 
-    // **`Esc` on a bar with nothing left to close gives the keyboard back** (rule 5): the widget
-    // answers the key while a drop-down is open, and this is the press after it.
-    if bar && steps_back(raw, chrome.menu()) {
-        chrome.move_to_region();
+    // **A single `Esc` closes the open drop-down and returns the keyboard to the region** (D1 of
+    // #416): `rat-menu 3.3.0` no longer handles `Esc` inside `PopupMenuState`.
+    if chrome.is_bar() && is_escape(raw) {
+        chrome.close();
         return Reply::Repaint;
     }
 
-    // **The guard reads the event as it arrived, before the `Alt` translation** (D5 of #231): it
-    // never matches an `Alt` press, so a character that names a top-level label still reaches the
-    // bar.
+    // **`Alt` plus a top-level label's navigation character addresses that label directly** (D3
+    // and D4 of #416): opening a closed or different label, or closing the menu if that label is
+    // already open, without translating to a bare character.
+    if let Some(label) = alt_label(raw) {
+        if chrome.is_bar() && chrome.menu().bar.selected() == Some(label) {
+            chrome.close();
+        } else {
+            chrome.open_label(label);
+        }
+        return Reply::Repaint;
+    }
+
+    // **The guard protects disabled drop-down entries** (D5 of #231): `rat-menu 3.3.0` still
+    // bypasses `disabled` on `Enter`, left click, `Up`/`Down`, `Home`/`End`, and bare navigation
+    // characters.
     if let Some(reply) = guard_disabled_popup_event(raw, chrome) {
         return reply;
     }
 
-    let translated;
-    let alt_char = alt_navigation(raw);
-    let (raw, arriving) = match alt_char {
-        Some(character) => {
-            translated = Event::Key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE));
-            let arrived = !chrome.is_bar();
-            chrome.move_to_bar();
-            (&translated, arrived)
-        }
-        None => (raw, false),
-    };
-
-    let before_open = chrome.popup_active();
-    let before_focus = chrome.leaf();
     let focused = chrome.is_bar();
 
-    let answer = match menubar::handle_popup_events(chrome.menu_mut(), focused, raw) {
-        // An entry was taken: it means an answer, and `callbacks` carries it out — which is also
-        // where the keyboard goes back to the region, because a meaning carried out is left there.
-        // The loop is not asked again, so an entry and the key that means the same thing end in one
-        // place. An entry nobody knows still closed the drop-down, so it owes the frame.
+    match menubar::handle_popup_events(chrome.menu_mut(), focused, raw) {
+        // An entry was taken: close the drop-down and return focus together before carrying out
+        // its meaning (D1 of #416; rule 13 of #189). An unknown entry still closed the menu and
+        // owes a repaint.
         MenuOutcome::MenuActivated(label, entry) => {
-            chrome.close_popup();
+            chrome.close();
             meaning(label, entry)
         }
 
-        // **The widget's vocabulary is finer than the application's.** Selecting, activating and
-        // hiding are all "the screen changed"; `Unchanged` took the event and changed nothing, so
-        // the chain stops there; `Continue` leaves it to the next handler.
+        // Re-activating the already-open top-level label (bare navigation character or
+        // double-click) closes the drop-down in `rat-menu 3.3.0`; return focus to the region so
+        // `Focus::Bar` never outlives the drop-down (D1 and D4 of #416).
+        MenuOutcome::Activated(_) => {
+            chrome.close();
+            Reply::Repaint
+        }
+
+        // **The widget's vocabulary is finer than the application's.** Selecting, hiding and
+        // changing are all "the screen changed"; `Unchanged` took the event and changed nothing,
+        // so the chain stops there; `Continue` leaves it to the next handler.
         MenuOutcome::Changed
         | MenuOutcome::Hide
         | MenuOutcome::Selected(_)
-        | MenuOutcome::Activated(_)
         | MenuOutcome::MenuSelected(_, _) => Reply::Repaint,
 
         MenuOutcome::Unchanged => Reply::Consumed,
 
         MenuOutcome::Continue => Reply::Ignored,
-    };
-
-    // **The widget can change the state and still say nothing.** `rat-menu` closes the drop-down
-    // when the bar loses the keyboard and answers `Continue`, so a `Consumed` that changed
-    // something is a frame owed rather than a silent event.
-    //
-    // **An ignored event stays ignored even where the state moved.** The drop-down closes because
-    // the keyboard had already left the bar, and the frame that closing owes is [`crate::callbacks`]'
-    // address answer: claiming the event here would stop the chain and the region would never see
-    // the press that took the keyboard away.
-    let state_changed = chrome.popup_active() != before_open || chrome.leaf() != before_focus;
-    let answer = if state_changed && answer != Reply::Ignored {
-        answer.and_repaint()
-    } else {
-        answer
-    };
-
-    // **The keyboard arrived with the translation** (D4): the label reversed and the drop-down
-    // opened are changes the widget has answered, and the frame is owed even where it said nothing
-    // — the keyboard that arrived is the screen changing. It cannot be an entry: an entry is only
-    // taken from an open drop-down, and an open drop-down means the bar already held the keyboard.
-    if arriving {
-        answer.and_repaint()
-    } else {
-        answer
     }
 }
 
@@ -369,13 +349,12 @@ fn guard_disabled_popup_event(raw: &Event, chrome: &mut Chrome) -> Option<Reply>
     }
 }
 
-/// The navigation character an `Alt` press names, or `None` where the event is not one.
+/// The top-level label index an `Alt` press names, or `None` where the event is not one.
 ///
-/// **The answer comes from the labels** (D4): the character the menu answers to is the letter
-/// after its `_`, and looking it up here keeps the bar the only table of names. **A press of any
-/// other key, or with any other modifier, is not one**: a bare `Alt` is not a key, and a
-/// combination that names no label changes nothing.
-fn alt_navigation(raw: &Event) -> Option<char> {
+/// **The answer comes from the labels** (D3 of #416): the character a label answers to is the
+/// letter after its `_`, and looking up the index directly keeps the bar the single table of names
+/// without forwarding a bare character into an open drop-down.
+fn alt_label(raw: &Event) -> Option<usize> {
     let Event::Key(key) = raw else {
         return None;
     };
@@ -391,19 +370,11 @@ fn alt_navigation(raw: &Event) -> Option<char> {
 
     TOP_LABELS
         .iter()
-        .any(|label| navigation(label) == Some(character))
-        .then_some(character)
+        .position(|label| navigation(label) == Some(character))
 }
 
-/// Whether the event is the `F10` press that asks for the bar.
-///
-/// **`F10` is the key every terminal reports** (D4, amended): a bare `Alt` is not one — the
-/// framework asks for the terminal's extended keys only off Windows, and a terminal without them
-/// sends nothing for `Alt` alone — so the bar is reachable from the region with a key that is
-/// always there. **It asks only for the keyboard**: no drop-down opens, and the bar draws its first
-/// label in reverse video because that is what holding the keyboard looks like. [`handle`] asks it
-/// only while the bar does not hold the keyboard, and moves the keyboard there.
-fn asks_for_the_bar(event: &Event) -> bool {
+/// Whether the event is the `F10` press that toggles the menu bar (D2 of #416).
+fn is_f10(event: &Event) -> bool {
     matches!(
         event,
         Event::Key(KeyEvent {
@@ -413,16 +384,6 @@ fn asks_for_the_bar(event: &Event) -> bool {
             ..
         })
     )
-}
-
-/// Whether the event tells the bar to give the keyboard back.
-///
-/// **A bar with a drop-down open has something to close**, so `Esc` is the widget's there; with none
-/// open the key has nothing left to do here, and this is the bar's own reading of it: the bar steps
-/// back and the keyboard goes to the region (rule 5). [`handle`] asks it only while the bar holds
-/// the keyboard, and moves the keyboard back.
-fn steps_back(event: &Event, state: &MenubarState) -> bool {
-    !state.popup_active() && is_escape(event)
 }
 
 /// Whether the event is an `Esc` press, with no modifier on it and no kind but a press.
@@ -678,7 +639,7 @@ mod tests {
 
     /// Hands the event to the bar with the keyboard on it, where the test is not about the focus.
     fn on_the_bar(event: &Event, chrome: &mut Chrome) -> Reply {
-        chrome.move_to_bar();
+        chrome.open_bar();
         handle(event, chrome)
     }
 
@@ -693,7 +654,10 @@ mod tests {
 
     /// Opens the drop-down of the label with explicit `flags`.
     fn open_with_flags(chrome: &mut Chrome, navigation: char, flags: MenuFlags) {
-        let _ = on_the_bar(&key(KeyCode::Char(navigation)), chrome);
+        let _ = handle(
+            &key_with(KeyCode::Char(navigation), KeyModifiers::ALT),
+            chrome,
+        );
         draw_flags(chrome, flags);
     }
 
@@ -786,35 +750,41 @@ mod tests {
     }
 
     #[test]
-    fn the_navigation_character_opens_the_drop_down_and_escape_closes_it() {
+    fn alt_navigation_opens_the_drop_down_and_single_escape_closes_it() {
         let mut chrome = drawn();
 
-        let outcome = on_the_bar(&key(KeyCode::Char('f')), &mut chrome);
+        let outcome = handle(
+            &key_with(KeyCode::Char('f'), KeyModifiers::ALT),
+            &mut chrome,
+        );
 
         assert!(
             matches!(outcome, Reply::Repaint),
-            "the navigation character did not report a screen change: {outcome:?}"
+            "Alt+F did not report a screen change: {outcome:?}"
         );
+        assert_eq!(chrome.leaf(), Focus::Bar, "Alt+F did not focus the bar");
         assert!(chrome.popup_active(), "the drop-down did not open");
 
-        let outcome = on_the_bar(&key(KeyCode::Esc), &mut chrome);
+        let outcome = handle(&key(KeyCode::Esc), &mut chrome);
 
         assert!(
             matches!(outcome, Reply::Repaint),
             "escape did not report a screen change: {outcome:?}"
         );
+        assert_eq!(
+            chrome.leaf(),
+            Focus::Region,
+            "escape did not return focus to the region"
+        );
         assert!(!chrome.popup_active(), "escape did not close the drop-down");
     }
 
-    /// **The key that leaves the bar is a press and nothing else** (rule 5): a release, a repeat,
-    /// and a press with a modifier on it are not the bar stepping back, and neither is a press
-    /// while a drop-down is open.
+    /// **The key that leaves the bar is a press and nothing else** (D1 of #416): a release, a
+    /// repeat, and a press with a modifier on it are not `Esc`.
     #[test]
     fn an_escape_press_is_the_bars_way_out() {
-        let mut chrome = drawn();
-
         assert!(
-            steps_back(&key(KeyCode::Esc), chrome.menu()),
+            is_escape(&key(KeyCode::Esc)),
             "the escape press was not read"
         );
 
@@ -825,49 +795,34 @@ mod tests {
                 kind,
             ));
 
-            assert!(
-                !steps_back(&event, chrome.menu()),
-                "{kind:?} was read as it"
-            );
+            assert!(!is_escape(&event), "{kind:?} was read as it");
         }
 
         assert!(
-            !steps_back(
-                &key_with(KeyCode::Esc, KeyModifiers::CONTROL),
-                chrome.menu()
-            ),
+            !is_escape(&key_with(KeyCode::Esc, KeyModifiers::CONTROL)),
             "a modified escape was read as it"
         );
         assert!(
-            !steps_back(&key(KeyCode::Enter), chrome.menu()),
+            !is_escape(&key(KeyCode::Enter)),
             "another key was read as it"
-        );
-
-        open(&mut chrome);
-        assert!(
-            !steps_back(&key(KeyCode::Esc), chrome.menu()),
-            "the escape that closes the drop-down was read as the bar stepping back"
         );
     }
 
-    /// **The key that asks for the bar is `F10` and nothing else** (D4, amended): not with a
+    /// **The key that toggles the bar is `F10` and nothing else** (D2 of #416): not with a
     /// modifier on it, not released or repeated, and not a character a label already answers to.
     #[test]
     fn a_key_that_asks_for_the_bar_is_a_press_and_nothing_else() {
+        assert!(is_f10(&key(KeyCode::F(10))), "F10 did not ask for the bar");
         assert!(
-            asks_for_the_bar(&key(KeyCode::F(10))),
-            "F10 did not ask for the bar"
-        );
-        assert!(
-            !asks_for_the_bar(&key_with(KeyCode::F(10), KeyModifiers::SHIFT)),
+            !is_f10(&key_with(KeyCode::F(10), KeyModifiers::SHIFT)),
             "a shifted F10 asked for the bar"
         );
         assert!(
-            !asks_for_the_bar(&key(KeyCode::F(9))),
+            !is_f10(&key(KeyCode::F(9))),
             "another function key asked for the bar"
         );
         assert!(
-            !asks_for_the_bar(&key(KeyCode::Char('f'))),
+            !is_f10(&key(KeyCode::Char('f'))),
             "a navigation character asked for the bar on its own"
         );
 
@@ -878,15 +833,15 @@ mod tests {
                 kind,
             ));
 
-            assert!(!asks_for_the_bar(&event), "{kind:?} asked for the bar");
+            assert!(!is_f10(&event), "{kind:?} asked for the bar");
         }
     }
 
-    /// **`F10` moves the keyboard where the key is read** (rule 5 and D4, amended): the bar is what
-    /// knows the key, so the bar is where the leaf changes, and the label that stops being reversed
-    /// is why the frame is owed. It opens nothing on the way.
+    /// **`F10` toggles the menu bar open and closed** (D2 of #416): from the region it focuses the
+    /// bar and opens its drop-down; pressed again while open it closes the drop-down and returns
+    /// focus to the region.
     #[test]
-    fn f10_moves_the_keyboard_to_the_bar_and_owes_the_frame() {
+    fn f10_toggles_the_bar_open_and_closed() {
         let mut chrome = drawn();
 
         let outcome = handle(&key(KeyCode::F(10)), &mut chrome);
@@ -900,16 +855,27 @@ mod tests {
             matches!(outcome, Reply::Repaint),
             "F10 answered {outcome:?}"
         );
-        assert!(!chrome.popup_active(), "F10 opened a drop-down");
+        assert!(chrome.popup_active(), "F10 did not open a drop-down");
+
+        let outcome = handle(&key(KeyCode::F(10)), &mut chrome);
+
+        assert_eq!(
+            chrome.leaf(),
+            Focus::Region,
+            "second F10 left the keyboard on the bar"
+        );
+        assert!(
+            matches!(outcome, Reply::Repaint),
+            "second F10 answered {outcome:?}"
+        );
+        assert!(!chrome.popup_active(), "second F10 left the drop-down open");
     }
 
-    /// **The escape that closes nothing gives the keyboard back where it is read** (rule 5): the
-    /// bar has nothing left to close, so this is the press that leaves, and the frame is owed
-    /// because the label stops being reversed.
+    /// **A single `Esc` closes the drop-down and gives the keyboard back** (D1 of #416).
     #[test]
-    fn the_escape_that_closes_nothing_gives_the_keyboard_back() {
+    fn a_single_escape_closes_the_drop_down_and_gives_the_keyboard_back() {
         let mut chrome = drawn();
-        chrome.move_to_bar();
+        chrome.open_bar();
 
         let outcome = handle(&key(KeyCode::Esc), &mut chrome);
 
@@ -918,9 +884,109 @@ mod tests {
             Focus::Region,
             "the escape left the keyboard on the bar"
         );
+        assert!(!chrome.popup_active(), "the escape left the drop-down open");
         assert!(
             matches!(outcome, Reply::Repaint),
             "the escape answered {outcome:?}"
+        );
+    }
+
+    /// **`Alt+E` while `File` is open switches to `Edit` directly without triggering `File > Export
+    /// as Text`** (D3 of #416).
+    #[test]
+    fn alt_e_while_file_is_open_switches_to_edit_without_triggering_export() {
+        let mut chrome = drawn();
+        open(&mut chrome);
+
+        let outcome = handle(
+            &key_with(KeyCode::Char('e'), KeyModifiers::ALT),
+            &mut chrome,
+        );
+
+        assert_eq!(outcome, Reply::Repaint, "Alt+E answered {outcome:?}");
+        assert_eq!(chrome.leaf(), Focus::Bar, "Alt+E left the bar");
+        assert!(chrome.popup_active(), "Alt+E closed the drop-down");
+        assert_eq!(
+            chrome.menu().bar.selected(),
+            Some(EDIT),
+            "Alt+E did not switch to Edit"
+        );
+    }
+
+    /// **`Alt` on the already-open top-level label closes the menu and returns focus to the
+    /// region** (D3 and D4 of #416).
+    #[test]
+    fn alt_on_the_open_label_closes_and_returns_to_region() {
+        let mut chrome = drawn();
+        open(&mut chrome);
+
+        let outcome = handle(
+            &key_with(KeyCode::Char('f'), KeyModifiers::ALT),
+            &mut chrome,
+        );
+
+        assert_eq!(outcome, Reply::Repaint, "Alt+F answered {outcome:?}");
+        assert_eq!(
+            chrome.leaf(),
+            Focus::Region,
+            "Alt+F on open File left focus on the bar"
+        );
+        assert!(
+            !chrome.popup_active(),
+            "Alt+F on open File left the drop-down open"
+        );
+    }
+
+    /// **Re-activating the open top-level label with its bare navigation character closes the menu
+    /// and returns focus to the region** (D4 of #416).
+    #[test]
+    fn bare_navigation_character_of_the_open_label_closes_and_returns_to_region() {
+        let mut chrome = drawn();
+        open(&mut chrome);
+
+        let outcome = handle(&key(KeyCode::Char('f')), &mut chrome);
+
+        assert_eq!(outcome, Reply::Repaint, "bare 'f' answered {outcome:?}");
+        assert_eq!(
+            chrome.leaf(),
+            Focus::Region,
+            "bare 'f' on open File left focus on the bar"
+        );
+        assert!(
+            !chrome.popup_active(),
+            "bare 'f' on open File left the drop-down open"
+        );
+    }
+
+    /// **Double-clicking the already-open label closes the menu and returns focus to the region**
+    /// (D4 of #416).
+    #[test]
+    fn double_click_on_the_open_label_closes_and_returns_to_region() {
+        let mut chrome = drawn();
+        open(&mut chrome);
+        let buffer = draw(&mut chrome);
+        let (column, row) = cell_of(&buffer, "File");
+        let release = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        });
+
+        let _ = handle(&click(column, row), &mut chrome);
+        let _ = handle(&release, &mut chrome);
+        let _ = handle(&click(column, row), &mut chrome);
+        let outcome = handle(&release, &mut chrome);
+
+        assert_eq!(outcome, Reply::Repaint, "double-click answered {outcome:?}");
+        assert_eq!(
+            chrome.leaf(),
+            Focus::Region,
+            "double-click on open File left focus on the bar"
+        );
+        assert!(
+            !chrome.popup_active(),
+            "double-click on open File left the drop-down open"
         );
     }
 
@@ -1190,7 +1256,7 @@ mod tests {
     #[test]
     fn the_shortcuts_are_not_the_bars() {
         let mut chrome = drawn();
-        chrome.move_to_bar();
+        chrome.open_bar();
 
         let outcome = handle(
             &key_with(KeyCode::Char('q'), KeyModifiers::CONTROL),
@@ -1203,7 +1269,10 @@ mod tests {
             "the bar answered a shortcut: {outcome:?}"
         );
         assert_eq!(chrome.leaf(), Focus::Bar, "the bar gave the keyboard away");
-        assert!(!chrome.popup_active(), "a shortcut opened a drop-down");
+        assert!(
+            chrome.popup_active(),
+            "an ignored shortcut closed the drop-down"
+        );
     }
 
     #[test]
@@ -1241,11 +1310,12 @@ mod tests {
     #[test]
     fn a_key_the_bar_does_not_use_is_nothing() {
         let mut chrome = drawn();
+        open(&mut chrome);
 
-        let outcome = on_the_bar(&key(KeyCode::Char('z')), &mut chrome);
+        let outcome = handle(&key(KeyCode::Char('z')), &mut chrome);
 
         assert_eq!(outcome, Reply::Ignored, "{outcome:?}");
-        assert!(!chrome.popup_active(), "a key opened a drop-down");
+        assert!(chrome.popup_active(), "an unused key closed the drop-down");
     }
 
     #[test]
