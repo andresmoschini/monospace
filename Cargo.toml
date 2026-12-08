@@ -57,9 +57,13 @@ invalid_rust_codeblocks = "deny"
 invalid_html_tags = "deny"
 bare_urls = "deny"
 
-# A release is what `cargo install` and the published archives build, so it is configured here rather
-# than on a workflow's command line: `cargo install --locked` reads this file, and a flag that only
-# exists in one workflow is a binary nobody else gets.
+# This release profile governs `release.yml` (prebuilt archives, Homebrew, Scoop, and
+# `cargo-binstall`), local `cargo build --release`, and `cargo install --path` / `--git`, keeping
+# every workspace build on the same settings rather than hiding flags on a workflow's command line.
+# `cargo install` from crates.io still uses Cargo's defaults: in a virtual workspace, `cargo package`
+# does not copy workspace-root profiles into member `.crate` tarballs (`rust-lang/cargo#8264`), and
+# duplicating `[profile.release]` in member crates triggers Cargo's non-root profile warning on
+# workspace builds.
 #
 # `opt-level = "s"` is the one setting a measurement decided, and it is worth writing down. Measured
 # on Windows x86_64, from an empty target directory, with `cargo build --release --locked -p

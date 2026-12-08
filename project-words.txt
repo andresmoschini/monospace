@@ -7,8 +7,8 @@
 Andrés
 andresmoschini
 binstall
-COLORTERM
 codegen
+COLORTERM
 commitlintrc
 crossterm
 ditaa
