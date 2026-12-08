@@ -978,6 +978,15 @@ samp {
   white-space: nowrap;
 }
 
+/* A block that holds more than one command wraps instead of scrolling: the Scoop card shows the
+   bucket and the install together, and a URL that has to be scrolled to is a URL nobody reads. */
+.terminal-code-block--wrapped code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  flex: 1;
+}
+
 .copy-btn {
   background: none;
   border: none;
