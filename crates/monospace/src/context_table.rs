@@ -2346,20 +2346,6 @@ mod tests {
         assert_eq!(state.session().can_undo(), can_undo);
     }
 
-    /// Every table there is, so a key the README names can be looked for in all of them rather than
-    /// in the one a reader had in mind.
-    const EVERY_TABLE: &[&[ContextBlock]] = &[
-        IDLE,
-        MULTI,
-        SELECTION,
-        STROKE_SELECT,
-        TERMINAL_SELECT,
-        LEAVING_SELECT,
-        ORDER_MODE,
-        ENDPOINT,
-        ATTACH_SELECT,
-    ];
-
     /// The key column of the README's table under `marker`, as a reader sees it: without the
     /// backticks and without the brackets the status bar draws around a key.
     ///
@@ -2382,14 +2368,19 @@ mod tests {
             .skip_while(|line| !line.trim_start().starts_with('|'))
             .take_while(|line| line.trim_start().starts_with('|'))
             .filter_map(|line| line.trim().trim_start_matches('|').split('|').next())
-            .map(|cell| cell.trim().trim_matches('`').to_string())
-            .filter(|cell| !cell.is_empty() && cell != "Key" && !cell.starts_with('-'))
+            .map(str::trim)
+            .filter(|cell| {
+                !cell.is_empty()
+                    && *cell != "Key"
+                    && !(cell.len() > 1 && cell.chars().all(|c| c == '-'))
+            })
+            .map(|cell| cell.trim_matches('`').to_string())
             .collect()
     }
 
     /// The keys every table offers, in the notation the status bar draws them.
     fn offered_keys() -> Vec<String> {
-        EVERY_TABLE
+        ALL_TABLES
             .iter()
             .flat_map(|blocks| blocks.iter())
             .flat_map(|block| block.actions.iter())
