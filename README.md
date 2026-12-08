@@ -264,7 +264,9 @@ diagram has the keyboard, and the ones the status bar offers for whatever is sel
 the first kind and the map of the second; [`docs/contextual-ui.md`](docs/contextual-ui.md) is the
 exhaustive list.
 
-Anywhere the diagram or its menu bar has the keyboard:
+All but the forced exit reach the application wherever the keyboard is, when nothing else has
+claimed the key; `Ctrl+Shift+Q` is answered before anything else, even a dialog that holds the
+keyboard:
 
 <!-- keys: anywhere -->
 
