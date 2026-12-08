@@ -10,10 +10,17 @@ special viewer. It targets Linux, macOS and Windows.
 
 ## Install
 
-- `cargo install monospace` — the interactive editor
-- `cargo install monospace-cli` — the non-interactive renderer
+- Homebrew (macOS and Linux): `brew install andresmoschini/tap/monospace`
+- Scoop (Windows): `scoop bucket add andresmoschini https://github.com/andresmoschini/homebrew-tap`
+  then `scoop install andresmoschini/monospace`
+- `cargo install monospace --locked` — the interactive editor, compiled from source
+- `cargo binstall monospace` — the same crate, from the pre-built archive
+- `cargo install monospace-cli --locked` — the non-interactive renderer
 - Pre-built binaries: https://github.com/andresmoschini/monospace/releases/latest
 - crates.io: https://crates.io/crates/monospace
+
+Homebrew and Scoop install `monospace`, the editor. `monospace-cli`, the renderer, is published on
+crates.io only.
 
 ## Docs
 

@@ -632,8 +632,8 @@
                 <span class="download-meta">Homebrew formula</span>
               </div>
               <div class="download-card-body">
-                Installs the pre-built binary from the tap, and upgrades it with
-                <code>brew upgrade</code>.
+                Installs <code>monospace</code>, the interactive editor, from the tap, and upgrades
+                it with <code>brew upgrade</code>.
                 <div class="terminal-code-block">
                   <code>brew install andresmoschini/tap/monospace</code>
                   <button
@@ -668,19 +668,21 @@
                 <span class="download-meta">Scoop manifest</span>
               </div>
               <div class="download-card-body">
-                Add the bucket once with
-                <code
-                  >scoop bucket add andresmoschini
-                  https://github.com/andresmoschini/homebrew-tap</code
-                >, then install the same release.
+                Add the bucket once and install the same release. Scoop installs
+                <code>monospace</code>, the interactive editor; <code>monospace-cli</code>, the
+                renderer, is on crates.io only.
                 <div class="terminal-code-block">
-                  <code>scoop install andresmoschini/monospace</code>
+                  <code
+                    >scoop bucket add andresmoschini
+                    https://github.com/andresmoschini/homebrew-tap<br />scoop install
+                    andresmoschini/monospace</code
+                  >
                   <button
                     type="button"
                     class="copy-btn"
-                    data-copy="scoop install andresmoschini/monospace"
+                    data-copy="scoop bucket add andresmoschini https://github.com/andresmoschini/homebrew-tap&#10;scoop install andresmoschini/monospace"
                     title="Copy to clipboard"
-                    aria-label="Copy scoop install command"
+                    aria-label="Copy scoop commands"
                   >
                     Copy
                   </button>
@@ -709,13 +711,14 @@
                 <span class="download-meta">Cargo package</span>
               </div>
               <div class="download-card-body">
-                Compile and install locally with Rust toolchain:
+                Compile and install the editor with the Rust toolchain. <code>--locked</code> builds
+                from the versions the crate was tested with.
                 <div class="terminal-code-block">
-                  <code>cargo install monospace</code>
+                  <code>cargo install monospace --locked</code>
                   <button
                     type="button"
                     class="copy-btn"
-                    data-copy="cargo install monospace"
+                    data-copy="cargo install monospace --locked"
                     title="Copy to clipboard"
                     aria-label="Copy cargo install command"
                   >

@@ -16,7 +16,7 @@ picture.
 ## Install
 
 ```sh
-cargo install monospace-cli
+cargo install monospace-cli --locked
 ```
 
 ## Draw something

@@ -3,6 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/monospace.svg)](https://crates.io/crates/monospace)
 [![docs.rs](https://docs.rs/monospace-core/badge.svg)](https://docs.rs/monospace-core)
 [![CI](https://github.com/andresmoschini/monospace/actions/workflows/ci.yml/badge.svg)](https://github.com/andresmoschini/monospace/actions/workflows/ci.yml)
+[![Built With Ratatui](https://ratatui.rs/built-with-ratatui/badge.svg)](https://ratatui.rs/)
 [![MIT license](https://img.shields.io/crates/l/monospace.svg)](LICENSE)
 [![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/andresmoschini)
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support-72a4f2?logo=kofi&logoColor=white)](https://ko-fi.com/andresmoschini)
@@ -19,8 +20,11 @@ downloads.
 ![Monospace routing connectors between two boxes in the terminal](site/assets/demo-connectors.gif)
 
 ```sh
-cargo install monospace        # compile from source
-cargo binstall monospace       # or download the pre-built archive
+brew install andresmoschini/tap/monospace   # macOS and Linux
+scoop bucket add andresmoschini https://github.com/andresmoschini/homebrew-tap
+scoop install andresmoschini/monospace      # Windows, after the bucket
+cargo install monospace --locked            # or compile from source
+cargo binstall monospace                    # or download the pre-built archive
 ```
 
 Pre-built binaries for Linux, macOS and Windows are on the
@@ -69,24 +73,28 @@ pre-built binaries on the [project page](https://andresmoschini.github.io/monosp
 
 ## Install
 
-On macOS and Linux, Homebrew installs the pre-built binary:
+Homebrew, on macOS and Linux, installs the pre-built binary and upgrades it with `brew upgrade`:
 
 ```sh
-brew tap andresmoschini/tap
 brew install andresmoschini/tap/monospace
 ```
 
-On Windows, Scoop installs the same release:
+Scoop, on Windows, installs the same release:
 
 ```sh
 scoop bucket add andresmoschini https://github.com/andresmoschini/homebrew-tap
 scoop install andresmoschini/monospace
 ```
 
-Or compile the [`monospace`](https://crates.io/crates/monospace) crate from crates.io:
+Both install `monospace`, the interactive editor. Neither installs `monospace-cli`, the
+non-interactive renderer, which is published on crates.io only.
+
+Or compile the [`monospace`](https://crates.io/crates/monospace) crate from crates.io. `--locked`
+builds from the versions in the crate's `Cargo.lock` rather than from whatever the registry resolves
+that day, and this workspace pins the crates it is built from with `=` for the same reason:
 
 ```sh
-cargo install monospace
+cargo install monospace --locked
 ```
 
 With [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall), the same crate installs from
@@ -116,7 +124,7 @@ JSON description, runs `monospace-cli`, and reads the picture back. Every coordi
 the output does not depend on a layout engine and the same description always draws the same cells.
 
 ```sh
-cargo install monospace-cli
+cargo install monospace-cli --locked    # the renderer, which is not the editor
 monospace-cli diagram.json --size 60x20
 ```
 
@@ -225,14 +233,12 @@ change the picture. Nine glyph tables are in reach: the core's own Light and eig
 it, so the same box draws in ASCII, Double, Heavy and their combinations without a second code path.
 
 **The interactive application is here.** It starts from a blank diagram or from the demonstration,
-opens a description by name, saves it and exports it as plain text; it selects a shape with a click
-or with `Tab` and `Shift+Tab` (and builds a multi-selection with `Ctrl+Click`), moves it with the
-arrows and resizes it with `Shift` and the arrows, rotates a line, duplicates a shape, edits a box's
-text in place, chooses a stroke, moves a shape through the order with `z`, attaches, detaches and
-restyles a connector's two endpoints, deletes, undoes and redoes (disabling each menu entry when
-nothing is left to give back), and scrolls the view with the wheel and with the bars. The two rows
-along the bottom say what the diagram reaches — or what the selected shape is — and offer only the
-commands that shape can take.
+opens a description by name, saves it and exports it as plain text; it selects, moves, resizes,
+rotates, duplicates, labels, restyles, reorders and deletes shapes; and it undoes and redoes,
+disabling each menu entry when nothing is left to give back. The two rows along the bottom say what
+the diagram reaches — or what the selected shape is — and offer only the commands that shape can
+take, so the shortest way to learn a key is to select a shape and read the row. The table below is
+the map.
 
 Behind that, and all of it enforced rather than merely intended:
 
@@ -250,6 +256,64 @@ the description sets and the application does not
 wheel and the bars already do ([#237](https://github.com/andresmoschini/monospace/issues/237)); and
 a status line too long for the screen, which is truncated rather than wrapped
 ([#280](https://github.com/andresmoschini/monospace/issues/280)).
+
+## Keys
+
+The editor answers to two kinds of key: the ones below, which mean the same thing wherever the
+diagram has the keyboard, and the ones the status bar offers for whatever is selected. This table is
+the first kind and the map of the second; [`docs/contextual-ui.md`](docs/contextual-ui.md) is the
+exhaustive list.
+
+Anywhere the diagram or its menu bar has the keyboard:
+
+<!-- keys: anywhere -->
+
+| Key            | Does                                                |
+| -------------- | --------------------------------------------------- |
+| `Ctrl+N`       | Starts a new blank diagram                          |
+| `Ctrl+O`       | Opens a description                                 |
+| `Ctrl+S`       | Saves the diagram                                   |
+| `Ctrl+Q`       | Quits                                               |
+| `Ctrl+Z`       | Undoes                                              |
+| `Ctrl+Shift+Z` | Redoes                                              |
+| `Ctrl+Shift+Q` | Quits whatever is holding the keyboard, no question |
+
+In the diagram, where the third column says when a key applies:
+
+<!-- keys: the diagram -->
+
+| Key          | Does                                    | When                            |
+| ------------ | --------------------------------------- | ------------------------------- |
+| `Tab`        | Selects the next shape                  | the diagram holds one           |
+| `Shift+Tab`  | Selects the previous shape              | the diagram holds one           |
+| `b`          | Creates a box in the middle of the view | nothing is selected             |
+| `l`          | Creates a vertical line                 | nothing is selected             |
+| `c`          | Creates a connector                     | nothing is selected             |
+| `↑↓←→`       | Moves the shape one cell                | it is a shape an arrow can move |
+| `Shift+↑↓←→` | Resizes the shape                       | it is a box                     |
+| `Shift+←→`   | Lengthens or shortens it                | it is a horizontal line         |
+| `Shift+↑↓`   | Lengthens or shortens it                | it is a vertical line           |
+| `r`          | Rotates it                              | it is a line                    |
+| `t`          | Edits its text                          | it is a box                     |
+| `1`          | Edits the end the connector leaves from | it is a connector               |
+| `2`          | Edits the end it arrives at             | it is a connector               |
+| `i`          | Swaps its two terminals                 | it is a connector               |
+| `s`          | Picks its stroke                        | a shape is selected             |
+| `z`          | Moves it through the order              | a shape is selected             |
+| `d`          | Duplicates it                           | a shape is selected             |
+| `Del`        | Deletes it                              | a shape is selected             |
+| `Esc`        | Deselects                               | a shape is selected             |
+
+The menu bar is the other keyboard: `F10` opens it, `Alt` plus the underlined character of a label
+(`Alt+F`, `Alt+E`, `Alt+H`) opens that one, the arrows and `Home`/`End` move inside it, `Enter`
+takes the entry, and `Esc` closes it. A click does the same thing at the same places, and a click in
+the diagram selects the shape under the pointer, with `Ctrl+Click` adding to a multi-selection.
+
+A sub-mode is a second row of keys while it lasts: `1`–`5` pick a stroke or a terminal style,
+`Home`/`End` and `PgUp`/`PgDn` move a shape through the order, the arrows move an endpoint, `+` and
+`-` adjust how far it stands off, `0` detaches it, `a` attaches it, `d` picks the direction it
+leaves in, and `Esc` leaves the sub-mode. The row under the diagram offers exactly those, and
+nothing a sub-mode does not take.
 
 ## Getting started
 
