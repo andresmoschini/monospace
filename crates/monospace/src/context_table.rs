@@ -2345,4 +2345,85 @@ mod tests {
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
         assert_eq!(state.session().can_undo(), can_undo);
     }
+
+    /// The key column of the README's table under `marker`, as a reader sees it: without the
+    /// backticks and without the brackets the status bar draws around a key.
+    ///
+    /// **The marker is what makes this a check rather than a guess.** It names the line the table
+    /// starts after, and the rows are the lines of the table that follow, so a table that moved
+    /// upstairs in the document is still the table this test reads.
+    fn documented_keys(marker: &str) -> Vec<String> {
+        let readme = include_str!("../../../README.md");
+        let mut lines = readme
+            .lines()
+            .skip_while(|line| !line.contains(marker))
+            .skip(1);
+        assert!(
+            readme.lines().any(|line| line.contains(marker)),
+            "the README no longer carries `{marker}`"
+        );
+
+        lines
+            .by_ref()
+            .skip_while(|line| !line.trim_start().starts_with('|'))
+            .take_while(|line| line.trim_start().starts_with('|'))
+            .filter_map(|line| line.trim().trim_start_matches('|').split('|').next())
+            .map(str::trim)
+            .filter(|cell| {
+                !cell.is_empty()
+                    && *cell != "Key"
+                    && !(cell.len() > 1 && cell.chars().all(|c| c == '-'))
+            })
+            .map(|cell| cell.trim_matches('`').to_string())
+            .collect()
+    }
+
+    /// The keys every table offers, in the notation the status bar draws them.
+    fn offered_keys() -> Vec<String> {
+        ALL_TABLES
+            .iter()
+            .flat_map(|blocks| blocks.iter())
+            .flat_map(|block| block.actions.iter())
+            .filter_map(|action| match action.trigger {
+                Trigger::Key(pattern) => {
+                    Some(pattern.notation().trim_matches(['[', ']']).to_string())
+                }
+                Trigger::Click => None,
+            })
+            .collect()
+    }
+
+    /// **The README may name a key the table offers and no other.** It is allowed to leave a key
+    /// out — a reader does not need `PgUp` on the first screen — but a key it names has to be one
+    /// the status bar will accept, or the page teaches a key that does nothing.
+    #[test]
+    fn every_diagram_key_the_readme_names_is_one_a_table_offers() {
+        let offered = offered_keys();
+        let named = documented_keys("<!-- keys: the diagram -->");
+
+        assert!(!named.is_empty(), "the README's diagram table is empty");
+        for key in named {
+            assert!(
+                offered.contains(&key),
+                "the README names `{key}`, which no context table offers; it offers {offered:?}"
+            );
+        }
+    }
+
+    /// The application-wide table is small enough that the README carries all of it, in both
+    /// directions: a shortcut added to `shortcuts::` and not to the page is a key nobody reads
+    /// about, and the other way round is worse.
+    #[test]
+    fn the_readme_names_every_application_shortcut_and_no_other() {
+        let mut documented = documented_keys("<!-- keys: anywhere -->");
+        let mut shortcutted = crate::shortcuts::documented();
+        documented.sort();
+        shortcutted.sort();
+
+        assert!(
+            !documented.is_empty(),
+            "the README's shortcut table is empty"
+        );
+        assert_eq!(documented, shortcutted);
+    }
 }

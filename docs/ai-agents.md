@@ -12,7 +12,7 @@ the shapes are in [`docs/diagram-model.md`](diagram-model.md).
 ## Install and check the binary
 
 ```sh
-cargo install monospace-cli
+cargo install monospace-cli --locked
 monospace-cli --symbols
 ```
 

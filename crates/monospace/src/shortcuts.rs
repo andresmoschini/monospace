@@ -186,6 +186,35 @@ pub(crate) fn events_unclaimed() -> Vec<Event> {
     events_at(Reach::Unclaimed)
 }
 
+/// How the table is written for a reader, which is how the menu draws a shortcut: `Ctrl+` and then
+/// `Shift+`, in that order, then the character the key carries in upper case.
+///
+/// Compiled for tests alone: it is what holds the README's table to this one. A row that is not a
+/// character is refused rather than given a `Debug` name nobody chose — the next row of that kind
+/// has to decide what it reads as, which is the moment to think about it.
+#[cfg(test)]
+pub(crate) fn documented() -> Vec<String> {
+    SHORTCUTS
+        .iter()
+        .map(|shortcut| {
+            let mut text = String::new();
+            if shortcut.modifiers.contains(KeyModifiers::CONTROL) {
+                text.push_str("Ctrl+");
+            }
+            if shortcut.modifiers.contains(KeyModifiers::SHIFT) {
+                text.push_str("Shift+");
+            }
+            match shortcut.key {
+                KeyCode::Char(character) => {
+                    text.push(character.to_ascii_uppercase());
+                    text
+                }
+                _ => panic!("a shortcut that is not a character has no notation yet"),
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,5 +343,22 @@ mod tests {
         for reach in [Reach::Always, Reach::Unclaimed] {
             assert_eq!(handle_at(&event, reach), Reply::Ignored);
         }
+    }
+
+    /// The string every one of these keys is written as, which the README's table is held to.
+    #[test]
+    fn the_shortcuts_read_as_the_menu_draws_them() {
+        assert_eq!(
+            documented(),
+            [
+                "Ctrl+Shift+Q",
+                "Ctrl+N",
+                "Ctrl+O",
+                "Ctrl+S",
+                "Ctrl+Q",
+                "Ctrl+Z",
+                "Ctrl+Shift+Z",
+            ]
+        );
     }
 }
