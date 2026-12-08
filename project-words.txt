@@ -8,6 +8,7 @@ Andrés
 andresmoschini
 binstall
 COLORTERM
+codegen
 commitlintrc
 crossterm
 ditaa
