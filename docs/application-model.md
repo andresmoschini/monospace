@@ -647,11 +647,13 @@ and owning `F10`, `Alt` plus a label's navigation character, and `Esc`,
 a **shortcut**: a key that means an action, with a reach that says whether anything may consume it
 first. The table of shortcuts is the application's own, and the menu draws the shortcut of an entry
 rather than answering to it. **A leaf's handler answers the keys it owns, so not every key is a row
-of that table**: the bar answers its own three, and the region answers the keys its contextual table
-offers — the arrows, `Shift` plus the arrows, `s`, the stroke digits, `d`, `Delete` and `Esc` —
-while it holds the keyboard. The handler is handed the focus along with its own state, as the bar
-already is, and the table's two reaches say how far a shortcut is asked rather than which leaf
-answers it.
+of that table**: the bar answers its own three, and the region answers whatever keys its unified
+contextual table (`crates/monospace/src/context_table.rs`, documented across §4 and in
+[`contextual-ui.md`](contextual-ui.md)) offers for the active state and sub-mode — shape creation,
+selection cycling, direct geometry and attribute editing, sub-mode triggers and controls,
+duplication, deletion, and deselection — while it holds the keyboard. The handler is handed the
+focus along with its own state, as the bar already is, and the table's two reaches say how far a
+shortcut is asked rather than which leaf answers it.
 
 **The table of shortcuts and the menu are two places that can disagree.** The menu shows the
 shortcut of each entry on the right of it, and the application answers to the shortcut with a table
