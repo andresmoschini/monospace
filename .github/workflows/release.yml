@@ -151,19 +151,10 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: tap/.nvmrc
-          cache: npm
-          cache-dependency-path: tap/package-lock.json
 
       - name: Update the tap manifests
         shell: bash
-        run: tap/scripts/update-monospace.sh "${GITHUB_REF_NAME}" dist
-
-      - name: Install the tools the tap's gate runs
-        shell: bash
-        env:
-          # The editorconfig-checker wrapper reads this to lift the release API rate limit.
-          GITHUB_TOKEN: ${{ github.token }}
-        run: tap/scripts/setup-gate.sh
+        run: node tap/tools/update-monospace.mjs "${GITHUB_REF_NAME}" dist
 
       # The whole gate, not only the manifests: the tap's CI runs it on every push, so a subset
       # here means the first run against the new version happens after the commit, on main. This
@@ -184,11 +175,11 @@ jobs:
             echo "The tap is already at ${GITHUB_REF_NAME}; nothing to commit."
             exit 0
           fi
-          # `--no-verify` because `setup-gate.sh` installs the tap's hooks in this checkout, and
-          # `pre-commit` would re-run the gate the step above just ran with `--online` on this same
-          # tree; the tap's CI runs it again on the push. The message is a Conventional Commit
-          # because the tap's `commit-msg` hook lints with commitlint.
-          git commit --no-verify -m "chore(monospace): release ${GITHUB_REF_NAME}"
+          # No `--no-verify`: this fresh checkout has no tap hooks configured, so `pre-commit` does
+          # not run at all. The gate above already ran with `--online` on this same tree, and the
+          # tap's CI runs it again on the push. The message stays a Conventional Commit so the
+          # tap's history keeps its format.
+          git commit -m "chore(monospace): release ${GITHUB_REF_NAME}"
           git push origin HEAD:main
 
   # Publishes every crate of the workspace to crates.io, in dependency order, once the binaries are
