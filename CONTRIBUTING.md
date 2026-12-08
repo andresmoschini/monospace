@@ -457,9 +457,11 @@ clean tree before trusting it. **This is also why deletions are staged before th
 `render`, `numbering` and `specs` read the index, so a file deleted in the working tree but not
 staged is still read as though it were there.
 
-**`git commit --no-verify` is never used.** A bypassed gate is worse than no gate, because the log
-then claims a green history that was never checked. When the hook fails, fix the cause or stop and
-report.
+**`git commit --no-verify` is never used by hand.** A bypassed gate is worse than no gate, because
+the log then claims a green history that was never checked. When the hook fails, fix the cause or
+stop and report. The one place that passes the flag is the `tap` job of `release.yml`, and it does
+so because it ran the whole gate with `--online` on the same tree one step earlier: there the hook
+would repeat a check that just passed, and the tap's CI runs it again on the push.
 
 ### Commits
 

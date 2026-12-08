@@ -16,9 +16,11 @@
      - No dependency is added without asking the maintainer first, and its version and publication
        date are reported — at least seven days old. `xtask` has no dependencies and must not be the
        first thing to bend that.
-     - `git commit --no-verify` is not used. A bypassed gate is worse than no gate: the log then
-       claims a green history that was never checked. Where the hooks are not installed,
-       `cargo xtask check` is run by hand before each commit, which is the same guarantee.
+     - `git commit --no-verify` is not used by hand. A bypassed gate is worse than no gate: the log
+       then claims a green history that was never checked. Where the hooks are not installed,
+       `cargo xtask check` is run by hand before each commit, which is the same guarantee. The one
+       exception is the `tap` job of `release.yml`, which already ran the whole gate with `--online`
+       on the same tree, so its hook would repeat that run.
 
      Where the change renders something, the marker is written `render:` and the description follows
      it — copy it from CONTRIBUTING.md rather than typing it out, because a comment here that

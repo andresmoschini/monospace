@@ -184,7 +184,11 @@ jobs:
             echo "The tap is already at ${GITHUB_REF_NAME}; nothing to commit."
             exit 0
           fi
-          git commit -m "monospace ${GITHUB_REF_NAME}"
+          # `--no-verify` because `setup-gate.sh` installs the tap's hooks in this checkout, and
+          # `pre-commit` would re-run the gate the step above just ran with `--online` on this same
+          # tree; the tap's CI runs it again on the push. The message is a Conventional Commit
+          # because the tap's `commit-msg` hook lints with commitlint.
+          git commit --no-verify -m "chore(monospace): release ${GITHUB_REF_NAME}"
           git push origin HEAD:main
 
   # Publishes every crate of the workspace to crates.io, in dependency order, once the binaries are
