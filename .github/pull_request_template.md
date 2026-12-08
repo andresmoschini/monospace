@@ -18,9 +18,7 @@
        first thing to bend that.
      - `git commit --no-verify` is not used by hand. A bypassed gate is worse than no gate: the log
        then claims a green history that was never checked. Where the hooks are not installed,
-       `cargo xtask check` is run by hand before each commit, which is the same guarantee. The one
-       exception is the `tap` job of `release.yml`, which already ran the whole gate with `--online`
-       on the same tree, so its hook would repeat that run.
+       `cargo xtask check` is run by hand before each commit, which is the same guarantee.
 
      Where the change renders something, the marker is written `render:` and the description follows
      it — copy it from CONTRIBUTING.md rather than typing it out, because a comment here that
