@@ -7,6 +7,7 @@
 Andrés
 andresmoschini
 binstall
+cdylib
 codegen
 COLORTERM
 commitlintrc
