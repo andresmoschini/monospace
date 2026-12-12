@@ -52,6 +52,7 @@ truecolor
 tsify
 tuirealm
 tview
+typechecks
 underspecification
 unrequested
 urlset
