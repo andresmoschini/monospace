@@ -1,14 +1,15 @@
 /**
- * The slice's example: a drawing specified as a typed object, rendered — no string,
- * no session.
+ * The slice's example: a drawing specified as a typed object, rendered, and a session
+ * opened from description text, edited through every command arm, undone and
+ * serialized back.
  *
  * This file is typechecked against the hand-written facade (`index.d.ts`) in the
  * building stage. Executing it against the built module without a browser is the
  * distribution stage's smoke test (#455) to settle; until then this example is
  * checked, not run, and says so rather than claiming otherwise.
  */
-import { renderDescription } from "./index.js";
-import type { Description } from "./index.js";
+import { MonospaceSession, renderDescription } from "./index.js";
+import type { Command, Description } from "./index.js";
 
 const drawing: Description = {
   next_id: 28,
@@ -78,3 +79,79 @@ if (picture.owners[2]?.[2] !== 1) {
 }
 
 console.log(picture.text);
+
+// The stateful slice: open description text, carry every command arm out, walk the
+// history and serialize back. The drawing holds a box, a line and a connector, so
+// every command names a figure the diagram has when it runs.
+const session = MonospaceSession.open(`{
+  "next_id": 4,
+  "shapes": [
+    { "kind": "box", "id": 1, "at": { "x": 0, "y": 0 },
+      "size": { "width": 4, "height": 3 }, "stroke": "light" },
+    { "kind": "line", "id": 2, "at": { "x": 6, "y": 0 }, "len": 3,
+      "orientation": "horizontal", "stroke": "light" },
+    { "kind": "connector", "id": 3,
+      "from": { "at": { "kind": "reference", "shape": 1, "anchor": "right" },
+                "terminal": { "kind": "arm" } },
+      "to": { "at": { "kind": "point", "x": 9, "y": 2 }, "leaving": "left",
+              "terminal": { "kind": "arm" } },
+      "stroke": "light" }
+  ]
+}`);
+
+const commands: Command[] = [
+  { kind: "move", id: 1, by: { dx: 1, dy: 0 } },
+  { kind: "resize", id: 1, by: { dx: 1, dy: 1 } },
+  { kind: "rotateLine", id: 2 },
+  { kind: "setStroke", id: 2, stroke: "double" },
+  { kind: "setText", id: 1, text: "Hi" },
+  { kind: "invertTerminals", id: 3 },
+  { kind: "moveEndpoint", id: 3, end: "from", by: { dx: 1, dy: 0 }, out: 0 },
+  { kind: "resetEndpoint", id: 3, end: "from" },
+  { kind: "setEndpointTerminal", id: 3, end: "from", terminal: { kind: "arm" } },
+  { kind: "detachEndpoint", id: 3, end: "from" },
+  { kind: "setEndpointLeaving", id: 3, end: "from", leaving: "down" },
+  { kind: "hang", id: 3, end: "from", target: 1, anchor: "right" },
+  { kind: "forward", id: 1 },
+  { kind: "backward", id: 1 },
+  { kind: "toFront", id: 1 },
+  { kind: "toBack", id: 1 },
+  {
+    kind: "add",
+    shape: {
+      kind: "box",
+      at: { x: 0, y: 5 },
+      size: { width: 3, height: 2 },
+      stroke: "light",
+    },
+  },
+  { kind: "remove", id: 2 },
+];
+
+for (const command of commands) {
+  session.perform(command);
+}
+
+if (!session.canUndo()) {
+  throw new Error("the performed commands must leave something to undo");
+}
+if (session.undo() === null) {
+  throw new Error("undo must answer the id of the step it gave back");
+}
+if (session.redo() === null) {
+  throw new Error("redo must answer the id of the step it carried out");
+}
+
+const serialized = session.serialize();
+const reopened = MonospaceSession.open(serialized);
+if (reopened.canUndo()) {
+  throw new Error("reopening serialized text must start with an empty history");
+}
+const sessionPicture = session.render({ x: 0, y: 0, width: 20, height: 8 });
+if (sessionPicture.owners.length !== 8) {
+  throw new Error(`expected 8 owners rows, got ${String(sessionPicture.owners.length)}`);
+}
+
+console.log(sessionPicture.text);
+session.free();
+reopened.free();
