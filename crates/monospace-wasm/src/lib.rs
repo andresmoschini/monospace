@@ -907,12 +907,14 @@ impl MonospaceSession {
     }
 
     /// Whether there is a step behind the position.
+    #[wasm_bindgen(js_name = canUndo)]
     #[must_use]
     pub fn can_undo(&self) -> bool {
         self.session.can_undo()
     }
 
     /// Whether there is a step ahead of the position.
+    #[wasm_bindgen(js_name = canRedo)]
     #[must_use]
     pub fn can_redo(&self) -> bool {
         self.session.can_redo()
