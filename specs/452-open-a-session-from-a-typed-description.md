@@ -1,5 +1,6 @@
 ---
-status: draft
+status: agreed
+decided: "#453"
 date: 2026-12-12
 ---
 
@@ -7,7 +8,7 @@ date: 2026-12-12
 
 ## Why now
 
-The spec that precedes this one (#450, in review as #451) closes its D2 with the door nailed shut:
+The spec that precedes this one (#450, agreed as #451) closes its D2 with the door nailed shut:
 `MonospaceSession.open` takes JSON text, and the object-taking alternative is rejected there. Living
 with that answer for a day produces the counterexample that reopens it. A drawing specified
 declaratively in TypeScript — an object literal of exactly the shape a description file serializes
@@ -30,8 +31,9 @@ exists on `main`.
 - `MonospaceSession.open` accepting a strictly typed `Description` object in addition to the JSON
   string it takes today, dispatched at the same boundary, with both call shapes declared in the
   hand-written facade.
-- The `Description` type family exported from that facade: the envelope with `next_id`, and the
-  three shape kinds with their `id`s, a connector's endpoints included.
+- The `Description` type family, already exported from that facade since the render slice, carrying
+  `open`'s object and `describe()`'s answer: the envelope with `next_id`, and the three shape kinds
+  with their `id`s, a connector's endpoints included.
 - `MonospaceSession.describe()` returning the current diagram as a fresh `Description` object.
 - Native tests for the object path in `monospace-wasm`, and the packaged example opening an object
   literal, typechecked against the facade.
@@ -81,17 +83,18 @@ them rather than by restating them.
 
 **D3 — one DTO family, shared with #450's, extended by the envelope and the `id`.**
 
-**Answer:** the `Description` DTO lives beside #450's `Command` and `ShapeInput` DTOs in
-`monospace-wasm` and reuses them: the envelope is `next_id` plus a list of shapes, each shape is the
-`ShapeInput` forms with the `id` the diagram file carries, and endpoints, terminals, anchors and
-offsets are the same DTOs the commands already convert. `next_id` and every `id` deserialize as
-nonzero ordinals, the way the file's own reader refuses a zero by name. **Why not** define the
-object's shapes separately from `ShapeInput`: there would be two spellings of a box in one facade —
-one that `add` takes and one that only `open` takes — drifting apart at the first change to either.
-The difference between the two is exactly the `id`, and the types say so: `ShapeInput` has none
-because the diagram assigns it, `Description`'s shapes carry one because a file already did. **Why
-not** reuse the description crate's private types: they are private by design, and D3 of #450
-already settled that the serialization vocabulary lives at this boundary.
+**Answer:** the `Description` DTO family already lives in `monospace-wasm` from the render slice;
+this spec reuses it rather than defining a second spelling of a box. The envelope is `next_id` plus
+a list of shapes, each shape is the `ShapeInput` form with the `id` the diagram file carries, and
+endpoints, terminals, anchors and offsets are the same DTOs the commands already convert. `next_id`
+and every `id` deserialize as nonzero ordinals, the way the file's own reader refuses a zero by
+name. **Why not** define the object's shapes separately from `ShapeInput`: there would be two
+spellings of a box in one facade — one that `add` takes and one that only `open` takes — drifting
+apart at the first change to either. The difference between the two is exactly the `id`, and the
+types say so: `ShapeInput` has none because the diagram assigns it, `Description`'s shapes carry one
+because a file already did. **Why not** reuse the description crate's private types: they are
+private by design, and D3 of #450 already settled that the serialization vocabulary lives at this
+boundary.
 
 **D4 — `describe()` is the object's way out; `serialize()` keeps the string.**
 
@@ -103,7 +106,10 @@ one and sometimes the other makes every call site branch on what it already know
 inspection to `JSON.parse(session.serialize())` in the consumer: that is the workaround this spec
 exists to remove, and it makes the consumer re-derive, untyped, what the crate could hand over typed
 from the DTO it already owns in the other direction. The object is a snapshot: it is built per call,
-and mutating what it answers changes nothing in the session.
+and mutating what it answers changes nothing in the session. The builder writes the canonical
+spellings itself, because the core `Glyph` and `Text` values carry no serde of their own: it reads
+the public `Diagram` and mirrors the file serializer's choices — absent `fill` or `text` omitted, a
+zero `out` omitted, no `leaving` on a reference — with a test per choice.
 
 **D5 — the runtime refuses what the types cannot say.**
 
@@ -126,12 +132,11 @@ file's.
 `monospace-wasm` crate once #450's building stage has landed it on `main`; it does not amend #450's
 spec, and where the two disagree the later, narrower answer is the object's entry and the reader's
 duty to say why the earlier one was not enough. **Why not** fold the overload into #450 before it
-builds: #451 is already the agreement under review, and editing its D2 in place would make its
-record read as if the object door had never been refused — the reconsideration is the history, and
-it belongs in its own spec. **Why not** implement it independently of the crate, as a
-JavaScript-side adapter over `open(string)`: that is the `JSON.stringify` workaround with a
-library's name on it, and it would duplicate the facade's types in a second place with no runtime
-validation behind them.
+builds: #451 is already the agreement, and editing its D2 in place would make its record read as if
+the object door had never been refused — the reconsideration is the history, and it belongs in its
+own spec. **Why not** implement it independently of the crate, as a JavaScript-side adapter over
+`open(string)`: that is the `JSON.stringify` workaround with a library's name on it, and it would
+duplicate the facade's types in a second place with no runtime validation behind them.
 
 **D7 — plain data in, plain data out; no class to construct.**
 
@@ -158,7 +163,9 @@ is narrowed by this one for the object's entry, by the new-spec rule of `specs/R
 
 ## Public surface
 
-Signatures only, added to the facade of `specs/450-expose-the-editing-session-to-typescript.md`:
+Signatures added to the existing facade of `specs/450-expose-the-editing-session-to-typescript.md`;
+the `Description` family is already there from the render slice and is repeated here to show the
+shapes `open` accepts and `describe()` answers:
 
 ```ts
 export class MonospaceSession {
@@ -274,8 +281,9 @@ What the compiler refuses is already visible above: a `leaving` on a reference e
 MonospaceSession.open({ next_id: 0, shapes: [] }); // compiles; throws, naming `next_id`
 ```
 
-None of the TypeScript above has been run: the `Description` types and the overload do not exist
-yet. It is what the building stage's tests and example check, not the record of a run.
+None of the session TypeScript above has been run: the `Description` types and the render call
+already exist and are exercised by the release smoke test, but the overload and `describe()` do not
+exist yet. They are what the building stage's tests and example check, not the record of a run.
 
 ## What proves it
 
@@ -287,9 +295,9 @@ yet. It is what the building stage's tests and example check, not the record of 
 - Rule 6 by `a_zero_next_id_in_an_object_description_is_refused_by_name` and a malformed-object case
   per refusal kind the DTO can produce; rule 4 by `an_opened_object_starts_with_no_history`, which
   also adds a figure and checks the resumed numbering steps over a held ordinal.
-- The packaged example gains the literal above (trimmed to what it already draws) beside its string
-  call, typechecked against the facade in the release job as #450 requires — the overload's object
-  arm is then compile-checked, not merely declared.
+- The packaged example already carries a `Description` literal for `renderDescription`; it gains the
+  session call above beside that literal, typechecked against the facade in the release job as #450
+  requires — the overload's object arm is then compile-checked, not merely declared.
 - The gate's `specs` and the full `cargo xtask check` cover this document; no portable crate's suite
   is touched (rule 8).
 
@@ -303,6 +311,6 @@ yet. It is what the building stage's tests and example check, not the record of 
 - Whether `describe()` should also be the answer to a future `serialize` variant for other formats
   is not asked today: export formats beyond plain text remain stopped-and-renegotiated by
   `CONTRIBUTING.md`, and this object is the description format, not a new one.
-- If #450's building stage has not landed when this spec is agreed, the building branch waits for
-  the crate. The DTOs this spec reuses are #450 D3's; agreeing them twice, here and there, is the
-  cost of keeping the two changes separable.
+- This spec is agreed before #450's building stage lands, so its building branch waits for the
+  crate. The DTOs this spec reuses are #450 D3's; agreeing them twice, here and there, is the cost
+  of keeping the two changes separable.
