@@ -22,7 +22,7 @@ musl_tarball="wasm-bindgen-${wasm_bindgen_version}-x86_64-unknown-linux-musl.tar
 # for 0.2.130 (published 2026-10-30), so a substituted download fails here.
 musl_sha256="9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f"
 
-crate_version="$(sed -n 's/^wasm-bindgen = "=\([0-9.]*\)".*/\1/p' crates/monospace-wasm/Cargo.toml)"
+crate_version="$(sed -n 's/^wasm-bindgen[[:space:]]*=[[:space:]]*"=\([0-9][0-9.]*\)".*/\1/p' crates/monospace-wasm/Cargo.toml)"
 if [ -z "$crate_version" ]; then
   echo "no pinned wasm-bindgen requirement found in crates/monospace-wasm/Cargo.toml" >&2
   exit 1
@@ -57,6 +57,11 @@ stage="$work/package"
 mkdir -p "$stage"
 "$cli" --target bundler --out-dir "$stage" \
   target/wasm32-unknown-unknown/release/monospace_wasm.wasm
+# The generated declarations stay behind the hand-written facade: they describe
+# the glue wasm-bindgen emitted (a DTO arriving as `any`), not the objects a
+# caller writes, so the facade is the only declaration the tarball ships — the
+# contents spec #455 lists, asserted exact by the smoke script.
+rm -f "$stage"/*.d.ts
 cp crates/monospace-wasm/index.d.ts LICENSE README.md "$stage/"
 
 # package.json is generated here, never committed: its version is the tag being

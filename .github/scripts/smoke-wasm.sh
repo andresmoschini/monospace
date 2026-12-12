@@ -24,15 +24,27 @@ package="$consumer/node_modules/monospace-wasm"
 mkdir -p "$package"
 tar -xzf "$tarball" -C "$package"
 
-# The tarball root is the package: every file a consumer needs is asserted by
-# name before anything runs against it.
-for file in package.json index.d.ts monospace_wasm.js monospace_wasm_bg.js \
-  monospace_wasm_bg.wasm LICENSE README.md; do
-  if [ ! -f "$package/$file" ]; then
-    echo "missing $file at the root of the extracted tarball" >&2
-    exit 1
-  fi
-done
+# The tarball root is the package, and its contents are the list spec #455
+# states — asserted exact, so a file the packaging stage neither lists nor
+# should ship (a generated declaration, say) fails here rather than silently
+# reaching a consumer.
+expected_contents="LICENSE
+README.md
+index.d.ts
+monospace_wasm.js
+monospace_wasm_bg.js
+monospace_wasm_bg.wasm
+package.json"
+actual_contents="$(cd "$package" && ls -1A | sort)"
+expected_sorted="$(printf '%s\n' "$expected_contents" | sort)"
+if [ "$actual_contents" != "$expected_sorted" ]; then
+  echo "the extracted tarball root is not the stated contents:" >&2
+  echo "expected:" >&2
+  echo "$expected_sorted" >&2
+  echo "found:" >&2
+  echo "$actual_contents" >&2
+  exit 1
+fi
 if ! grep -Fq '"name": "monospace-wasm"' "$package/package.json"; then
   echo "the extracted package.json does not name monospace-wasm" >&2
   exit 1
