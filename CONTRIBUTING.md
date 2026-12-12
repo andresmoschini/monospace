@@ -94,6 +94,7 @@ you fix problems one at a time.
 | `clippy`       | Lints, including `pedantic`, with warnings denied                                           |
 | `build`        | The workspace compiles, tests and all                                                       |
 | `wasm`         | The crates the step in `xtask/src/main.rs` names still compile for `wasm32-unknown-unknown` |
+| `types`        | The wasm slice's TypeScript example is typechecked against its hand-written facade          |
 | `test`         | Unit tests, integration tests and doctests                                                  |
 | `doc`          | `cargo doc` builds, with broken intra-doc links denied                                      |
 | `render`       | Every generated picture still matches the description beside it                             |
@@ -186,7 +187,7 @@ but cannot rewrite.
   in `project-words.txt`, which carries the rule for adding to it.
 - **The gate refuses to start**, saying the Node tooling is missing or out of date. Run
   `cargo xtask setup`. It refuses rather than running the Rust half, because a summary reading "all
-  6 checks passed" when thirteen are configured is worse than an error. It compares by **content**,
+  6 checks passed" when fourteen are configured is worse than an error. It compares by **content**,
   not by timestamp, so editing `package.json` or the lockfile means running `setup` again even
   though the files on disk are the same bytes.
 
@@ -372,15 +373,17 @@ five hold none of it, and the core's public API may not assume a CLI, a TUI or a
 diagrams from the terminal; `monospace-glyph-sets`, the glyph sets the core does not ship as
 built-in data; `monospace-diagram`, the model holding a diagram after it is drawn;
 `monospace-editing`, the layer that holds a diagram while it is being changed and gives its steps
-back; and `monospace-description`, which reads a diagram's JSON file format into one.
+back; `monospace-description`, which reads a diagram's JSON file format into one; and
+`monospace-wasm`, the WebAssembly bindings over the portable crates — the agreed exception the
+render slice (#454) records, qualified here once: the next binding stops and renegotiates again.
 
 **A crate is portable because the gate's `wasm` step names it, not because nothing excludes it.**
 That list is the whole of it, so a crate added later that it does not name is outside on the same
 terms as `xtask` and `monospace-cli` already are.
 
 **A plan proposing any of these is stopped and renegotiated rather than quietly widened:**
-WebAssembly bindings, a web front-end, non-terminal GUIs, persistence, collaboration, and export
-formats beyond plain text.
+WebAssembly bindings beyond `monospace-wasm`, a web front-end, non-terminal GUIs, persistence,
+collaboration, and export formats beyond plain text.
 
 ### The public surface
 

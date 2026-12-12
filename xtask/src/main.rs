@@ -200,9 +200,23 @@ const GATE: &[Step] = &[
                 "monospace-editing",
                 "-p",
                 "monospace-glyph-sets",
+                "-p",
+                "monospace-wasm",
                 "--target",
                 "wasm32-unknown-unknown",
             ],
+        },
+    },
+    Step {
+        name: "types",
+        action: Action::Spawn {
+            program: "node_modules/.bin/tsc",
+            // The wasm slice's example typechecked against its hand-written facade, so the
+            // `typescript` devDependency is exercised by the gate rather than landing unused:
+            // a facade edit the example no longer compiles against fails here, in the open,
+            // instead of in a consumer's build. Executing the example against the built
+            // module is #455's smoke test, not this step's claim.
+            args: &["-p", "crates/monospace-wasm/tsconfig.json"],
         },
     },
     Step {
@@ -767,7 +781,13 @@ mod tests {
         let rust_and_here = select_steps(&["clippy", "build", "test", "specs"]).unwrap();
         assert!(!needs_node_tooling(&rust_and_here));
 
-        for node_step in ["prettier", "markdownlint", "editorconfig", "cspell"] {
+        for node_step in [
+            "prettier",
+            "markdownlint",
+            "editorconfig",
+            "cspell",
+            "types",
+        ] {
             let single = select_steps(&[node_step]).unwrap();
             assert!(
                 needs_node_tooling(&single),
@@ -784,12 +804,12 @@ mod tests {
         let selected = select_steps(&["specs", "prettier", "markdownlint", "cspell"]).unwrap();
         assert_eq!(
             partial_opening(&selected),
-            "running 4 of 13 steps: prettier, markdownlint, specs, cspell"
+            "running 4 of 14 steps: prettier, markdownlint, specs, cspell"
         );
         assert_eq!(
             gate_summary(&selected, &[]).unwrap(),
-            "4 of 13 checks passed; 9 not run: fmt, editorconfig, numbering, clippy, build, wasm, \
-             test, doc, render\n\
+            "4 of 14 checks passed; 10 not run: fmt, editorconfig, numbering, clippy, build, \
+             wasm, types, test, doc, render\n\
              This was not the gate. Run `cargo xtask check` with no arguments before committing."
         );
 
@@ -800,10 +820,10 @@ mod tests {
         );
 
         let all = select_steps(&[]).unwrap();
-        assert_eq!(gate_summary(&all, &[]).unwrap(), "all 13 checks passed");
+        assert_eq!(gate_summary(&all, &[]).unwrap(), "all 14 checks passed");
         assert_eq!(
             gate_summary(&all, &["fmt"]).unwrap_err(),
-            "1 of 13 checks failed: fmt"
+            "1 of 14 checks failed: fmt"
         );
     }
 
