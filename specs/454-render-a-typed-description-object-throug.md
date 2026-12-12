@@ -1,5 +1,6 @@
 ---
-status: draft
+status: agreed
+decided: "#456"
 date: 2026-12-12
 ---
 
