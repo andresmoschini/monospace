@@ -3,13 +3,17 @@
  * opened from description text, edited through every command arm, undone and
  * serialized back.
  *
- * This file is typechecked against the hand-written facade (`index.d.ts`) in the
- * building stage. Executing it against the built module without a browser is the
- * distribution stage's smoke test (#455) to settle; until then this example is
- * checked, not run, and says so rather than claiming otherwise.
+ * The quality gate typechecks this file against the hand-written facade (`index.d.ts`).
+ * The release smoke test also runs it against the packaged WebAssembly module.
  */
 import { MonospaceSession, renderDescription } from "./index.js";
 import type { Command, Description } from "./index.js";
+
+// Typecheck the factory-only contract without executing the invalid constructor.
+if (false) {
+  // @ts-expect-error Use MonospaceSession.open to create a session.
+  new MonospaceSession();
+}
 
 const drawing: Description = {
   next_id: 28,
@@ -135,11 +139,44 @@ for (const command of commands) {
 if (!session.canUndo()) {
   throw new Error("the performed commands must leave something to undo");
 }
+const beforeUndo = session.serialize();
 if (session.undo() === null) {
   throw new Error("undo must answer the id of the step it gave back");
 }
-if (session.redo() === null) {
-  throw new Error("redo must answer the id of the step it carried out");
+
+// Rule 8: malformed commands must not mutate the diagram or replace the redo step.
+const beforeRejectedCommands = session.serialize();
+const canUndoBeforeRejection = session.canUndo();
+const canRedoBeforeRejection = session.canRedo();
+for (const command of [
+  { kind: "move", id: 1, by: [1, 0] },
+  { kind: "resize", id: 1, by: [1, 1] },
+  { kind: "moveEndpoint", id: 3, end: "from", by: [1, 0], out: 0 },
+] as const) {
+  let refused = false;
+  try {
+    // @ts-expect-error Displacements require a { dx, dy } object, not an array.
+    session.perform(command);
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes("`by`")) {
+      throw error;
+    }
+    refused = true;
+  }
+  if (!refused) {
+    throw new Error(`${command.kind} must reject an array displacement`);
+  }
+  if (
+    session.serialize() !== beforeRejectedCommands ||
+    session.canUndo() !== canUndoBeforeRejection ||
+    session.canRedo() !== canRedoBeforeRejection
+  ) {
+    throw new Error(`${command.kind} rejection must leave the diagram and history unchanged`);
+  }
+}
+
+if (session.redo() !== 2 || session.serialize() !== beforeUndo) {
+  throw new Error("redo must restore the removal of shape 2");
 }
 
 const serialized = session.serialize();

@@ -47,7 +47,7 @@
 //! description's own spelling minus the `id` the diagram assigns, and endpoints use the
 //! `"from"` and `"to"` names the description format already writes.
 
-use std::num::NonZeroU16;
+use std::{fmt, num::NonZeroU16};
 
 use monospace_core::{
     Buffer, Direction, Glyph, Offset, Orientation as CoreOrientation, OwnerReader, Pos, Stroke,
@@ -59,6 +59,7 @@ use monospace_diagram::{
     ShapeId,
 };
 use monospace_editing::{Command as EditingCommand, Session};
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 use wasm_bindgen::prelude::*;
 
@@ -259,6 +260,29 @@ impl From<OffsetDescription> for Delta {
             dy: offset.dy,
         }
     }
+}
+
+/// A command's `by` has named axes. The derived struct deserializer also accepts
+/// sequences, so only forward maps to it without changing description offsets.
+fn command_displacement<'de, D>(deserializer: D) -> Result<OffsetDescription, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct DisplacementVisitor;
+
+    impl<'de> Visitor<'de> for DisplacementVisitor {
+        type Value = OffsetDescription;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a `{ dx, dy }` object for `by`")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+            OffsetDescription::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+
+    deserializer.deserialize_any(DisplacementVisitor)
 }
 
 /// What an endpoint's `at` is, tagged by `kind`: a point, or a reference to a side of
@@ -466,11 +490,13 @@ enum CommandInput {
     Move {
         #[serde(deserialize_with = "id")]
         id: NonZeroU16,
+        #[serde(deserialize_with = "command_displacement")]
         by: OffsetDescription,
     },
     Resize {
         #[serde(deserialize_with = "id")]
         id: NonZeroU16,
+        #[serde(deserialize_with = "command_displacement")]
         by: OffsetDescription,
     },
     RotateLine {
@@ -496,6 +522,7 @@ enum CommandInput {
         #[serde(deserialize_with = "id")]
         id: NonZeroU16,
         end: EndTarget,
+        #[serde(deserialize_with = "command_displacement")]
         by: OffsetDescription,
         out: i16,
     },

@@ -143,6 +143,8 @@ export interface RenderedPicture {
  * carried as numbers, and a call that has no id to answer answers `null`, never
  * `undefined`. `free()` releases the object, and any call after it throws. */
 export class MonospaceSession {
+  private constructor();
+
   /** Opens description text as a session with no history behind it. An empty diagram
    * is `{"next_id": 1, "shapes": []}`. Throws, carrying the parser's message, when
    * the text is not a description this build reads. */

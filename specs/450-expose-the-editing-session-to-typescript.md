@@ -1,6 +1,7 @@
 ---
-status: agreed
+status: implemented
 decided: "#451"
+implemented: "#465"
 date: 2026-12-12
 ---
 
@@ -321,10 +322,6 @@ session.perform({ kind: "move", id: 99, by: { dx: 1, dy: 0 } }); // answers null
 session.canUndo(); // unchanged by the call above
 ```
 
-None of the session TypeScript above has been run: the render slice's example is executed by the
-release smoke test, but no session binding exists to run these calls against yet. The session parts
-are what the building stage's tests and example check, not the record of a run.
-
 ## What proves it
 
 - Rule 8's refusal and rule 2's silence are the session's own contract, already pinned by the
@@ -340,7 +337,9 @@ are what the building stage's tests and example check, not the record of a run.
 - The packaged artifact is proven by the example: a TypeScript file that imports the tarball's
   facade, mentions every `Command` arm, is typechecked against it by the gate's `types` step, and is
   run by the release job's smoke test against the built tarball, so a facade that lied about the
-  module fails before the Release is published, not after.
+  module fails before the Release is published, not after. It also checks that TypeScript requires
+  `open` to construct a session (D2) and that WASM rejects array displacements without changing the
+  diagram or history (rule 8).
 - The gate's `wasm` step already names the crate and compiles the `cdylib` for
   `wasm32-unknown-unknown`; the release job's existing tag-equals-version check covers the
   artifact's version, and its verification loop covers the assets and their checksums.
