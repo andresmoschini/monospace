@@ -294,7 +294,9 @@ MonospaceSession.open({ next_id: 0, shapes: [] }); // compiles; throws, naming `
   also adds a figure and checks the resumed numbering steps over a held ordinal.
 - The packaged example opens the `Description` literal it renders and checks that `describe()`
   returns a plain, independent snapshot. The release smoke test typechecks the example against the
-  packaged facade and runs it in Node, including object refusals and the unchanged text path.
+  packaged facade and runs it in Node, including object refusals and the unchanged text path. It
+  also checks that plain objects from another realm open as descriptions and class instances from
+  that realm do not.
 - The gate's `specs` and the full `cargo xtask check` cover this document; no portable crate's suite
   is touched (rule 8).
 

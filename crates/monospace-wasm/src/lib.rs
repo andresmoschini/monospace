@@ -1119,16 +1119,46 @@ extern "C" {
 
     #[wasm_bindgen(thread_local_v2, js_namespace = Object, js_name = prototype)]
     static OBJECT_PROTOTYPE: JsValue;
+
+    #[wasm_bindgen(thread_local_v2, js_name = Object)]
+    static OBJECT_CONSTRUCTOR: JsValue;
+
+    #[wasm_bindgen(js_namespace = Object, js_name = getOwnPropertyDescriptor, catch)]
+    fn own_property_descriptor(object: &JsValue, key: &str) -> Result<JsValue, JsValue>;
+
+    #[wasm_bindgen(js_namespace = Reflect, js_name = get, catch)]
+    fn get_property(object: &JsValue, key: &str) -> Result<JsValue, JsValue>;
+
+    #[wasm_bindgen(js_namespace = ["Function", "prototype", "toString"], js_name = call, catch)]
+    fn function_source(function: &JsValue) -> Result<String, JsValue>;
 }
 
 /// Unlike serde's object reader, this excludes an array or class instance as the
-/// description envelope. Records with no prototype are plain objects too.
+/// description envelope. A realm has its own `Object.prototype`: accept it by
+/// recognizing its intrinsic constructor, not by comparing prototype identities
+/// across realms. A null-prototype record needs no constructor at all.
 fn is_plain_object(input: &JsValue) -> Result<bool, JsValue> {
     if !input.is_object() || input.is_array() {
         return Ok(false);
     }
     let prototype = get_prototype_of(input)?;
-    Ok(prototype.is_null() || OBJECT_PROTOTYPE.with(|object| *object == prototype))
+    if prototype.is_null() || OBJECT_PROTOTYPE.with(|object| *object == prototype) {
+        return Ok(true);
+    }
+    if !get_prototype_of(&prototype)?.is_null() {
+        return Ok(false);
+    }
+
+    // Use the prototype's own data property, not an inherited constructor or a
+    // getter. A custom prototype can name Object, but cannot be its prototype.
+    let descriptor = own_property_descriptor(&prototype, "constructor")?;
+    if descriptor.is_undefined() {
+        return Ok(false);
+    }
+    let constructor = get_property(&descriptor, "value")?;
+    Ok(constructor.is_function()
+        && function_source(&constructor)? == OBJECT_CONSTRUCTOR.with(function_source)?
+        && get_property(&constructor, "prototype")? == prototype)
 }
 
 /// The canonical description text of the diagram a session holds now.
