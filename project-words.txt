@@ -8,6 +8,7 @@ Andrés
 andresmoschini
 binstall
 cdylib
+checksummed
 codegen
 COLORTERM
 commitlintrc
@@ -48,6 +49,7 @@ stdlib
 stringn
 TKTK
 truecolor
+tsify
 tuirealm
 tview
 underspecification
