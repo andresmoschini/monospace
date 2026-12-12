@@ -94,6 +94,7 @@ you fix problems one at a time.
 | `clippy`       | Lints, including `pedantic`, with warnings denied                                           |
 | `build`        | The workspace compiles, tests and all                                                       |
 | `wasm`         | The crates the step in `xtask/src/main.rs` names still compile for `wasm32-unknown-unknown` |
+| `types`        | The wasm slice's TypeScript example is typechecked against its hand-written facade          |
 | `test`         | Unit tests, integration tests and doctests                                                  |
 | `doc`          | `cargo doc` builds, with broken intra-doc links denied                                      |
 | `render`       | Every generated picture still matches the description beside it                             |
@@ -186,7 +187,7 @@ but cannot rewrite.
   in `project-words.txt`, which carries the rule for adding to it.
 - **The gate refuses to start**, saying the Node tooling is missing or out of date. Run
   `cargo xtask setup`. It refuses rather than running the Rust half, because a summary reading "all
-  6 checks passed" when thirteen are configured is worse than an error. It compares by **content**,
+  6 checks passed" when fourteen are configured is worse than an error. It compares by **content**,
   not by timestamp, so editing `package.json` or the lockfile means running `setup` again even
   though the files on disk are the same bytes.
 

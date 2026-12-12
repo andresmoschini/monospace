@@ -582,13 +582,19 @@ fn render_description(
 /// or a window with a negative or non-integer size.
 #[wasm_bindgen(js_name = renderDescription)]
 pub fn render_description_js(description: JsValue, window: JsValue) -> Result<JsValue, JsValue> {
-    let description: Description = serde_wasm_bindgen::from_value(description)
-        .map_err(|error| JsValue::from_str(&error.to_string()))?;
-    let window: WindowRect = serde_wasm_bindgen::from_value(window)
-        .map_err(|error| JsValue::from_str(&error.to_string()))?;
-    let picture =
-        render_description(description, window).map_err(|message| JsValue::from_str(&message))?;
-    serde_wasm_bindgen::to_value(&picture).map_err(|error| JsValue::from_str(&error.to_string()))
+    let description: Description =
+        serde_wasm_bindgen::from_value(description).map_err(|error| thrown(&error.to_string()))?;
+    let window: WindowRect =
+        serde_wasm_bindgen::from_value(window).map_err(|error| thrown(&error.to_string()))?;
+    let picture = render_description(description, window).map_err(|message| thrown(&message))?;
+    serde_wasm_bindgen::to_value(&picture).map_err(|error| thrown(&error.to_string()))
+}
+
+/// A refusal as a JavaScript `Error`, so a caller's `catch` finds `message` and
+/// `instanceof Error` holds the way TypeScript callers expect — a bare string throw
+/// would leave both to whoever stringifies the catch.
+fn thrown(message: &str) -> JsValue {
+    JsValue::from(JsError::new(message))
 }
 
 #[cfg(test)]

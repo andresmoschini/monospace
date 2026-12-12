@@ -13,7 +13,7 @@ categories.workspace = true
 publish = false
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib"]
 
 [dependencies]
 monospace-core.workspace = true
