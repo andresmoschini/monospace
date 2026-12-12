@@ -14,6 +14,7 @@ commitlintrc
 crossterm
 ditaa
 doctests
+fract
 frontmatter
 gtag
 HAMT
@@ -36,6 +37,7 @@ pathspec
 PATHEXT
 peekable
 ratatui
+rlib
 rpds
 RUSTFLAGS
 safecrlf

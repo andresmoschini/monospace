@@ -372,15 +372,17 @@ five hold none of it, and the core's public API may not assume a CLI, a TUI or a
 diagrams from the terminal; `monospace-glyph-sets`, the glyph sets the core does not ship as
 built-in data; `monospace-diagram`, the model holding a diagram after it is drawn;
 `monospace-editing`, the layer that holds a diagram while it is being changed and gives its steps
-back; and `monospace-description`, which reads a diagram's JSON file format into one.
+back; `monospace-description`, which reads a diagram's JSON file format into one; and
+`monospace-wasm`, the WebAssembly bindings over the portable crates — the agreed exception the
+render slice (#454) records, qualified here once: the next binding stops and renegotiates again.
 
 **A crate is portable because the gate's `wasm` step names it, not because nothing excludes it.**
 That list is the whole of it, so a crate added later that it does not name is outside on the same
 terms as `xtask` and `monospace-cli` already are.
 
 **A plan proposing any of these is stopped and renegotiated rather than quietly widened:**
-WebAssembly bindings, a web front-end, non-terminal GUIs, persistence, collaboration, and export
-formats beyond plain text.
+WebAssembly bindings beyond `monospace-wasm`, a web front-end, non-terminal GUIs, persistence,
+collaboration, and export formats beyond plain text.
 
 ### The public surface
 

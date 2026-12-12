@@ -200,6 +200,8 @@ const GATE: &[Step] = &[
                 "monospace-editing",
                 "-p",
                 "monospace-glyph-sets",
+                "-p",
+                "monospace-wasm",
                 "--target",
                 "wasm32-unknown-unknown",
             ],
