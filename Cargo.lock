@@ -704,7 +704,9 @@ name = "monospace-wasm"
 version = "0.1.8"
 dependencies = [
  "monospace-core",
+ "monospace-description",
  "monospace-diagram",
+ "monospace-editing",
  "monospace-glyph-sets",
  "serde",
  "serde-wasm-bindgen",

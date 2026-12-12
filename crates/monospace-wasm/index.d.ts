@@ -9,10 +9,12 @@
  *
  * The spellings are the description format's own: the envelope `next_id` and
  * `shapes`, each shape carrying the `id` it is held under, connector endpoints with
- * their `at`, `leaving` (on point endpoints only) and `terminal`. What the types
- * cannot refuse — a zero `next_id`, a `fill` of more than one grapheme cluster, a
- * window size that is not a whole number — the Rust boundary refuses at runtime,
- * naming the field.
+ * their `at`, `leaving` (on point endpoints only) and `terminal`. The session adds a
+ * command vocabulary tagged by `kind`, with lower camel case fields, ids as numbers,
+ * displacements as `{ dx, dy }`, and a figure to add in the description's shape form
+ * without the `id` the diagram assigns. What the types cannot refuse — a zero
+ * `next_id`, a `fill` of more than one grapheme cluster, a window size that is not a
+ * whole number — the Rust boundary refuses at runtime, naming the field.
  */
 
 /** Renders a typed description object into the caller's window. Stateless: the same
@@ -95,8 +97,14 @@ export interface DescriptionReferenceAt {
   kind: "reference";
   shape: number;
   anchor: Anchor;
-  offset?: { dx: number; dy: number };
+  offset?: Delta;
   out?: number;
+}
+
+/** A displacement in cells, along each screen axis: `dx` grows right, `dy` down. */
+export interface Delta {
+  dx: number;
+  dy: number;
 }
 
 /** One of a figure's four sides. There is no corner and no center. */
@@ -126,3 +134,84 @@ export interface RenderedPicture {
   text: string;
   owners: (number | null)[][];
 }
+
+/** A stateful editing session over one diagram.
+ *
+ * `open` parses description text; `perform` and `add` change the diagram and record
+ * steps; `undo` and `redo` walk the history; `serialize` writes the diagram that
+ * stands now; `render` draws a window of it. Ids are the diagram's nonzero identities
+ * carried as numbers, and a call that has no id to answer answers `null`, never
+ * `undefined`. `free()` releases the object, and any call after it throws. */
+export class MonospaceSession {
+  private constructor();
+
+  /** Opens description text as a session with no history behind it. An empty diagram
+   * is `{"next_id": 1, "shapes": []}`. Throws, carrying the parser's message, when
+   * the text is not a description this build reads. */
+  static open(json: string): MonospaceSession;
+
+  /** Carries a command out and answers the id of the figure the recorded step
+   * touched, or `null` when the command changed nothing and recorded no step. Throws,
+   * naming what is wrong, on a malformed command and leaves the session untouched. */
+  perform(command: Command): number | null;
+
+  /** Adds a figure to the front of the drawing order, records a step and answers the
+   * id the diagram assigned. Throws, naming what is wrong, on a malformed shape. */
+  add(shape: ShapeInput): number;
+
+  /** Gives the step behind the position back, answering the id it touched, or `null`
+   * at the oldest position. */
+  undo(): number | null;
+
+  /** Carries the step ahead of the position out again, answering the id it touched,
+   * or `null` at the newest position. */
+  redo(): number | null;
+
+  /** Whether there is a step behind the position. */
+  canUndo(): boolean;
+
+  /** Whether there is a step ahead of the position. */
+  canRedo(): boolean;
+
+  /** The diagram that stands now, as description text. Opening that text reproduces
+   * the diagram with an empty history. */
+  serialize(): string;
+
+  /** Draws the diagram that stands now into a window, answering the text and who
+   * decided each cell. Throws, naming the field, on a malformed window. */
+  render(window: WindowRect): RenderedPicture;
+
+  /** Releases the object; any call after it throws. */
+  free(): void;
+}
+
+/** A figure to add: the description's box, line or connector without the `id` the
+ * diagram assigns. */
+export type ShapeInput =
+  | Omit<DescriptionBoxShape, "id">
+  | Omit<DescriptionLineShape, "id">
+  | Omit<DescriptionConnectorShape, "id">;
+
+/** One connector endpoint named by a command. */
+export type End = "from" | "to";
+
+/** One thing a caller means to do to the current diagram, tagged by `kind`. */
+export type Command =
+  | { kind: "move"; id: number; by: Delta }
+  | { kind: "resize"; id: number; by: Delta }
+  | { kind: "rotateLine"; id: number }
+  | { kind: "setStroke"; id: number; stroke: string }
+  | { kind: "setText"; id: number; text: string | null }
+  | { kind: "invertTerminals"; id: number }
+  | { kind: "moveEndpoint"; id: number; end: End; by: Delta; out: number }
+  | { kind: "resetEndpoint"; id: number; end: End }
+  | { kind: "setEndpointTerminal"; id: number; end: End; terminal: Terminal }
+  | { kind: "detachEndpoint"; id: number; end: End }
+  | { kind: "setEndpointLeaving"; id: number; end: End; leaving: Direction }
+  | { kind: "hang"; id: number; end: End; target: number; anchor: Anchor }
+  | { kind: "forward"; id: number }
+  | { kind: "backward"; id: number }
+  | { kind: "toFront"; id: number }
+  | { kind: "toBack"; id: number }
+  | { kind: "add"; shape: ShapeInput }
+  | { kind: "remove"; id: number };

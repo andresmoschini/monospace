@@ -375,7 +375,8 @@ built-in data; `monospace-diagram`, the model holding a diagram after it is draw
 `monospace-editing`, the layer that holds a diagram while it is being changed and gives its steps
 back; `monospace-description`, which reads a diagram's JSON file format into one; and
 `monospace-wasm`, the WebAssembly bindings over the portable crates — the agreed exception the
-render slice (#454) records, qualified here once: the next binding stops and renegotiates again.
+render slice (#454) and the editing session (#450) record, qualified here once: the next binding
+stops and renegotiates again.
 
 **A crate is portable because the gate's `wasm` step names it, not because nothing excludes it.**
 That list is the whole of it, so a crate added later that it does not name is outside on the same
