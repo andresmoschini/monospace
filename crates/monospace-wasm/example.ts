@@ -1,7 +1,7 @@
 /**
- * The slice's example: a drawing specified as a typed object, rendered, and a session
- * opened from description text, edited through every command arm, undone and
- * serialized back.
+ * A drawing specified as a typed object, rendered, opened in a session and
+ * inspected as an object. A separate session opens description text, runs every
+ * command arm, walks its history and serializes back.
  *
  * The quality gate typechecks this file against the hand-written facade (`index.d.ts`).
  * The release smoke test also runs it against the packaged WebAssembly module.
@@ -83,6 +83,59 @@ if (picture.owners[2]?.[2] !== 1) {
 }
 
 console.log(picture.text);
+
+const fromObject = MonospaceSession.open(drawing);
+if (fromObject.canUndo() || fromObject.canRedo()) {
+  throw new Error("opening an object must start with an empty history");
+}
+const snapshot: Description = fromObject.describe();
+const originalCount = snapshot.shapes.length;
+if (snapshot.next_id !== drawing.next_id || originalCount !== drawing.shapes.length) {
+  throw new Error("describe must return the shapes and next id of the opened diagram");
+}
+const fromSnapshot = MonospaceSession.open(snapshot);
+if (fromSnapshot.serialize() !== fromObject.serialize()) {
+  throw new Error("reopening a described object must reproduce the diagram");
+}
+const firstShape = snapshot.shapes[0];
+if (firstShape?.kind !== "box" || Object.getPrototypeOf(firstShape) !== Object.prototype) {
+  throw new Error("describe must return plain shape objects");
+}
+const originalX = firstShape.at.x;
+firstShape.at.x += 10;
+snapshot.shapes.pop();
+const fresh = fromObject.describe();
+const freshFirstShape = fresh.shapes[0];
+if (
+  fresh.shapes.length !== originalCount ||
+  freshFirstShape?.kind !== "box" ||
+  freshFirstShape.at.x !== originalX
+) {
+  throw new Error("mutating a description snapshot must not change the diagram");
+}
+fromSnapshot.free();
+fromObject.free();
+
+// Untyped JavaScript can bypass the overloads; the exports still throw an Error.
+function assertOpenRefuses(input: unknown, message: string): void {
+  try {
+    Reflect.apply(MonospaceSession.open, MonospaceSession, [input]);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes(message)) return;
+    throw error;
+  }
+  throw new Error(`open must throw an Error mentioning ${message}`);
+}
+
+class DescriptionInstance {
+  next_id = 1;
+  shapes = [];
+}
+
+for (const invalid of [42, null, [], new DescriptionInstance()]) {
+  assertOpenRefuses(invalid, "plain description object");
+}
+assertOpenRefuses({ next_id: 0, shapes: [] }, "`next_id`");
 
 // The stateful slice: open description text, carry every command arm out, walk the
 // history and serialize back. The drawing holds a box, a line and a connector, so

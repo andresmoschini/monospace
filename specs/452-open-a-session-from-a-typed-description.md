@@ -1,6 +1,7 @@
 ---
-status: agreed
+status: implemented
 decided: "#453"
+implemented: "#466"
 date: 2026-12-12
 ---
 
@@ -281,10 +282,6 @@ What the compiler refuses is already visible above: a `leaving` on a reference e
 MonospaceSession.open({ next_id: 0, shapes: [] }); // compiles; throws, naming `next_id`
 ```
 
-None of the session TypeScript above has been run: the `Description` types and the render call
-already exist and are exercised by the release smoke test, but the overload and `describe()` do not
-exist yet. They are what the building stage's tests and example check, not the record of a run.
-
 ## What proves it
 
 - Rule 1 is one native test over fixtures:
@@ -295,9 +292,11 @@ exist yet. They are what the building stage's tests and example check, not the r
 - Rule 6 by `a_zero_next_id_in_an_object_description_is_refused_by_name` and a malformed-object case
   per refusal kind the DTO can produce; rule 4 by `an_opened_object_starts_with_no_history`, which
   also adds a figure and checks the resumed numbering steps over a held ordinal.
-- The packaged example already carries a `Description` literal for `renderDescription`; it gains the
-  session call above beside that literal, typechecked against the facade in the release job as #450
-  requires — the overload's object arm is then compile-checked, not merely declared.
+- The packaged example opens the `Description` literal it renders and checks that `describe()`
+  returns a plain, independent snapshot. The release smoke test typechecks the example against the
+  packaged facade and runs it in Node, including object refusals and the unchanged text path. It
+  also checks that plain objects from another realm open as descriptions and class instances from
+  that realm do not.
 - The gate's `specs` and the full `cargo xtask check` cover this document; no portable crate's suite
   is touched (rule 8).
 
@@ -311,6 +310,3 @@ exist yet. They are what the building stage's tests and example check, not the r
 - Whether `describe()` should also be the answer to a future `serialize` variant for other formats
   is not asked today: export formats beyond plain text remain stopped-and-renegotiated by
   `CONTRIBUTING.md`, and this object is the description format, not a new one.
-- This spec is agreed before #450's building stage lands, so its building branch waits for the
-  crate. The DTOs this spec reuses are #450 D3's; agreeing them twice, here and there, is the cost
-  of keeping the two changes separable.

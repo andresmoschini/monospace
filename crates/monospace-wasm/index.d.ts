@@ -81,6 +81,7 @@ export interface DescriptionPointEndpoint {
 /** An endpoint hanging from one side of another figure, gap included or not. */
 export interface DescriptionReferenceEndpoint {
   at: DescriptionReferenceAt;
+  leaving?: never;
   terminal: Terminal;
 }
 
@@ -137,9 +138,10 @@ export interface RenderedPicture {
 
 /** A stateful editing session over one diagram.
  *
- * `open` parses description text; `perform` and `add` change the diagram and record
- * steps; `undo` and `redo` walk the history; `serialize` writes the diagram that
- * stands now; `render` draws a window of it. Ids are the diagram's nonzero identities
+ * `open` takes description text or a plain description object; `perform` and `add`
+ * record steps; `undo` and `redo` walk the history. `serialize` writes description
+ * text, `describe` snapshots the diagram as an object, and `render` draws a window
+ * of it. Ids are the diagram's nonzero identities
  * carried as numbers, and a call that has no id to answer answers `null`, never
  * `undefined`. `free()` releases the object, and any call after it throws. */
 export class MonospaceSession {
@@ -149,6 +151,10 @@ export class MonospaceSession {
    * is `{"next_id": 1, "shapes": []}`. Throws, carrying the parser's message, when
    * the text is not a description this build reads. */
   static open(json: string): MonospaceSession;
+
+  /** Opens a plain description object with no history behind it. Throws, naming
+   * the field, when the description is malformed. */
+  static open(description: Description): MonospaceSession;
 
   /** Carries a command out and answers the id of the figure the recorded step
    * touched, or `null` when the command changed nothing and recorded no step. Throws,
@@ -176,6 +182,10 @@ export class MonospaceSession {
   /** The diagram that stands now, as description text. Opening that text reproduces
    * the diagram with an empty history. */
   serialize(): string;
+
+  /** A fresh, canonical snapshot of the diagram in drawing order. Mutating it
+   * does not change the session. */
+  describe(): Description;
 
   /** Draws the diagram that stands now into a window, answering the text and who
    * decided each cell. Throws, naming the field, on a malformed window. */

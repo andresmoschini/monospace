@@ -8,10 +8,10 @@
 //! calls: the same object and window answer the same picture every time, and a refusal
 //! on one call leaves the next call untouched because there is nothing to touch.
 //!
-//! `MonospaceSession` is the stateful one: `open` parses a description into
+//! `MonospaceSession` is the stateful one: `open` reads description text or an object into
 //! `monospace_editing::Session`, `perform` and `add` change it, `undo` and `redo` walk
-//! its history, `serialize` writes the diagram back as description text, and `render`
-//! draws a window of it. The Rust session is a value and is replaced from inside the
+//! its history, `serialize` writes description text, `describe` snapshots the diagram as
+//! an object, and `render` draws a window of it. The Rust session is replaced inside the
 //! object, so TypeScript sees a mutable session while the model still hands out no
 //! `&mut Session` and no `&mut Diagram`.
 //!
@@ -46,6 +46,13 @@
 //! tagged by `kind` with lower camel case fields, a shape to add arrives in the
 //! description's own spelling minus the `id` the diagram assigns, and endpoints use the
 //! `"from"` and `"to"` names the description format already writes.
+//!
+//! **A session snapshot uses the same DTOs in reverse.** Reading the model directly
+//! avoids serializing and parsing text and keeps the snapshot independent of the session.
+//! The DTO writer mirrors the file writer's omissions so that opening either spelling
+//! restores the same diagram without recording steps.
+
+mod snapshot;
 
 use std::{fmt, num::NonZeroU16};
 
@@ -62,6 +69,30 @@ use monospace_editing::{Command as EditingCommand, Session};
 use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 use wasm_bindgen::prelude::*;
+
+use snapshot::{describe_session, serialize_fill, serialize_glyph, serialize_text};
+
+/// Serde's scalar range and type errors don't carry the key they were read under.
+/// Attach it at the field, so the caller can find the value without guessing its type.
+macro_rules! named_fields {
+    ($($name:ident : $value:ty),+ $(,)?) => {$(
+        fn $name<'de, D>(deserializer: D) -> Result<$value, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            <$value>::deserialize(deserializer).map_err(|error| {
+                serde::de::Error::custom(format!("`{}`: {error}", stringify!($name)))
+            })
+        }
+    )+};
+}
+
+named_fields! {
+    x: i16, y: i16, dx: i16, dy: i16, out: i16,
+    width: u16, height: u16, len: u16,
+    orientation: Orientation, anchor: AnchorDescription, leaving: Option<Leaving>,
+    stroke: String, style: String,
+}
 
 /// The ordinal the three identity fields share, refused by the field's own name.
 ///
@@ -114,9 +145,23 @@ fn deserialize_glyph<'de, D>(deserializer: D) -> Result<Glyph, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let text = String::deserialize(deserializer)?;
-    Glyph::new(&text).ok_or_else(|| {
-        serde::de::Error::custom(format!("{text:?} is not exactly one grapheme cluster"))
+    read_glyph("glyph", deserializer)
+}
+
+fn read_glyph<'de, D>(field: &str, deserializer: D) -> Result<Glyph, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let text = String::deserialize(deserializer)
+        .map_err(|error| serde::de::Error::custom(format!("`{field}`: {error}")))?;
+    validate_glyph(field, &text)
+}
+
+fn validate_glyph<E: serde::de::Error>(field: &str, text: &str) -> Result<Glyph, E> {
+    Glyph::new(text).ok_or_else(|| {
+        E::custom(format!(
+            "`{field}`: {text:?} is not exactly one grapheme cluster"
+        ))
     })
 }
 
@@ -126,10 +171,12 @@ fn deserialize_optional_glyph<'de, D>(deserializer: D) -> Result<Option<Glyph>, 
 where
     D: Deserializer<'de>,
 {
-    #[derive(Deserialize)]
-    struct Wrapper(#[serde(deserialize_with = "deserialize_glyph")] Glyph);
-
-    Ok(Option::<Wrapper>::deserialize(deserializer)?.map(|wrapper| wrapper.0))
+    let value = Option::<String>::deserialize(deserializer)
+        .map_err(|error| serde::de::Error::custom(format!("`fill`: {error}")))?;
+    value
+        .as_deref()
+        .map(|text| validate_glyph("fill", text))
+        .transpose()
 }
 
 /// Deserializes a text field: one string split on newlines, any other control
@@ -138,7 +185,8 @@ fn deserialize_text<'de, D>(deserializer: D) -> Result<Text, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let content = String::deserialize(deserializer)?;
+    let content = String::deserialize(deserializer)
+        .map_err(|error| serde::de::Error::custom(format!("`text`: {error}")))?;
     Text::new(&content).ok_or_else(|| {
         serde::de::Error::custom(format!(
             "`text` is lines of glyphs: {content:?} holds a control character that is not a \
@@ -160,7 +208,7 @@ where
 }
 
 /// Whether a line runs along a row or a column.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Orientation {
     Horizontal,
@@ -177,7 +225,7 @@ impl From<Orientation> for CoreOrientation {
 }
 
 /// The direction a connector endpoint leaves in.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Leaving {
     Up,
@@ -198,7 +246,7 @@ impl From<Leaving> for Direction {
 }
 
 /// Which of a figure's four sides an endpoint hangs from.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum AnchorDescription {
     Top,
@@ -220,14 +268,18 @@ impl From<AnchorDescription> for Anchor {
 
 /// What an endpoint's `terminal` is, tagged by `kind`: one chosen glyph, one symbol in
 /// a named style, or one arm. An unrecognized `kind` is reported by name.
-#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum Terminal {
     Glyph {
-        #[serde(deserialize_with = "deserialize_glyph")]
+        #[serde(
+            deserialize_with = "deserialize_glyph",
+            serialize_with = "serialize_glyph"
+        )]
         glyph: Glyph,
     },
     Symbol {
+        #[serde(deserialize_with = "style")]
         style: String,
     },
     Arm,
@@ -247,9 +299,11 @@ impl From<Terminal> for monospace_core::Terminal {
 
 /// How far from that side an endpoint stands. Absent is zero, so a reference standing
 /// on the side itself spells three fields rather than five.
-#[derive(Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct OffsetDescription {
+    #[serde(deserialize_with = "dx")]
     dx: i16,
+    #[serde(deserialize_with = "dy")]
     dy: i16,
 }
 
@@ -288,22 +342,30 @@ where
 /// What an endpoint's `at` is, tagged by `kind`: a point, or a reference to a side of
 /// another figure. The tag is the rule: a file cannot say both, cannot say neither,
 /// and cannot say one by mistake.
-#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum At {
     Point {
+        #[serde(deserialize_with = "x")]
         x: i16,
+        #[serde(deserialize_with = "y")]
         y: i16,
     },
     Reference {
         #[serde(deserialize_with = "shape")]
         shape: NonZeroU16,
+        #[serde(deserialize_with = "anchor")]
         anchor: AnchorDescription,
         #[serde(default)]
         offset: OffsetDescription,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "out", skip_serializing_if = "is_zero")]
         out: i16,
     },
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes the field by reference
+fn is_zero(value: &i16) -> bool {
+    *value == 0
 }
 
 /// One endpoint of a connector: where it stands, the direction it leaves in, and its
@@ -312,9 +374,10 @@ enum At {
 /// A point endpoint requires `leaving`; a reference endpoint derives its leaving
 /// direction from its anchor and must not specify one. Both mistakes are refused
 /// naming `leaving` rather than read as either.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 struct Endpoint {
     at: At,
+    #[serde(skip_serializing_if = "Option::is_none")]
     leaving: Option<Leaving>,
     terminal: Terminal,
 }
@@ -327,7 +390,7 @@ impl<'de> Deserialize<'de> for Endpoint {
         #[derive(Deserialize)]
         struct RawEndpoint {
             at: At,
-            #[serde(default)]
+            #[serde(default, deserialize_with = "leaving")]
             leaving: Option<Leaving>,
             terminal: Terminal,
         }
@@ -378,27 +441,42 @@ impl From<Endpoint> for DiagramEndpoint {
 /// **The command that adds a figure and the render slice share this type**, so there is
 /// one spelling of a box at this boundary rather than two that can drift. [`ShapeEntry`]
 /// puts the identity back beside it for a description, where every figure carries one.
-#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum ShapeInput {
     Box {
         at: PosDescription,
         size: SizeDescription,
+        #[serde(deserialize_with = "stroke")]
         stroke: String,
-        #[serde(default, deserialize_with = "deserialize_optional_glyph")]
+        #[serde(
+            default,
+            deserialize_with = "deserialize_optional_glyph",
+            serialize_with = "serialize_fill",
+            skip_serializing_if = "Option::is_none"
+        )]
         fill: Option<Glyph>,
-        #[serde(default, deserialize_with = "deserialize_optional_text")]
+        #[serde(
+            default,
+            deserialize_with = "deserialize_optional_text",
+            serialize_with = "serialize_text",
+            skip_serializing_if = "Option::is_none"
+        )]
         text: Option<Text>,
     },
     Line {
         at: PosDescription,
+        #[serde(deserialize_with = "len")]
         len: u16,
+        #[serde(deserialize_with = "orientation")]
         orientation: Orientation,
+        #[serde(deserialize_with = "stroke")]
         stroke: String,
     },
     Connector {
         from: Endpoint,
         to: Endpoint,
+        #[serde(deserialize_with = "stroke")]
         stroke: String,
     },
 }
@@ -443,7 +521,7 @@ impl From<ShapeInput> for DiagramShape {
 
 /// One entry in a description's `shapes` array: a [`ShapeInput`] under the `id` it is
 /// held by, required so leaving the identity out is refused by name.
-#[derive(Deserialize, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Debug, PartialEq, Eq)]
 struct ShapeEntry {
     #[serde(deserialize_with = "id")]
     id: NonZeroU16,
@@ -665,9 +743,11 @@ impl From<CommandInput> for EditingCommand {
 
 /// A position, mirroring the core's ranges so an out-of-range number is refused the
 /// way the file format refuses it.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 struct PosDescription {
+    #[serde(deserialize_with = "x")]
     x: i16,
+    #[serde(deserialize_with = "y")]
     y: i16,
 }
 
@@ -678,9 +758,11 @@ impl From<PosDescription> for Pos {
 }
 
 /// A size, mirroring the core's ranges.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 struct SizeDescription {
+    #[serde(deserialize_with = "width")]
     width: u16,
+    #[serde(deserialize_with = "height")]
     height: u16,
 }
 
@@ -696,11 +778,39 @@ impl From<SizeDescription> for monospace_core::Size {
 /// The whole of one description object: the ordinal the next shape takes, and the
 /// figures in drawing order. Both fields are required, so leaving either out is
 /// refused by name.
-#[derive(Deserialize, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Debug, PartialEq, Eq)]
 struct Description {
     #[serde(deserialize_with = "next_id")]
     next_id: NonZeroU16,
+    #[serde(deserialize_with = "description_shapes")]
     shapes: Vec<ShapeEntry>,
+}
+
+/// Serde names unrecognized tagged variants but not their discriminant key. In a
+/// description the only unlabelled variants are the three `kind` tags; the other
+/// enums are deserialized under their own field names.
+fn description_shapes<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ShapeEntry>, D::Error> {
+    Vec::deserialize(deserializer).map_err(|error| {
+        let message = error.to_string();
+        if message.starts_with("unknown variant ")
+            || message.contains("expected variant identifier")
+        {
+            serde::de::Error::custom(format!("`shapes` (`kind`): {message}"))
+        } else {
+            serde::de::Error::custom(format!("`shapes`: {message}"))
+        }
+    })
+}
+
+impl From<Description> for Diagram {
+    fn from(description: Description) -> Self {
+        description.shapes.into_iter().fold(
+            Self::numbered_from(description.next_id),
+            |diagram, entry| diagram.add_under(entry.id(), entry.shape.into()),
+        )
+    }
 }
 
 /// The caller's window as it arrives: four numbers, unchecked until they are read.
@@ -779,10 +889,13 @@ struct RenderedPicture {
 /// The ordinal an identity writes, read back out of its `Display` — the only door the
 /// core leaves open, and the one the file reader uses for the same answer.
 fn ordinal_of(id: ShapeId) -> u16 {
+    nonzero_ordinal_of(id).get()
+}
+
+fn nonzero_ordinal_of(id: ShapeId) -> NonZeroU16 {
     id.to_string()
         .parse::<NonZeroU16>()
         .expect("ShapeId displays its NonZeroU16")
-        .get()
 }
 
 /// Builds the diagram the object holds and draws it into the caller's window,
@@ -796,12 +909,7 @@ fn render_description(
     window: WindowRect,
 ) -> Result<RenderedPicture, String> {
     let window = window.window()?;
-    let mut diagram = Diagram::numbered_from(description.next_id);
-    for entry in description.shapes {
-        diagram = diagram.add_under(entry.id(), entry.shape.into());
-    }
-
-    Ok(render_diagram(&diagram, window))
+    Ok(render_diagram(&description.into(), window))
 }
 
 /// Draws `diagram` into the caller's window and answers the buffer's text with each
@@ -861,8 +969,8 @@ pub fn render_description_js(description: JsValue, window: JsValue) -> Result<Js
 /// what makes that invisible from TypeScript — each mutating call keeps the value it
 /// was given — without handing out a `&mut Session` or a `&mut Diagram`, which
 /// [`docs/editing-model.md`](../../../docs/editing-model.md) §4 refuses. `open` reads
-/// description text, `serialize` writes it back, and `render` draws the diagram that
-/// stands now.
+/// description text or a plain object. `serialize` writes description text,
+/// `describe` takes an object snapshot, and `render` draws the diagram that stands now.
 #[wasm_bindgen]
 pub struct MonospaceSession {
     session: Session,
@@ -870,19 +978,30 @@ pub struct MonospaceSession {
 
 #[wasm_bindgen]
 impl MonospaceSession {
-    /// Opens `json` as a session with no history behind it.
+    /// Opens description text or a plain description object with no history behind it.
     ///
     /// The text is what `monospace_description::parse` reads, which is the same text
-    /// `serialize` writes. An empty diagram is that call with
-    /// `{"next_id": 1, "shapes": []}`; no second constructor is offered.
+    /// `serialize` writes. The object is the shape `describe` answers. An empty
+    /// diagram is `{"next_id": 1, "shapes": []}` in either form.
     ///
     /// # Errors
     ///
-    /// Throws when `json` is not a description this build reads, carrying the parser's
-    /// message.
+    /// Throws on an invalid input type or malformed description, preserving the
+    /// file parser's errors for text and naming the malformed field for an object.
     #[wasm_bindgen(js_name = open)]
-    pub fn open(json: &str) -> Result<MonospaceSession, JsValue> {
-        let session = open_description(json).map_err(|message| thrown(&message))?;
+    pub fn open(input: JsValue) -> Result<MonospaceSession, JsValue> {
+        let session = if let Some(json) = input.as_string() {
+            open_description(&json).map_err(|message| thrown(&message))?
+        } else {
+            if !is_plain_object(&input)? {
+                return Err(thrown(
+                    "expected description text or a plain description object",
+                ));
+            }
+            let description = serde_wasm_bindgen::from_value(input)
+                .map_err(|error| thrown(&error.to_string()))?;
+            open_object_description(description)
+        };
         Ok(Self { session })
     }
 
@@ -956,6 +1075,16 @@ impl MonospaceSession {
         serialize_session(&self.session).map_err(|message| thrown(&message))
     }
 
+    /// The current diagram as a fresh plain object in drawing order, independent of
+    /// the session and its history.
+    ///
+    /// # Errors
+    ///
+    /// Throws when the snapshot could not be serialized to a JavaScript object.
+    pub fn describe(&self) -> Result<JsValue, JsValue> {
+        to_js(&describe_session(&self.session))
+    }
+
     /// Draws the diagram that stands now into `window`, answering the text and who
     /// decided each cell.
     ///
@@ -976,6 +1105,60 @@ fn open_description(json: &str) -> Result<Session, String> {
     parse_description(json)
         .map(Session::new)
         .map_err(|error| error.to_string())
+}
+
+/// Opens the diagram held by an object without recording any editing steps.
+fn open_object_description(description: Description) -> Session {
+    Session::new(description.into())
+}
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = Object, js_name = getPrototypeOf, catch)]
+    fn get_prototype_of(object: &JsValue) -> Result<JsValue, JsValue>;
+
+    #[wasm_bindgen(thread_local_v2, js_namespace = Object, js_name = prototype)]
+    static OBJECT_PROTOTYPE: JsValue;
+
+    #[wasm_bindgen(thread_local_v2, js_name = Object)]
+    static OBJECT_CONSTRUCTOR: JsValue;
+
+    #[wasm_bindgen(js_namespace = Object, js_name = getOwnPropertyDescriptor, catch)]
+    fn own_property_descriptor(object: &JsValue, key: &str) -> Result<JsValue, JsValue>;
+
+    #[wasm_bindgen(js_namespace = Reflect, js_name = get, catch)]
+    fn get_property(object: &JsValue, key: &str) -> Result<JsValue, JsValue>;
+
+    #[wasm_bindgen(js_namespace = ["Function", "prototype", "toString"], js_name = call, catch)]
+    fn function_source(function: &JsValue) -> Result<String, JsValue>;
+}
+
+/// Unlike serde's object reader, this excludes an array or class instance as the
+/// description envelope. A realm has its own `Object.prototype`: accept it by
+/// recognizing its intrinsic constructor, not by comparing prototype identities
+/// across realms. A null-prototype record needs no constructor at all.
+fn is_plain_object(input: &JsValue) -> Result<bool, JsValue> {
+    if !input.is_object() || input.is_array() {
+        return Ok(false);
+    }
+    let prototype = get_prototype_of(input)?;
+    if prototype.is_null() || OBJECT_PROTOTYPE.with(|object| *object == prototype) {
+        return Ok(true);
+    }
+    if !get_prototype_of(&prototype)?.is_null() {
+        return Ok(false);
+    }
+
+    // Use the prototype's own data property, not an inherited constructor or a
+    // getter. A custom prototype can name Object, but cannot be its prototype.
+    let descriptor = own_property_descriptor(&prototype, "constructor")?;
+    if descriptor.is_undefined() {
+        return Ok(false);
+    }
+    let constructor = get_property(&descriptor, "value")?;
+    Ok(constructor.is_function()
+        && function_source(&constructor)? == OBJECT_CONSTRUCTOR.with(function_source)?
+        && get_property(&constructor, "prototype")? == prototype)
 }
 
 /// The canonical description text of the diagram a session holds now.
@@ -1050,7 +1233,11 @@ fn to_js<T>(value: &T) -> Result<JsValue, JsValue>
 where
     T: Serialize,
 {
-    let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+    // A flattened entry is serialized by serde as a map, but is a plain object
+    // in the facade, just like the surrounding description struct.
+    let serializer = serde_wasm_bindgen::Serializer::new()
+        .serialize_missing_as_null(true)
+        .serialize_maps_as_objects(true);
     value
         .serialize(&serializer)
         .map_err(|error| thrown(&error.to_string()))
@@ -1073,8 +1260,8 @@ mod tests {
 
     use super::{
         CommandInput, Description, RenderedPicture, ShapeInput, WindowRect, add_shape,
-        open_description, perform_command, render_description, render_session, serialize_session,
-        undo_session,
+        describe_session, open_description, open_object_description, perform_command,
+        render_description, render_session, serialize_session, undo_session,
     };
 
     /// An identity of the ordinal a test writes.
@@ -1128,6 +1315,154 @@ mod tests {
               "text": "Hello\nWorld!" }
         ]
     }"#;
+
+    /// A forward reference, an explicit zero `out`, an omitted `offset`, and a
+    /// repeated id whose replacement precedes the last line in drawing order.
+    const ORDERED_DRAWING: &str = r#"{
+        "next_id": 2,
+        "shapes": [
+            { "kind": "connector", "id": 8, "stroke": "light",
+              "from": { "at": { "kind": "reference", "shape": 2, "anchor": "right", "out": 0 },
+                        "terminal": { "kind": "symbol", "style": "solid" } },
+              "to": { "at": { "kind": "point", "x": 9, "y": 1 }, "leaving": "left",
+                      "terminal": { "kind": "glyph", "glyph": "◀" } } },
+            { "kind": "box", "id": 2, "at": { "x": 9, "y": 0 },
+              "size": { "width": 4, "height": 3 }, "stroke": "light" },
+            { "kind": "line", "id": 1, "at": { "x": 0, "y": 0 }, "len": 3,
+              "orientation": "horizontal", "stroke": "double" },
+            { "kind": "box", "id": 2, "at": { "x": 0, "y": 0 },
+              "size": { "width": 4, "height": 3 }, "stroke": "light" }
+        ]
+    }"#;
+
+    fn object_session(fixture: &str) -> monospace_editing::Session {
+        let dto: Description = serde_json::from_str(fixture).expect("valid description DTO");
+        open_object_description(dto)
+    }
+
+    #[test]
+    fn an_object_description_opens_the_same_diagram_as_its_json_text() {
+        for fixture in [r#"{"next_id":1,"shapes":[]}"#, DRAWING, ORDERED_DRAWING] {
+            let object = object_session(fixture);
+            let text = open_description(fixture).expect("valid description text");
+            assert_eq!(serialize_session(&object), serialize_session(&text));
+        }
+
+        let ordered = object_session(ORDERED_DRAWING);
+        let shapes: Vec<_> = ordered.diagram().shapes().map(|(id, _)| id).collect();
+        assert_eq!(shapes, [id(8), id(2), id(1)]);
+        let window = WindowRect {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 3.0,
+        };
+        let picture = render_session(&ordered, window).expect("draw in a valid window");
+        assert_eq!(picture.owners[0][0], Some(1), "the last figure wins");
+    }
+
+    #[test]
+    fn an_opened_object_starts_with_no_history() {
+        let session = object_session(ORDERED_DRAWING);
+        assert!(!session.can_undo());
+        assert!(!session.can_redo());
+        let (edited, added) = add_shape(&session, box_at(8));
+        assert_eq!(added, id(3), "allocation skips the held next id, 2");
+        assert_eq!(describe_session(&edited).next_id.get(), 4);
+        assert_eq!(describe_session(&edited).shapes.len(), 4);
+        assert_eq!(describe_session(&edited.undo()), describe_session(&session));
+    }
+
+    #[test]
+    fn describe_answers_the_canonical_object_of_the_diagram() {
+        for fixture in [DRAWING, ORDERED_DRAWING] {
+            let session = object_session(fixture);
+            let snapshot = describe_session(&session);
+            let serialized = serialize_session(&session).expect("diagram serializes");
+            let expected: serde_json::Value = serde_json::from_str(&serialized).unwrap();
+            assert_eq!(serde_json::to_value(&snapshot).unwrap(), expected);
+            assert_eq!(describe_session(&session), snapshot);
+        }
+
+        let value =
+            serde_json::to_value(describe_session(&object_session(ORDERED_DRAWING))).unwrap();
+        let reference = &value["shapes"][0]["from"];
+        assert!(reference.get("leaving").is_none());
+        assert!(reference["at"].get("out").is_none());
+        assert_eq!(
+            reference["at"]["offset"],
+            serde_json::json!({"dx": 0, "dy": 0})
+        );
+        let unfilled_box = &value["shapes"][1];
+        assert!(unfilled_box.get("fill").is_none());
+        assert!(unfilled_box.get("text").is_none());
+    }
+
+    #[test]
+    fn mutating_a_described_object_does_not_change_the_session() {
+        let session = object_session(DRAWING);
+        let original = describe_session(&session);
+        let mut snapshot = describe_session(&session);
+        let ShapeInput::Box { at, .. } = &mut snapshot.shapes[0].shape else {
+            panic!("first shape is a box");
+        };
+        at.x += 1;
+        snapshot.shapes.pop();
+        assert_ne!(snapshot, original);
+        assert_eq!(describe_session(&session), original);
+    }
+
+    fn object_refusal(value: serde_json::Value) -> String {
+        let error = serde_json::from_value::<Description>(value).expect_err("refused object");
+        error.to_string()
+    }
+
+    #[test]
+    fn a_zero_next_id_in_an_object_description_is_refused_by_name() {
+        let error = object_refusal(serde_json::json!({"next_id": 0, "shapes": []}));
+        assert!(error.contains("`next_id`"), "{error}");
+    }
+
+    #[test]
+    fn a_malformed_object_description_is_refused_by_field_name() {
+        use serde_json::json;
+
+        let drawing: serde_json::Value = serde_json::from_str(ORDERED_DRAWING).unwrap();
+        for (parent, key, replacement) in [
+            ("", "next_id", None),
+            ("", "next_id", Some(json!(65_536))),
+            ("", "shapes", None),
+            ("/shapes/1", "id", None),
+            ("/shapes/1", "id", Some(json!(0))),
+            ("/shapes/1", "id", Some(json!(65_536))),
+            ("/shapes/1", "kind", Some(json!("triangle"))),
+            ("/shapes/0/from/at", "kind", Some(json!("relative"))),
+            ("/shapes/0/from/terminal", "kind", Some(json!("dot"))),
+            ("/shapes/0/from/at", "shape", Some(json!(0))),
+            ("/shapes/0/from/at", "out", Some(json!(-32_769))),
+            ("/shapes/0/from", "leaving", Some(json!("right"))),
+            ("/shapes/0/to", "leaving", None),
+            ("/shapes/0/to/terminal", "glyph", Some(json!("ab"))),
+            ("/shapes/1/at", "x", Some(json!(32_768))),
+            ("/shapes/1/size", "width", Some(json!(-1))),
+            ("/shapes/2", "len", Some(json!(1.5))),
+            ("/shapes/1", "fill", Some(json!("ab"))),
+            ("/shapes/1", "text", Some(json!("a\tb"))),
+        ] {
+            let mut value = drawing.clone();
+            let fields = value.pointer_mut(parent).unwrap().as_object_mut().unwrap();
+            if let Some(replacement) = replacement {
+                fields.insert(key.into(), replacement);
+            } else {
+                fields.remove(key);
+            }
+            let error = object_refusal(value);
+            assert!(
+                error.contains(&format!("`{key}`")),
+                "{parent}/{key}: {error}"
+            );
+        }
+    }
 
     /// Renders `description` JSON text into `window` JSON text, the way the boundary
     /// does: deserialize both, then draw once.

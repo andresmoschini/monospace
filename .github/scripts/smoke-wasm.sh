@@ -71,6 +71,38 @@ node_modules/.bin/tsc "$consumer/example.ts" \
 
 node --experimental-wasm-modules "$consumer/dist/example.js" > "$work/rendered.txt"
 
+# A literal can come from another realm (for example, a browser frame). Its
+# Object.prototype differs from ours, but a class instance still isn't a record.
+(
+  cd "$consumer"
+  node --experimental-wasm-modules --input-type=module <<'JS'
+import assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
+import { MonospaceSession } from "monospace-wasm";
+
+const foreign = runInNewContext(`({
+  next_id: 2,
+  shapes: [{ kind: "line", id: 1, at: { x: 0, y: 0 }, len: 3,
+             orientation: "horizontal", stroke: "light" }],
+})`);
+const session = MonospaceSession.open(foreign);
+assert.equal(session.describe().shapes[0].id, 1);
+session.free();
+
+const withoutPrototype = Object.assign(Object.create(null), { next_id: 1, shapes: [] });
+const empty = MonospaceSession.open(withoutPrototype);
+assert.equal(empty.describe().next_id, 1);
+empty.free();
+
+const instance = runInNewContext("new (class { next_id = 1; shapes = []; })()");
+const customPrototype = Object.assign(Object.create(null), { constructor: Object });
+const custom = Object.assign(Object.create(customPrototype), { next_id: 1, shapes: [] });
+for (const invalid of [instance, custom]) {
+  assert.throws(() => MonospaceSession.open(invalid), /plain description object/);
+}
+JS
+)
+
 # The example asserts its expected cell itself and throws when it is wrong;
 # this names the picture it printed, so an empty run cannot pass as a render.
 if ! grep -Fq "Hello" "$work/rendered.txt"; then
