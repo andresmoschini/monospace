@@ -52,6 +52,10 @@ cargo run -p monospace-cli          # run the command-line application
 cargo test --workspace              # tests only, when you want a faster loop
 ```
 
+**Publishing a version** is a change of one stage like any other, with its own procedure: the bump,
+the annotated tag and the Release workflow are written in the `release-version` skill,
+[`.agents/skills/release-version/SKILL.md`](.agents/skills/release-version/SKILL.md).
+
 The stage is the suffix the branch carries: `deciding`, `building`, or nothing at all for a change
 of one stage. Which one applies is the answer to the question in step 2 of
 [`docs/workflow.md`](docs/workflow.md), so it is given rather than guessed —

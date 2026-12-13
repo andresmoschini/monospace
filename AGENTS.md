@@ -84,6 +84,11 @@ cargo insta review                  # accept a moved snapshot; report what moved
 `xtask` has **no dependencies, deliberately**: it guards the dependency policy, so it must not be
 the first thing to bend it. Orchestrating subprocesses and propagating exit codes is `std`'s job.
 
+**Cutting a version** — the bump, the tag, the Release workflow and what to do when a job of it
+fails — is written in the `release-version` skill,
+[`.agents/skills/release-version/SKILL.md`](.agents/skills/release-version/SKILL.md). Read it before
+tagging anything: a pushed tag is never moved, and the skill is where that is explained.
+
 ## The rules, and where they live
 
 `CONTRIBUTING.md` holds the rules; they are not repeated here. The ones worth knowing exist:
