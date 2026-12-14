@@ -364,6 +364,41 @@ samp {
   background-color: var(--accent);
 }
 
+/* The Merry Shipmas announcement: festive on purpose, in the site's amber accent family. */
+.studio-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto 1rem;
+  padding: 0.45rem 1rem;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #7f1d1d, #92400e 52%, #14532d);
+  border: 1px solid var(--accent);
+  box-shadow: 0 4px 18px var(--accent-glow);
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  color: #fff7d6;
+  text-align: center;
+  text-decoration: none;
+  transition:
+    filter var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.studio-badge:hover {
+  color: #ffffff;
+  filter: brightness(1.2);
+  transform: translateY(-1px);
+}
+
+.studio-badge:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
 .hero-title {
   font-family: var(--font-mono);
   font-size: clamp(2.2rem, 7vw, 3.2rem);
