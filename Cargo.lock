@@ -959,9 +959,9 @@ dependencies = [
 
 [[package]]
 name = "rat-salsa"
-version = "4.0.5"
+version = "4.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36df0380f52030bf1d50877c35ac5a913fa859ff3d7c57a5176feaa198edeaee"
+checksum = "2c432916bc78c411989de62d03e832f12b22fc4d1de2584cda7c9199f3f3afd1"
 dependencies = [
  "crossbeam",
  "log",
@@ -1014,9 +1014,9 @@ dependencies = [
 
 [[package]]
 name = "rat-theme4"
-version = "4.5.4"
+version = "4.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87de0266a0d180c4eea2ccc5b151295e626aac95219ced34c38ef47d006d770a"
+checksum = "42baf6b857304e38858e34a6de91a0aeb4af0a0d8b892e4172451d47fd5b7913"
 dependencies = [
  "log",
  "rat-widget",
@@ -1026,9 +1026,9 @@ dependencies = [
 
 [[package]]
 name = "rat-widget"
-version = "3.4.0"
+version = "3.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4560195dcd35a57c29ec7eb9309bdd8cd07459f9fbb15b00f35a7a7522f1ec81"
+checksum = "a3443ff36dcb2d66cd6c9be53228e02446b153d3fa92eca7d752e8760664063d"
 dependencies = [
  "chrono",
  "log",
