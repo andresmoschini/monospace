@@ -7,6 +7,7 @@
 [![MIT license](https://img.shields.io/crates/l/monospace.svg)](LICENSE)
 [![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/andresmoschini)
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support-72a4f2?logo=kofi&logoColor=white)](https://ko-fi.com/andresmoschini)
+[![Monospace Studio — live in your browser](https://img.shields.io/badge/Monospace_Studio-Live_in_your_browser-B91C1C?labelColor=15803D)](https://monospace-studio.andresmoschini.workers.dev/)
 
 > ASCII diagramming, built one honest commit at a time.
 
@@ -16,6 +17,11 @@ text.
 
 🌐 **Project page:** <https://andresmoschini.github.io/monospace/> — features, gallery and
 downloads.
+
+🌐 **In your browser:** [Monospace Studio](https://monospace-studio.andresmoschini.workers.dev/)
+renders Monospace diagrams through WebAssembly, no install needed, and was shipped for
+[Merry Shipmas ’26](https://merryshipmas.com/). Its source is in
+[andresmoschini/monospace-studio](https://github.com/andresmoschini/monospace-studio).
 
 ![Monospace routing connectors between two boxes in the terminal](site/assets/demo-connectors.gif)
 
@@ -177,6 +183,12 @@ Two boards carry the plan, both built from the open issues:
 WebAssembly, then the web app, each on a working foundation from the one before it. The terminal
 application is the stage being built; `wasm` and `web` are the two stages after it. The horizons say
 what comes next, not when: nothing on the board is a promise of a date.
+
+**The web stage has begun.**
+[Monospace Studio](https://monospace-studio.andresmoschini.workers.dev/) is its first app: it lives
+in [andresmoschini/monospace-studio](https://github.com/andresmoschini/monospace-studio), renders
+diagrams in the browser through `monospace-wasm`, and shipped for
+[Merry Shipmas ’26](https://merryshipmas.com/).
 
 **Why the CLI comes before the TUI.** The CLI is the smallest consumer that can prove the domain
 works end to end: it has no editing surface, no state and no event loop, so what it exercises is the

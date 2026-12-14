@@ -43,6 +43,7 @@ rpds
 RUSTFLAGS
 safecrlf
 scriptable
+Shipmas
 speckit
 statusline
 stdlib
