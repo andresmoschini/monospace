@@ -12,7 +12,7 @@ File Edit Help
 │ Export as Text        │              │
 │ Open Demo             │              │
 │ Quit           Ctrl+Q │──────────────┘
-└───────────────────────┘nt: nothing dra
+└───────────────────────┘int: nothing dr
 CREATE: [b] Box [l] Line [c] Connector
 the bar is 1 row, the region is 7 rows and the status is 2 rows
 213 of 400 cells are not blank
