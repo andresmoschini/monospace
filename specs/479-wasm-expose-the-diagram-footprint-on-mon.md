@@ -163,8 +163,9 @@ export class MonospaceSession {
 4. Shapes at negative coordinates answer a negative `min`: a box at `(-4, -3)` of size 4×3 answers
    `min {-4, -3}`, `max {-1, -1}`.
 5. A connector routed around an obstacle answers a footprint that includes the detour cells lying
-   outside the rectangle its endpoints span. The implementation measures its fixture before pinning
-   the expected extent; the assertion is written from that observation, not predicted.
+   outside every declared shape's extent (including the rectangle its endpoints span). The
+   implementation measures its fixture before pinning the expected extent; the assertion is written
+   from that observation, not predicted.
 6. The answer is the diagram's, whole: every stamp counts (a figure wholly behind another still
    counts, as `FootprintSink` counts it), the answer does not depend on any window — neither surface
    takes one — and repeated calls on an unchanged session answer equally.
@@ -212,18 +213,24 @@ numbers in this spec are deliberately absent rather than asserted unobserved.
   `a_box_a_horizontal_line_and_a_vertical_line_answer_their_exact_extents` and
   `shapes_at_negative_coordinates_answer_a_negative_minimum`.
 - Rule 1 by `an_empty_diagram_answers_no_footprint_on_either_surface`, covering the session and the
-  stateless surface; the JavaScript `null` half of rule 1 by the example's runtime assertion
-  `footprint() === null` (executed against the packaged module by the release smoke test, per #464's
-  decision there).
+  stateless surface; the JavaScript `null` half of rule 1 by the example's runtime assertions
+  `session.footprint() === null` and `footprintDescription({ next_id: 1, shapes: [] }) === null`
+  (executed against the packaged module by the release smoke test, per #464's decision there).
 - Rule 5 by `a_connector_routed_around_an_obstacle_answers_a_footprint_that_includes_the_detour`,
-  with the detour cell named in the assertion.
+  with the detour cell outside every declared shape's extent named in the assertion.
 - Rule 8 by `footprint_description_and_a_session_opened_from_it_answer_the_same_footprint` over the
   example drawing and the routed fixture.
-- Rule 7 by a native test that adds a figure, performs a move and undoes it, measuring after each
-  step; rule 6's window-independence is inherited from the sink's own cases in `monospace-core` and
-  exercised here by measuring a diagram no window was ever chosen for.
+- Rule 7 by a native test that adds a figure, performs a move, undoes it and redoes it, measuring
+  after each step; rule 6 by asserting repeated calls on an unchanged session answer equally and
+  that a figure wholly behind a filled box still counts, with window-independence inherited from the
+  sink's own cases in `monospace-core` and exercised here by measuring a diagram no window was ever
+  chosen for.
+- Rule 9 by `a_footprint_wider_than_any_window_is_not_clamped`, placing shapes at `(-32768, -32768)`
+  and `(32767, 32767)` — a 65536-cell span on both axes that no `WindowRect` holds — and asserting
+  both extremes are returned untouched.
 - Rule 10 by a malformed-description case per refusal kind the DTO already produces for
-  `renderDescription`, run through `footprintDescription`.
+  `renderDescription`, run through `footprintDescription`, plus a runtime refusal check in the
+  example.
 - The gate's `types` step typechecks the example's footprint use against the facade, and the release
   smoke test runs it against the packaged build. No portable crate's suite is touched.
 

@@ -76,7 +76,7 @@ one export would leave the session's render — the same picture type, the same 
 separately. One door is what makes the audit in _Scope_ a checkable claim. Keeping the option also
 covers a `None` at the root of a value, not only in fields: in serde-wasm-bindgen 0.6.5
 `serialize_none` delegates to `serialize_unit`, which honors the same flag — the mechanism #479's
-empty-footprint `null` relies on, verified in the vendored source and again by the example's runtime
+empty-footprint `null` relies on, verified in the crate's source and again by the example's runtime
 assertion there. **Answered by** the maintainer, 2026-12-15, on the measurement recorded in _Why
 now_.
 
@@ -146,15 +146,17 @@ holding assertion from a vacuous one.
   exported surfaces, executed by the release smoke test against the packaged module (the `wasm` job
   of the release workflow runs it on every pull request) and typechecked by the gate's `types` step.
   Rule 3 is held by the example's pre-existing decided-cell assertions, which pass unchanged.
-- Rule 4 by the example's existing history assertions plus, if the audit finds a no-id path not yet
-  asserted, one added assertion beside them.
+- Rule 4 by runtime assertions in `crates/monospace-wasm/example.ts` that `perform` on a no-op
+  command, `undo()` at the oldest position, and `redo()` at the newest position each answer `null`
+  (strict `=== null`), complementing the example's existing history assertions.
 - The native wire-shape test remains as the DTO-level half, with its comment corrected to say it
   serializes through `serde_json` and proves the shape, not the JavaScript spelling.
 - Rule 5 is conditional on the reproduction contradicting _Why now_; if it does not, the measurement
   stands as this spec's record and no serializer code changes — the sweep then reports `Unchanged.`
   for product code, with the new assertions as the only change in behavior coverage.
-- The full gate (`cargo xtask check`) on the branch, and the pull-request CI run of the packaged
-  smoke test, which is the authoritative execution of the example against this branch's build.
+- Rule 6 by the full gate (`cargo xtask check`) on the branch — with the portable crates' suites
+  passing unchanged — and the pull-request CI run of the packaged smoke test, which is the
+  authoritative execution of the example against this branch's build.
 
 ## Open questions
 
