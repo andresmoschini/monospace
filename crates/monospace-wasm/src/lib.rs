@@ -2238,8 +2238,8 @@ mod tests {
         ];
 
         for (description, expected) in cases {
-            let actual = footprint_json(description).expect("the fixture reads");
-            assert_eq!(actual, Some(expected), "{description}");
+            let session = object_session(description);
+            assert_eq!(footprint_session(&session), Some(expected), "{description}");
         }
     }
 
@@ -2251,8 +2251,9 @@ mod tests {
             "at": { "x": -4, "y": -3 }, "size": { "width": 4, "height": 3 },
             "stroke": "light" } ] }"#;
 
+        let session = object_session(description);
         assert_eq!(
-            footprint_json(description).expect("the fixture reads"),
+            footprint_session(&session),
             Some(footprint((-4, -3), (-1, -1)))
         );
     }
@@ -2348,9 +2349,15 @@ mod tests {
             let session = object_session(fixture);
             let description: Description =
                 serde_json::from_str(fixture).expect("valid description DTO");
+            let stateless = footprint_description(description);
+            let session_footprint = footprint_session(&session);
+            assert!(
+                stateless.is_some() && session_footprint.is_some(),
+                "both surfaces must answer a real footprint on {fixture}: \
+                 {stateless:?} vs {session_footprint:?}"
+            );
             assert_eq!(
-                footprint_description(description),
-                footprint_session(&session),
+                stateless, session_footprint,
                 "the two surfaces disagree on {fixture}"
             );
         }
