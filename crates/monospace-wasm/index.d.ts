@@ -26,6 +26,20 @@ export declare function renderDescription(
   window: WindowRect,
 ): RenderedPicture;
 
+/** The rectangle a drawing reaches: the smallest and largest coordinates it
+ * stamped, or `null` when nothing was stamped. The span can be 65536 cells
+ * (`i16` coordinates from -32768 to 32767), which no `WindowRect` holds. */
+export interface Footprint {
+  min: { x: number; y: number };
+  max: { x: number; y: number };
+}
+
+/** Answers the footprint of a typed description object without a window, or `null`
+ * when nothing was stamped. Stateless: the same description answers the same
+ * footprint every call. Throws, naming the field, on the same malformed descriptions
+ * `renderDescription` refuses. */
+export declare function footprintDescription(description: Description): Footprint | null;
+
 /** A drawing specified as an object: the ordinal the next shape takes, and the
  * figures in drawing order — the last entry decides a shared cell. */
 export interface Description {
@@ -190,6 +204,12 @@ export class MonospaceSession {
   /** Draws the diagram that stands now into a window, answering the text and who
    * decided each cell. Throws, naming the field, on a malformed window. */
   render(window: WindowRect): RenderedPicture;
+
+  /** The footprint of the diagram that stands now: the smallest and largest
+   * coordinates its drawing stamps, or `null` when nothing was stamped. Measured on
+   * each call, never cached. The span can be 65536 cells, which no `WindowRect`
+   * holds. */
+  footprint(): Footprint | null;
 
   /** Releases the object; any call after it throws. */
   free(): void;

@@ -6,8 +6,8 @@
  * The quality gate typechecks this file against the hand-written facade (`index.d.ts`).
  * The release smoke test also runs it against the packaged WebAssembly module.
  */
-import { MonospaceSession, renderDescription } from "./index.js";
-import type { Command, Description } from "./index.js";
+import { MonospaceSession, footprintDescription, renderDescription } from "./index.js";
+import type { Command, Description, Footprint } from "./index.js";
 
 // Typecheck the factory-only contract without executing the invalid constructor.
 if (false) {
@@ -272,4 +272,58 @@ assertNull(
 );
 assertNull(emptySession.undo(), "undo at the oldest position");
 assertNull(emptySession.redo(), "redo at the newest position");
+
+// #479 rules 1, 4, 8 and 10: the footprint surface, both stateless and session.
+assertNull(emptySession.footprint(), "an empty session footprint");
+assertNull(footprintDescription({ next_id: 1, shapes: [] }), "an empty stateless footprint");
 emptySession.free();
+
+const negativeBox: Description = {
+  next_id: 2,
+  shapes: [
+    {
+      kind: "box",
+      id: 1,
+      at: { x: -4, y: -3 },
+      size: { width: 4, height: 3 },
+      stroke: "light",
+    },
+  ],
+};
+const negativeSession = MonospaceSession.open(negativeBox);
+const negativeFootprint: Footprint | null = negativeSession.footprint();
+if (
+  negativeFootprint === null ||
+  negativeFootprint.min.x !== -4 ||
+  negativeFootprint.min.y !== -3 ||
+  negativeFootprint.max.x !== -1 ||
+  negativeFootprint.max.y !== -1
+) {
+  throw new Error(
+    `expected footprint min (-4,-3) max (-1,-1), got ${JSON.stringify(negativeFootprint)}`,
+  );
+}
+negativeSession.free();
+
+const drawingSession = MonospaceSession.open(drawing);
+const statelessDrawingFootprint = footprintDescription(drawing);
+const sessionDrawingFootprint = drawingSession.footprint();
+if (JSON.stringify(statelessDrawingFootprint) !== JSON.stringify(sessionDrawingFootprint)) {
+  throw new Error(
+    `stateless and session footprints disagree: ${JSON.stringify(statelessDrawingFootprint)} vs ${JSON.stringify(sessionDrawingFootprint)}`,
+  );
+}
+drawingSession.free();
+
+let refusedFootprint = false;
+try {
+  footprintDescription({ next_id: 0, shapes: [] });
+} catch (error) {
+  if (!(error instanceof Error) || !error.message.includes("`next_id`")) {
+    throw error;
+  }
+  refusedFootprint = true;
+}
+if (!refusedFootprint) {
+  throw new Error("footprintDescription must reject a zero next_id naming `next_id`");
+}

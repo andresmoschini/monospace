@@ -8,10 +8,15 @@
 //! calls: the same object and window answer the same picture every time, and a refusal
 //! on one call leaves the next call untouched because there is nothing to touch.
 //!
+//! `footprintDescription(description)` answers the same diagram's footprint without a
+//! window: the smallest and largest coordinates the drawing stamps, or `null` when
+//! nothing was stamped.
+//!
 //! `MonospaceSession` is the stateful one: `open` reads description text or an object into
 //! `monospace_editing::Session`, `perform` and `add` change it, `undo` and `redo` walk
 //! its history, `serialize` writes description text, `describe` snapshots the diagram as
-//! an object, and `render` draws a window of it. The Rust session is replaced inside the
+//! an object, `render` draws a window of it, and `footprint` measures the diagram that
+//! stands now. The Rust session is replaced inside the
 //! object, so TypeScript sees a mutable session while the model still hands out no
 //! `&mut Session` and no `&mut Diagram`.
 //!
@@ -57,8 +62,8 @@ mod snapshot;
 use std::{fmt, num::NonZeroU16};
 
 use monospace_core::{
-    Buffer, Direction, Glyph, Offset, Orientation as CoreOrientation, OwnerReader, Pos, Stroke,
-    SymbolStyleName, Text, Window,
+    Buffer, Direction, Footprint, FootprintSink, Glyph, Offset, Orientation as CoreOrientation,
+    OwnerReader, Pos, Stroke, SymbolStyleName, Text, Window,
 };
 use monospace_description::{parse as parse_description, serialize as serialize_description};
 use monospace_diagram::{
@@ -757,6 +762,29 @@ impl From<PosDescription> for Pos {
     }
 }
 
+impl From<Pos> for PosDescription {
+    fn from(pos: Pos) -> Self {
+        Self { x: pos.x, y: pos.y }
+    }
+}
+
+/// A diagram's footprint at this boundary: the smallest and largest coordinates
+/// stamped, mirroring the core's `Footprint` spelling as two positions.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+struct FootprintDescription {
+    min: PosDescription,
+    max: PosDescription,
+}
+
+impl From<Footprint> for FootprintDescription {
+    fn from(footprint: Footprint) -> Self {
+        Self {
+            min: footprint.min.into(),
+            max: footprint.max.into(),
+        }
+    }
+}
+
 /// A size, mirroring the core's ranges.
 #[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 struct SizeDescription {
@@ -898,6 +926,36 @@ fn nonzero_ordinal_of(id: ShapeId) -> NonZeroU16 {
         .expect("ShapeId displays its NonZeroU16")
 }
 
+/// Measures `diagram` into an empty window through a `FootprintSink`, answering
+/// the bounds of the stamps themselves rather than of any picture.
+///
+/// The window is `0x0` at `(0, 0)` so no cell survives it: what the sink measures
+/// is the traffic, which is what makes the answer independent of any window.
+fn footprint_diagram(diagram: &Diagram) -> Option<FootprintDescription> {
+    let mut buffer = Buffer::new(Window {
+        origin: Pos { x: 0, y: 0 },
+        size: monospace_core::Size {
+            width: 0,
+            height: 0,
+        },
+    });
+    let mut sink = FootprintSink::new(&mut buffer);
+    diagram.draw(&mut sink);
+    sink.footprint().map(Into::into)
+}
+
+/// Measures the diagram a session holds now, answering its footprint or `None`
+/// when nothing was stamped.
+fn footprint_session(session: &Session) -> Option<FootprintDescription> {
+    footprint_diagram(session.diagram())
+}
+
+/// Measures the diagram a description object holds, answering its footprint or
+/// `None` when nothing was stamped. Infallible once the `Description` is read.
+fn footprint_description(description: Description) -> Option<FootprintDescription> {
+    footprint_diagram(&description.into())
+}
+
 /// Builds the diagram the object holds and draws it into the caller's window,
 /// answering the buffer's text with each cell's owner read back from that same
 /// buffer, front-most first because the buffer records who decided.
@@ -939,6 +997,26 @@ fn render_diagram(diagram: &Diagram, window: Window) -> RenderedPicture {
     RenderedPicture { text, owners }
 }
 
+/// Answers the footprint of a typed description object: the smallest and largest
+/// coordinates the drawing stamps, or `null` when nothing was stamped.
+///
+/// Stateless: the same description answers the same footprint every time, and a
+/// refusal here throws carrying the deserialization message that names the field,
+/// exactly as `renderDescription` refuses the same malformed description.
+///
+/// # Errors
+///
+/// Throws when the description is malformed: a missing `next_id`, `shapes` or
+/// `id`, an unknown `kind`, a zero identity, a number outside its range, a `fill`
+/// that is not one grapheme cluster, or text holding a control character other
+/// than a newline.
+#[wasm_bindgen(js_name = footprintDescription)]
+pub fn footprint_description_js(description: JsValue) -> Result<JsValue, JsValue> {
+    let description: Description =
+        serde_wasm_bindgen::from_value(description).map_err(|error| thrown(&error.to_string()))?;
+    to_js(&footprint_description(description))
+}
+
 /// Renders a typed description object into the caller's window, answering the text
 /// and who decided each cell.
 ///
@@ -970,7 +1048,8 @@ pub fn render_description_js(description: JsValue, window: JsValue) -> Result<Js
 /// was given — without handing out a `&mut Session` or a `&mut Diagram`, which
 /// [`docs/editing-model.md`](../../../docs/editing-model.md) §4 refuses. `open` reads
 /// description text or a plain object. `serialize` writes description text,
-/// `describe` takes an object snapshot, and `render` draws the diagram that stands now.
+/// `describe` takes an object snapshot, `render` draws the diagram that stands now,
+/// and `footprint` measures it.
 #[wasm_bindgen]
 pub struct MonospaceSession {
     session: Session,
@@ -1097,6 +1176,19 @@ impl MonospaceSession {
             serde_wasm_bindgen::from_value(window).map_err(|error| thrown(&error.to_string()))?;
         let picture = render_session(&self.session, window).map_err(|message| thrown(&message))?;
         to_js(&picture)
+    }
+
+    /// The footprint of the diagram that stands now: the smallest and largest
+    /// coordinates its drawing stamps, or `null` when nothing was stamped.
+    ///
+    /// The answer is measured on each call, never cached. Its span can reach
+    /// 65536 cells, which no `WindowRect` holds.
+    ///
+    /// # Errors
+    ///
+    /// Throws when the footprint could not be serialized to a JavaScript object.
+    pub fn footprint(&self) -> Result<JsValue, JsValue> {
+        to_js(&footprint_session(&self.session))
     }
 }
 
@@ -1227,8 +1319,8 @@ fn id_or_null(id: Option<ShapeId>) -> JsValue {
 }
 
 /// Serializes a value at this boundary with missing fields as `null`, not
-/// `undefined`: the facade promises `null` for an untouched owner and for an id that a
-/// call has none of.
+/// `undefined`: the facade promises `null` for an untouched owner, for an id that a
+/// call has none of, and for an empty footprint at the root of the answer.
 fn to_js<T>(value: &T) -> Result<JsValue, JsValue>
 where
     T: Serialize,
@@ -1259,9 +1351,10 @@ mod tests {
     use monospace_editing::Command as EditingCommand;
 
     use super::{
-        CommandInput, Description, RenderedPicture, ShapeInput, WindowRect, add_shape,
-        describe_session, open_description, open_object_description, perform_command,
-        render_description, render_session, serialize_session, undo_session,
+        CommandInput, Description, FootprintDescription, RenderedPicture, ShapeInput, WindowRect,
+        add_shape, describe_session, footprint_description, footprint_session, open_description,
+        open_object_description, perform_command, redo_session, render_description, render_session,
+        serialize_session, undo_session,
     };
 
     /// An identity of the ordinal a test writes.
@@ -1332,6 +1425,23 @@ mod tests {
               "orientation": "horizontal", "stroke": "double" },
             { "kind": "box", "id": 2, "at": { "x": 0, "y": 0 },
               "size": { "width": 4, "height": 3 }, "stroke": "light" }
+        ]
+    }"#;
+
+    /// A connector whose endpoints face away from each other around an obstacle box.
+    /// The declared shapes span x 0..=6 and y 0..=0, and the route starts one cell
+    /// left of its `from` endpoint and ends one cell right of its `to` endpoint.
+    const ROUTED: &str = r#"{
+        "next_id": 3,
+        "shapes": [
+            { "kind": "box", "id": 1, "at": { "x": 2, "y": 0 },
+              "size": { "width": 3, "height": 1 }, "stroke": "light", "fill": "░" },
+            { "kind": "connector", "id": 2,
+              "from": { "at": { "kind": "point", "x": 0, "y": 0 }, "leaving": "left",
+                        "terminal": { "kind": "arm" } },
+              "to": { "at": { "kind": "point", "x": 6, "y": 0 }, "leaving": "right",
+                      "terminal": { "kind": "arm" } },
+              "stroke": "light" }
         ]
     }"#;
 
@@ -1462,6 +1572,22 @@ mod tests {
                 "{parent}/{key}: {error}"
             );
         }
+    }
+
+    /// A footprint of the two corners a test names, spelled as the DTO spells it.
+    fn footprint(min: (i16, i16), max: (i16, i16)) -> FootprintDescription {
+        FootprintDescription {
+            min: Pos { x: min.0, y: min.1 }.into(),
+            max: Pos { x: max.0, y: max.1 }.into(),
+        }
+    }
+
+    /// Measures `description` JSON text the way the boundary does: deserialize the
+    /// `Description` DTO, then measure it through the footprint helper.
+    fn footprint_json(description: &str) -> Result<Option<FootprintDescription>, String> {
+        let description: Description =
+            serde_json::from_str(description).map_err(|error| error.to_string())?;
+        Ok(footprint_description(description))
     }
 
     /// Renders `description` JSON text into `window` JSON text, the way the boundary
@@ -2054,6 +2180,284 @@ mod tests {
 
         assert_eq!(value["owners"][0][0], serde_json::Value::Null);
         assert_eq!(value["owners"][0][1], serde_json::Value::from(3));
+    }
+
+    /// Rule 1 — an empty diagram answers no footprint on both surfaces, the DTO forms
+    /// its bounds as `min` and `max`, and `None` serializes as JSON null.
+    #[test]
+    fn an_empty_diagram_answers_no_footprint_on_either_surface() {
+        let empty = r#"{ "next_id": 1, "shapes": [] }"#;
+        assert_eq!(footprint_session(&object_session(empty)), None);
+        assert_eq!(
+            footprint_json(empty).expect("the empty description reads"),
+            None
+        );
+
+        let boxed = r#"{ "next_id": 2, "shapes": [ { "kind": "box", "id": 1,
+            "at": { "x": 2, "y": 1 }, "size": { "width": 4, "height": 3 },
+            "stroke": "light" } ] }"#;
+        let footprint = footprint_json(boxed).expect("the boxed description reads");
+        assert_eq!(
+            serde_json::to_value(footprint).expect("the DTO serializes"),
+            serde_json::json!({
+                "min": { "x": 2, "y": 1 },
+                "max": { "x": 5, "y": 3 }
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(Option::<FootprintDescription>::None)
+                .expect("the absent footprint serializes"),
+            serde_json::Value::Null,
+            "an absent footprint is null, never undefined"
+        );
+    }
+
+    /// Rules 2 and 3 — a box, a horizontal line and a vertical line each answer
+    /// their exact stamped extent.
+    #[test]
+    fn a_box_a_horizontal_line_and_a_vertical_line_answer_their_exact_extents() {
+        let cases = [
+            (
+                r#"{ "next_id": 2, "shapes": [ { "kind": "box", "id": 1,
+                    "at": { "x": 2, "y": 1 }, "size": { "width": 4, "height": 3 },
+                    "stroke": "light" } ] }"#,
+                footprint((2, 1), (5, 3)),
+            ),
+            (
+                r#"{ "next_id": 2, "shapes": [ { "kind": "line", "id": 1,
+                    "at": { "x": 3, "y": 4 }, "len": 5, "orientation": "horizontal",
+                    "stroke": "light" } ] }"#,
+                footprint((3, 4), (7, 4)),
+            ),
+            (
+                r#"{ "next_id": 2, "shapes": [ { "kind": "line", "id": 1,
+                    "at": { "x": -2, "y": 5 }, "len": 4, "orientation": "vertical",
+                    "stroke": "light" } ] }"#,
+                footprint((-2, 5), (-2, 8)),
+            ),
+        ];
+
+        for (description, expected) in cases {
+            let actual = footprint_json(description).expect("the fixture reads");
+            assert_eq!(actual, Some(expected), "{description}");
+        }
+    }
+
+    /// Rule 4 — shapes at negative coordinates answer a negative minimum rather
+    /// than being clamped at the origin.
+    #[test]
+    fn shapes_at_negative_coordinates_answer_a_negative_minimum() {
+        let description = r#"{ "next_id": 2, "shapes": [ { "kind": "box", "id": 1,
+            "at": { "x": -4, "y": -3 }, "size": { "width": 4, "height": 3 },
+            "stroke": "light" } ] }"#;
+
+        assert_eq!(
+            footprint_json(description).expect("the fixture reads"),
+            Some(footprint((-4, -3), (-1, -1)))
+        );
+    }
+
+    /// Rule 5 — a connector routed around an obstacle answers a footprint that
+    /// includes detour cells lying outside every declared shape's extent. The
+    /// declared shapes span x 0..=6 and y 0..=0; the route's first step from its
+    /// `from` endpoint leaving left is the detour cell `(-1, 0)`.
+    #[test]
+    fn a_connector_routed_around_an_obstacle_answers_a_footprint_that_includes_the_detour() {
+        let actual = footprint_json(ROUTED).expect("the routed fixture reads");
+
+        let detour = Pos { x: -1, y: 0 };
+        assert!(
+            detour.x < 0,
+            "the detour cell (-1, 0) lies outside the declared x extent 0..=6"
+        );
+        let bounds = actual.expect("the routed connector stamps cells");
+        assert!(
+            bounds.min.x <= detour.x
+                && bounds.min.y <= detour.y
+                && bounds.max.x >= detour.x
+                && bounds.max.y >= detour.y,
+            "the footprint excludes the detour cell (-1, 0): {bounds:?}"
+        );
+        assert_eq!(actual, Some(footprint((-1, -1), (7, 0))));
+    }
+
+    /// Rule 6 — repeated calls on an unchanged session answer equally, and a
+    /// figure wholly behind a filled box still counts because every stamp is
+    /// measured.
+    #[test]
+    fn repeated_footprint_calls_answer_equally_and_a_hidden_figure_still_counts() {
+        let hidden = r#"{ "next_id": 3, "shapes": [
+            { "kind": "box", "id": 1, "at": { "x": 1, "y": 1 },
+              "size": { "width": 2, "height": 2 }, "stroke": "light", "fill": "░" },
+            { "kind": "box", "id": 2, "at": { "x": 0, "y": 0 },
+              "size": { "width": 6, "height": 4 }, "stroke": "light", "fill": "▓" } ] }"#;
+        let session = object_session(hidden);
+
+        let first = footprint_session(&session);
+        assert_eq!(first, Some(footprint((0, 0), (5, 3))));
+        assert_eq!(
+            footprint_session(&session),
+            first,
+            "a repeated call on an unchanged session answers equally"
+        );
+        assert_eq!(
+            footprint_json(hidden).expect("the hidden fixture reads"),
+            first,
+            "the hidden figure was measured beside the box in front of it"
+        );
+    }
+
+    /// Rule 7 — a session footprint answers the diagram that stands now: after
+    /// `add`, `perform` (move), `undo` and `redo`, the next call measures the
+    /// changed diagram. Nothing is cached across calls.
+    #[test]
+    fn a_session_footprint_follows_add_move_undo_and_redo() {
+        let empty = object_session(r#"{ "next_id": 1, "shapes": [] }"#);
+        assert_eq!(footprint_session(&empty), None);
+
+        let (added, assigned) = add_shape(&empty, box_at(0));
+        assert_eq!(assigned, id(1));
+        let added_footprint = Some(footprint((0, 0), (2, 1)));
+        assert_eq!(footprint_session(&added), added_footprint);
+
+        let (moved, affected) = perform_command(
+            &added,
+            EditingCommand::Move {
+                id: id(1),
+                by: delta(2, 3),
+            },
+        )
+        .expect("the move is valid");
+        assert_eq!(affected, Some(id(1)));
+        let moved_footprint = Some(footprint((2, 3), (4, 4)));
+        assert_eq!(footprint_session(&moved), moved_footprint);
+
+        let (undone, _) = undo_session(&moved);
+        assert_eq!(footprint_session(&undone), added_footprint);
+
+        let (redone, _) = redo_session(&undone);
+        assert_eq!(footprint_session(&redone), moved_footprint);
+    }
+
+    /// Rule 8 — both surfaces agree: for a valid description, the stateless
+    /// footprint equals the footprint of a session opened from it.
+    #[test]
+    fn footprint_description_and_a_session_opened_from_it_answer_the_same_footprint() {
+        for fixture in [DRAWING, ROUTED] {
+            let session = object_session(fixture);
+            let description: Description =
+                serde_json::from_str(fixture).expect("valid description DTO");
+            assert_eq!(
+                footprint_description(description),
+                footprint_session(&session),
+                "the two surfaces disagree on {fixture}"
+            );
+        }
+    }
+
+    /// Rule 9 — coordinates are never clamped or truncated to a window size: a
+    /// 65536-cell span on both axes is answered untouched.
+    #[test]
+    fn a_footprint_wider_than_any_window_is_not_clamped() {
+        let description = r#"{ "next_id": 3, "shapes": [
+            { "kind": "line", "id": 1, "at": { "x": -32768, "y": -32768 },
+              "len": 1, "orientation": "horizontal", "stroke": "light" },
+            { "kind": "line", "id": 2, "at": { "x": 32767, "y": 32767 },
+              "len": 1, "orientation": "horizontal", "stroke": "light" } ] }"#;
+
+        let actual = footprint_json(description)
+            .expect("the wide fixture reads")
+            .expect("the wide fixture stamps cells");
+        assert_eq!(actual, footprint((-32768, -32768), (32767, 32767)));
+        assert_eq!(
+            i32::from(actual.max.x) - i32::from(actual.min.x) + 1,
+            65_536,
+            "the x span reaches 65536 cells"
+        );
+        assert_eq!(
+            i32::from(actual.max.y) - i32::from(actual.min.y) + 1,
+            65_536,
+            "the y span reaches 65536 cells"
+        );
+    }
+
+    /// Rule 10 — a malformed description passed to the stateless footprint
+    /// helper is refused naming the field, as `renderDescription` refuses it.
+    #[test]
+    fn a_malformed_description_is_refused_by_footprint_description_naming_the_field() {
+        let cases: &[(&str, &str)] = &[
+            ("{}", "`next_id`"),
+            (r#"{ "next_id": 1 }"#, "`shapes`"),
+            (
+                r#"{ "next_id": 2, "shapes": [ { "kind": "box",
+                    "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 },
+                    "stroke": "light" } ] }"#,
+                "`id`",
+            ),
+            (
+                r#"{ "next_id": 2, "shapes": [ { "kind": "triangle", "id": 1 } ] }"#,
+                "triangle",
+            ),
+            (
+                r#"{ "next_id": 2, "shapes": [ { "kind": "box", "id": 0,
+                    "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 },
+                    "stroke": "light" } ] }"#,
+                "`id` is an ordinal",
+            ),
+            (
+                r#"{ "next_id": 70000, "shapes": [] }"#,
+                "`next_id` is an ordinal",
+            ),
+            (
+                r#"{ "next_id": 2, "shapes": [ { "kind": "box", "id": 1,
+                    "at": { "x": 40000, "y": 0 }, "size": { "width": 4, "height": 3 },
+                    "stroke": "light" } ] }"#,
+                "`x`",
+            ),
+            (
+                r#"{ "next_id": 2, "shapes": [ { "kind": "box", "id": 1,
+                    "at": { "x": 0, "y": 0 }, "size": { "width": 70000, "height": 3 },
+                    "stroke": "light" } ] }"#,
+                "`width`",
+            ),
+            (
+                r#"{ "next_id": 2, "shapes": [ { "kind": "box", "id": 1,
+                    "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 },
+                    "stroke": "light", "fill": "ab" } ] }"#,
+                "`fill`",
+            ),
+            (
+                r#"{ "next_id": 2, "shapes": [ { "kind": "box", "id": 1,
+                    "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 },
+                    "stroke": "light", "text": "a\tb" } ] }"#,
+                "`text`",
+            ),
+            (
+                r#"{ "next_id": 2, "shapes": [ { "kind": "line", "id": 1,
+                    "at": { "x": 0, "y": 0 }, "len": 3, "orientation": "diagonal",
+                    "stroke": "light" } ] }"#,
+                "diagonal",
+            ),
+            (
+                r#"{ "next_id": 2, "shapes": [ { "kind": "connector", "id": 1,
+                    "from": { "at": { "kind": "point", "x": 0, "y": 0 },
+                              "terminal": { "kind": "arm" } },
+                    "to": { "at": { "kind": "point", "x": 6, "y": 0 }, "leaving": "left",
+                            "terminal": { "kind": "arm" } },
+                    "stroke": "light" } ] }"#,
+                "missing field `leaving`",
+            ),
+        ];
+
+        for (description, needle) in cases {
+            match footprint_json(description) {
+                Ok(_) => panic!("a malformed description must be refused: {description}"),
+                Err(error) => assert!(
+                    error.contains(needle),
+                    "the refusal {error:?} must carry {needle:?}"
+                ),
+            }
+        }
     }
 
     /// D3 — every arm of the wire `Command` maps to exactly one editing command, with
