@@ -6,8 +6,8 @@
  * The quality gate typechecks this file against the hand-written facade (`index.d.ts`).
  * The release smoke test also runs it against the packaged WebAssembly module.
  */
-import { MonospaceSession, renderDescription } from "./index.js";
-import type { Command, Description } from "./index.js";
+import { MonospaceSession, footprintDescription, renderDescription } from "./index.js";
+import type { Command, Description, Footprint } from "./index.js";
 
 // Typecheck the factory-only contract without executing the invalid constructor.
 if (false) {
@@ -245,3 +245,90 @@ if (sessionPicture.owners.length !== 8) {
 console.log(sessionPicture.text);
 session.free();
 reopened.free();
+
+// #464 rules 1, 2 and 4: an untouched cell and a call with no id answer null at the
+// JavaScript boundary, never undefined. typeof null is "object", which is what
+// distinguishes the null promise from an absent property.
+function assertNull(value: unknown, label: string): void {
+  if (value !== null || typeof value !== "object") {
+    throw new Error(`${label} must be null, got ${String(value)} (${typeof value})`);
+  }
+}
+
+const statelessEmpty = renderDescription(
+  { next_id: 1, shapes: [] },
+  { x: 0, y: 0, width: 2, height: 2 },
+);
+assertNull(statelessEmpty.owners[0]?.[0], "renderDescription untouched cell");
+
+const emptySession = MonospaceSession.open({ next_id: 1, shapes: [] });
+assertNull(
+  emptySession.render({ x: 0, y: 0, width: 2, height: 2 }).owners[0]?.[0],
+  "session.render untouched cell",
+);
+assertNull(
+  emptySession.perform({ kind: "move", id: 1, by: { dx: 0, dy: 0 } }),
+  "perform on a no-op command",
+);
+assertNull(emptySession.undo(), "undo at the oldest position");
+assertNull(emptySession.redo(), "redo at the newest position");
+
+// #479 rules 1, 4, 8 and 10: the footprint surface, both stateless and session.
+assertNull(emptySession.footprint(), "an empty session footprint");
+assertNull(footprintDescription({ next_id: 1, shapes: [] }), "an empty stateless footprint");
+emptySession.free();
+
+const negativeBox: Description = {
+  next_id: 2,
+  shapes: [
+    {
+      kind: "box",
+      id: 1,
+      at: { x: -4, y: -3 },
+      size: { width: 4, height: 3 },
+      stroke: "light",
+    },
+  ],
+};
+const negativeSession = MonospaceSession.open(negativeBox);
+const negativeFootprint: Footprint | null = negativeSession.footprint();
+if (
+  negativeFootprint === null ||
+  negativeFootprint.min.x !== -4 ||
+  negativeFootprint.min.y !== -3 ||
+  negativeFootprint.max.x !== -1 ||
+  negativeFootprint.max.y !== -1
+) {
+  throw new Error(
+    `expected footprint min (-4,-3) max (-1,-1), got ${JSON.stringify(negativeFootprint)}`,
+  );
+}
+negativeSession.free();
+
+const drawingSession = MonospaceSession.open(drawing);
+const statelessDrawingFootprint = footprintDescription(drawing);
+const sessionDrawingFootprint = drawingSession.footprint();
+if (statelessDrawingFootprint === null || sessionDrawingFootprint === null) {
+  throw new Error(
+    `expected a non-null footprint for drawing on both surfaces, got ${JSON.stringify(statelessDrawingFootprint)} and ${JSON.stringify(sessionDrawingFootprint)}`,
+  );
+}
+if (JSON.stringify(statelessDrawingFootprint) !== JSON.stringify(sessionDrawingFootprint)) {
+  throw new Error(
+    `stateless and session footprints disagree: ${JSON.stringify(statelessDrawingFootprint)} vs ${JSON.stringify(sessionDrawingFootprint)}`,
+  );
+}
+drawingSession.free();
+
+let refusedFootprint = false;
+try {
+  footprintDescription({ next_id: 0, shapes: [] });
+} catch (error) {
+  if (!(error instanceof Error) || !error.message.includes("`next_id`")) {
+    throw error;
+  }
+  refusedFootprint = true;
+}
+if (!refusedFootprint) {
+  throw new Error("footprintDescription must reject a zero next_id naming `next_id`");
+}
