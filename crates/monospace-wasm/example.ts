@@ -308,6 +308,11 @@ negativeSession.free();
 const drawingSession = MonospaceSession.open(drawing);
 const statelessDrawingFootprint = footprintDescription(drawing);
 const sessionDrawingFootprint = drawingSession.footprint();
+if (statelessDrawingFootprint === null || sessionDrawingFootprint === null) {
+  throw new Error(
+    `expected a non-null footprint for drawing on both surfaces, got ${JSON.stringify(statelessDrawingFootprint)} and ${JSON.stringify(sessionDrawingFootprint)}`,
+  );
+}
 if (JSON.stringify(statelessDrawingFootprint) !== JSON.stringify(sessionDrawingFootprint)) {
   throw new Error(
     `stateless and session footprints disagree: ${JSON.stringify(statelessDrawingFootprint)} vs ${JSON.stringify(sessionDrawingFootprint)}`,
