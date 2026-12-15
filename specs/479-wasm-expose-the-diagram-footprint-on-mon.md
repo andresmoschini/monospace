@@ -256,10 +256,11 @@ footprintDescription({
   example drawing and the routed fixture.
 - Rule 7 by `a_session_footprint_follows_add_move_undo_and_redo`, which adds a figure, performs a
   move, undoes it and redoes it, measuring after each step; rule 6 by
-  `repeated_footprint_calls_answer_equally_and_a_hidden_figure_still_counts`, asserting repeated
-  calls on an unchanged session answer equally and that a figure wholly behind a filled box still
-  counts, with window-independence inherited from the sink's own cases in `monospace-core` and
-  exercised here by measuring a diagram no window was ever chosen for.
+  `repeated_footprint_calls_answer_equally_and_a_figure_behind_a_filled_box_still_counts`, asserting
+  repeated calls on an unchanged session answer equally and that a figure behind a filled box
+  extends the measured bounds beyond what the front box alone stamps, with the wholly-behind
+  stamp-counting case held by the sink's own cases in `monospace-core`, and window-independence
+  inherited from them and exercised here by measuring a diagram no window was ever chosen for.
 - Rule 9 by `a_footprint_wider_than_any_window_is_not_clamped`, placing shapes at `(-32768, -32768)`
   and `(32767, 32767)` — a 65536-cell span on both axes that no `WindowRect` holds — and asserting
   both extremes are returned untouched.

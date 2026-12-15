@@ -2282,28 +2282,29 @@ mod tests {
     }
 
     /// Rule 6 — repeated calls on an unchanged session answer equally, and a
-    /// figure wholly behind a filled box still counts because every stamp is
-    /// measured.
+    /// figure behind a filled box still contributes to the footprint: the back
+    /// box reaches `(-2, -1)` and the front box alone would answer
+    /// `(0, 0)-(5, 3)`, so the measured bounds differ with and without it.
     #[test]
-    fn repeated_footprint_calls_answer_equally_and_a_hidden_figure_still_counts() {
-        let hidden = r#"{ "next_id": 3, "shapes": [
-            { "kind": "box", "id": 1, "at": { "x": 1, "y": 1 },
-              "size": { "width": 2, "height": 2 }, "stroke": "light", "fill": "░" },
+    fn repeated_footprint_calls_answer_equally_and_a_figure_behind_a_filled_box_still_counts() {
+        let behind = r#"{ "next_id": 3, "shapes": [
+            { "kind": "box", "id": 1, "at": { "x": -2, "y": -1 },
+              "size": { "width": 4, "height": 2 }, "stroke": "light", "fill": "░" },
             { "kind": "box", "id": 2, "at": { "x": 0, "y": 0 },
               "size": { "width": 6, "height": 4 }, "stroke": "light", "fill": "▓" } ] }"#;
-        let session = object_session(hidden);
+        let session = object_session(behind);
 
         let first = footprint_session(&session);
-        assert_eq!(first, Some(footprint((0, 0), (5, 3))));
+        assert_eq!(first, Some(footprint((-2, -1), (5, 3))));
         assert_eq!(
             footprint_session(&session),
             first,
             "a repeated call on an unchanged session answers equally"
         );
         assert_eq!(
-            footprint_json(hidden).expect("the hidden fixture reads"),
+            footprint_json(behind).expect("the behind-box fixture reads"),
             first,
-            "the hidden figure was measured beside the box in front of it"
+            "the figure behind the filled box was measured beside the box in front of it"
         );
     }
 
