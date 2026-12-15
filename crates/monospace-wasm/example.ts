@@ -245,3 +245,31 @@ if (sessionPicture.owners.length !== 8) {
 console.log(sessionPicture.text);
 session.free();
 reopened.free();
+
+// #464 rules 1, 2 and 4: an untouched cell and a call with no id answer null at the
+// JavaScript boundary, never undefined. typeof null is "object", which is what
+// distinguishes the null promise from an absent property.
+function assertNull(value: unknown, label: string): void {
+  if (value !== null || typeof value !== "object") {
+    throw new Error(`${label} must be null, got ${String(value)} (${typeof value})`);
+  }
+}
+
+const statelessEmpty = renderDescription(
+  { next_id: 1, shapes: [] },
+  { x: 0, y: 0, width: 2, height: 2 },
+);
+assertNull(statelessEmpty.owners[0]?.[0], "renderDescription untouched cell");
+
+const emptySession = MonospaceSession.open({ next_id: 1, shapes: [] });
+assertNull(
+  emptySession.render({ x: 0, y: 0, width: 2, height: 2 }).owners[0]?.[0],
+  "session.render untouched cell",
+);
+assertNull(
+  emptySession.perform({ kind: "move", id: 1, by: { dx: 0, dy: 0 } }),
+  "perform on a no-op command",
+);
+assertNull(emptySession.undo(), "undo at the oldest position");
+assertNull(emptySession.redo(), "redo at the newest position");
+emptySession.free();

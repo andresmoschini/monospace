@@ -2038,8 +2038,11 @@ mod tests {
         );
     }
 
-    /// Rule 7 — an untouched cell is `null`, not `undefined`: the wire picture's
-    /// absent owners serialize as JSON null, which is what the facade promises.
+    /// Rule 7 — the `serde_json` form of the wire picture spells an absent owner as
+    /// JSON null. This proves the DTO's shape only: `serde_json` answers null for
+    /// `None` by construction, so the JavaScript half of the promise is held by the
+    /// runtime assertions in `example.ts`, which execute the exported functions
+    /// against the packaged module (#464).
     #[test]
     fn an_untouched_cell_answers_null_not_undefined() {
         let picture = RenderedPicture {
