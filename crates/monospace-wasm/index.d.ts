@@ -27,8 +27,8 @@ export declare function renderDescription(
 ): RenderedPicture;
 
 /** The rectangle a drawing reaches: the smallest and largest coordinates it
- * stamped, or `null` when nothing was stamped. The span can be 65536 cells
- * (`i16` coordinates from -32768 to 32767), which no `WindowRect` holds. */
+ * stamped. The span can be 65536 cells (`i16` coordinates from -32768 to
+ * 32767), which no `WindowRect` holds. */
 export interface Footprint {
   min: { x: number; y: number };
   max: { x: number; y: number };

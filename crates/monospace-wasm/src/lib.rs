@@ -2208,7 +2208,7 @@ mod tests {
             serde_json::to_value(Option::<FootprintDescription>::None)
                 .expect("the absent footprint serializes"),
             serde_json::Value::Null,
-            "an absent footprint is null, never undefined"
+            "an absent footprint serializes as JSON null"
         );
     }
 
