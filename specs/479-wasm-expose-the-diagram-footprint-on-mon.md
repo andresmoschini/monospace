@@ -1,5 +1,7 @@
 ---
-status: draft
+status: implemented
+decided: "#481"
+implemented: "#481"
 date: 2026-12-15
 ---
 
