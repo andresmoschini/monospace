@@ -662,6 +662,7 @@ enum CommandInput {
         #[serde(deserialize_with = "id")]
         id: NonZeroU16,
     },
+    Clear,
 }
 
 impl From<CommandInput> for EditingCommand {
@@ -742,6 +743,7 @@ impl From<CommandInput> for EditingCommand {
             CommandInput::Remove { id } => Self::Remove {
                 id: ShapeId::new(id),
             },
+            CommandInput::Clear => Self::Clear,
         }
     }
 }

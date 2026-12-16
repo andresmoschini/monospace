@@ -173,7 +173,7 @@ export class MonospaceSession {
   /** Carries a command out and answers the id of the figure the recorded step
    * touched, or `null` when the command changed nothing and recorded no step. Throws,
    * naming what is wrong, on a malformed command and leaves the session untouched. */
-  perform(command: Command): number | null;
+  perform(command: Command): number | "whole" | null;
 
   /** Adds a figure to the front of the drawing order, records a step and answers the
    * id the diagram assigned. Throws, naming what is wrong, on a malformed shape. */
@@ -181,11 +181,11 @@ export class MonospaceSession {
 
   /** Gives the step behind the position back, answering the id it touched, or `null`
    * at the oldest position. */
-  undo(): number | null;
+  undo(): number | "whole" | null;
 
   /** Carries the step ahead of the position out again, answering the id it touched,
    * or `null` at the newest position. */
-  redo(): number | null;
+  redo(): number | "whole" | null;
 
   /** Whether there is a step behind the position. */
   canUndo(): boolean;
@@ -244,4 +244,5 @@ export type Command =
   | { kind: "toFront"; id: number }
   | { kind: "toBack"; id: number }
   | { kind: "add"; shape: ShapeInput }
-  | { kind: "remove"; id: number };
+  | { kind: "remove"; id: number }
+  | { kind: "clear" };

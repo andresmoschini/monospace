@@ -242,7 +242,8 @@ selects the figure its step touched**
 to that figure — one member, or none when the figure is gone
 ([#378](https://github.com/andresmoschini/monospace/issues/378)). A figure the resulting drawing
 does not hold — an undo of a creation, a redo of a removal — leaves nothing selected, and any active
-sub-mode ends either way, because the step may have changed the attribute the sub-mode edits. The
+sub-mode ends either way, because the step may have changed the attribute the sub-mode edits. A
+whole-diagram step (`Affected::Whole`, #478) clears the selection instead of naming one figure. The
 view does not move: a figure the walk selects off screen stays off screen.
 
 **The sub-mode is an ephemeral interaction state of the diagram region.** When an attribute-specific

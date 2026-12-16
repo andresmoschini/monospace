@@ -165,6 +165,8 @@ pub enum Command {
         /// The figure to take out.
         id: ShapeId,
     },
+    /// The diagram is emptied, preserving its counter.
+    Clear,
 }
 
 impl Command {
@@ -267,6 +269,7 @@ impl Command {
             Self::Remove { id } => diagram
                 .get(id)
                 .map(|_| (diagram.remove(id), Affected::One(id))),
+            Self::Clear => (diagram.shape_count() > 0).then(|| (diagram.clear(), Affected::Whole)),
         }
     }
 }

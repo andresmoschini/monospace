@@ -109,7 +109,10 @@ Every shape in a diagram has an identity, and it is an ordinal — a number, `1`
 never `0`. A caller may choose the identity a shape is added under, or let the diagram issue one.
 The identities **the diagram issues** are unique within that diagram, and an ordinal it issues is
 **one no figure is already under**: a diagram that handed out an ordinal a figure already sits under
-has not kept its own numbering unique, so the counter steps over what is taken.
+has not kept its own numbering unique, so the counter steps over what is taken. Uniqueness holds
+within the diagram as it stands: `clear` preserves the counter and may reissue an ordinal a cleared
+figure held, and the counter stops at `u16::MAX`, where `add` refuses only when every ordinal from
+the counter up is occupied.
 
 An identity a caller supplies **names one figure**. A second shape put under an identity the diagram
 already holds **replaces** the figure there and leaves its place in the order alone, so the identity
@@ -429,14 +432,15 @@ again produces a new one.
 
 ## 9. Changing a diagram
 
-Seven changes, each naming a shape by its identity except the first. **Each is a function that takes
-a diagram and produces a diagram**: none of them changes the one it was given, so a caller that
-drops what it was handed has changed nothing at all, and the diagram a caller holds across two
-changes is the one the second was given.
+Eight changes, each naming a shape by its identity except `add` and `clear`. **Each is a function
+that takes a diagram and produces a diagram**: none of them changes the one it was given, so a
+caller that drops what it was handed has changed nothing at all, and the diagram a caller holds
+across two changes is the one the second was given.
 
 | Change   | What it does                                                                               |
 | -------- | ------------------------------------------------------------------------------------------ |
 | add      | Puts a shape at the front of the order and gives it an identity no figure is already under |
+| clear    | Empties the shapes and the order, preserving the counter                                   |
 | remove   | Takes a shape out of the diagram, and its identity out of the order                        |
 | replace  | Puts a different shape under an identity, in the same place in the order                   |
 | forward  | Moves a shape one place toward the front of the order                                      |

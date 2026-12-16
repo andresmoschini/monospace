@@ -278,6 +278,69 @@ assertNull(emptySession.footprint(), "an empty session footprint");
 assertNull(footprintDescription({ next_id: 1, shapes: [] }), "an empty stateless footprint");
 emptySession.free();
 
+// #478 rules 2, 5, 6 and 10: clear preserves the counter, reissues a freed ordinal,
+// and answers "whole" or null for a whole-diagram step or a no-op.
+const clearSession = MonospaceSession.open({
+  next_id: 1,
+  shapes: [
+    {
+      kind: "box",
+      id: 1,
+      at: { x: 0, y: 0 },
+      size: { width: 4, height: 3 },
+      stroke: "light",
+    },
+  ],
+});
+if (clearSession.perform({ kind: "clear" }) !== "whole") {
+  throw new Error('clear of a nonempty diagram must answer "whole"');
+}
+if (clearSession.describe().next_id !== 1 || clearSession.describe().shapes.length !== 0) {
+  throw new Error("clear must empty the diagram and preserve next_id");
+}
+if (
+  clearSession.add({
+    kind: "line",
+    at: { x: 0, y: 0 },
+    len: 5,
+    orientation: "vertical",
+    stroke: "light",
+  }) !== 1
+) {
+  throw new Error("the first add after clear must issue the freed ordinal");
+}
+if (clearSession.undo() !== 1) {
+  throw new Error("undo after the add must cross the add step");
+}
+if (clearSession.describe().next_id !== 1 || clearSession.describe().shapes.length !== 0) {
+  throw new Error("undo must restore the cleared diagram");
+}
+if (clearSession.perform({ kind: "clear" }) !== null) {
+  throw new Error("clear of an empty diagram must be a no-op");
+}
+if (!clearSession.canRedo()) {
+  throw new Error("a no-op clear must leave the redo branch available");
+}
+if (clearSession.undo() !== "whole") {
+  throw new Error("undo must cross the clear step");
+}
+if (clearSession.describe().shapes.length !== 1) {
+  throw new Error("undo must restore the original box");
+}
+if (clearSession.redo() !== "whole") {
+  throw new Error("redo must cross the clear step");
+}
+if (clearSession.describe().shapes.length !== 0) {
+  throw new Error("redo must empty the diagram again");
+}
+if (clearSession.redo() !== 1) {
+  throw new Error("redo must restore the added line");
+}
+if (clearSession.describe().next_id !== 2) {
+  throw new Error("redo must restore the advanced counter");
+}
+clearSession.free();
+
 const negativeBox: Description = {
   next_id: 2,
   shapes: [

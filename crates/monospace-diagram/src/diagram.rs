@@ -424,6 +424,17 @@ impl Diagram {
         }
     }
 
+    /// Empties the shapes and the order, handing back the empty diagram with the
+    /// counter unchanged. The diagram given is not changed.
+    #[must_use]
+    pub fn clear(&self) -> Self {
+        Self {
+            shapes: HashTrieMapSync::new_sync(),
+            order: VectorSync::new_sync(),
+            next_id: self.next_id,
+        }
+    }
+
     /// Puts `shape` where the shape named by `id` stands, in the same place in the order.
     ///
     /// The identity and the place in the order survive, and everything the previous figure owned

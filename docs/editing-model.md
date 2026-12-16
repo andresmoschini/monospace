@@ -11,7 +11,7 @@ so in the commit.
 
 This document describes the layer above [the diagram model](diagram-model.md): the things a caller
 means to do to a diagram, and what holds one while it is being changed and how any state already
-seen is given back. [`diagram-model.md`](diagram-model.md) owns what a diagram is and the seven
+seen is given back. [`diagram-model.md`](diagram-model.md) owns what a diagram is and the eight
 operations it answers to, and it is deliberately not extended here — the two layers are separate
 crates and separate documents for the same reason. A diagram is a value: it is constructed, copied,
 drawn and dropped. This layer is a live thing that contains one.
@@ -34,14 +34,14 @@ what a session is, and this layer knows nothing of it — the two hang off
 | `Step`     | One entry in a session's history: the diagram as it was left, and the command that left it |
 | `Position` | How far along its history a session is; how many steps a caller may still have given back  |
 
-**A command is not one of the diagram's seven changes, and the two words are kept apart on
+**A command is not one of the diagram's eight changes, and the two words are kept apart on
 purpose.** A change is an operation the diagram answers to; a command is a meaning a caller means.
 Several commands become one change, and one change answers to meanings that are not the same — which
 is the whole of §2.
 
 ## 2. A command means something the diagram does not name
 
-The diagram has seven operations and they are complete: nothing else changes a diagram. They are
+The diagram has eight operations and they are complete: nothing else changes a diagram. They are
 also **coarse**, and coarseness that costs nothing in a diagram costs something here, because a
 caller is not the diagram. `replace` is one operation serving several meanings — a figure displaced,
 a figure resized, a figure's stroke changed, a figure's text changed, a figure's kind changed — and
@@ -92,6 +92,7 @@ command says, and one more meaning is one more arm.
 | `ToFront { id }`                            | to the front of the order                                                | `to_front`                                       |
 | `ToBack { id }`                             | to the back of the order                                                 | `to_back`                                        |
 | `Add { shape }`                             | a shape is added to the diagram                                          | `add`                                            |
+| `Clear`                                     | the diagram is emptied, preserving the counter                           | `clear`                                          |
 | `Remove { id }`                             | the figure is taken out                                                  | `remove`                                         |
 
 The commands above are what [`docs/model.md`](model.md) calls _The initial set_ for shapes: enough
@@ -109,6 +110,10 @@ equal and records no step (#285), and an attached endpoint is moved by `MoveEndp
 the caller needs the assigned `ShapeId` immediately (for instance to select the newly created figure
 in an interactive editor), `Session::add(&self, shape) -> (Session, ShapeId)` performs the addition,
 records the step, and returns the assigned identity alongside the advanced session.
+
+`Clear` empties the diagram via `Diagram::clear`, preserving the counter, and records one step with
+`Affected::Whole` when the diagram held figures. Clearing an already empty diagram changes nothing
+and records no step, leaving what was ahead of the position ahead (#285).
 
 `InvertTerminals` asks the shape to swap `from.terminal` and `to.terminal` while preserving
 attachments and coordinates, and records no step when both endpoints carry identical terminals or
@@ -202,7 +207,7 @@ this is written down rather than assumed — the layer has no caller that keeps 
 the first one that does is what settles whether the persistent sequence earns its keep.
 
 **This is a claim about one diagram, not about diagrams.** `monospace-diagram` keeps its whole
-public API, and every one of its seven operations stays as usable as it is today by anything that
+public API, and every one of its eight operations stays as usable as it is today by anything that
 owns a diagram of its own. The guarantee is that a diagram a session owns is changed through the
 session and nowhere else. A caller that wants to edit without a history holds a `Diagram` and edits
 it, which is what happens today and is not deprecated by this layer.
@@ -219,7 +224,8 @@ across the diagram differ as gestures and are identical as states — so whateve
 those apart has nothing to read in a pair of diagrams. That is what the command beside it is for,
 and it is why the command is stored rather than derived.
 
-**A step also names the figure its command touched, and for one command that is not the command's to
+**A step also records the scope its command touched, as `Affected::One(id)` for a single target or
+`Affected::Whole` for a whole-diagram command, and for one command that is not the command's to
 say.** Every command that carries an `id` names it there; `Add` carries no identity, because the
 diagram assigns one, so `apply_to` hands the identity back beside the diagram and the step records
 it. **`Hang` names the connector whose end moved**, not the `target` it hangs from: what the step
@@ -270,7 +276,7 @@ nothing is inverted: the step carries the state, and undo is that state becoming
 **At the oldest position what comes back is not a step at all** but the diagram the session was
 created over, which is the one state the history does not hold — so the walk has one end that is a
 field rather than an entry, and a caller cannot tell the two apart from what it is handed. The
-diagram gives back its seven operations for callers that hold one of their own; it is not what a
+diagram gives back its eight operations for callers that hold one of their own; it is not what a
 session undoes, and asking it to would be asking the value to remember. **What comes back is a
 session standing one place earlier over the same steps** — a new position rather than a new history,
 and no diagram copied to produce it.
@@ -347,9 +353,9 @@ ambiguity is worth one sentence rather than two names, because both are diagrams
   leaves what was ahead of the position ahead.
 - A command that changed the diagram, carried out after a step was given back, leaves nothing ahead
   of the position to give.
-- Each command is what one of the diagram's seven operations becomes, and no command reaches the
-  diagram by any other way. All seven diagram operations are reached by commands (`add`, `replace`,
-  `forward`, `backward`, `to_front`, `to_back`, and `remove`).
+- Each command is what one of the diagram's eight operations becomes, and no command reaches the
+  diagram by any other way. All eight diagram operations are reached by commands (`add`, `clear`,
+  `replace`, `forward`, `backward`, `to_front`, `to_back`, and `remove`).
 - Drawing what a session holds and drawing the diagram it was created over produce equal buffers
   when no command has been carried out.
 - A copy a session handed out does not change when the session's diagram does.
