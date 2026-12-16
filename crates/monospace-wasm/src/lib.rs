@@ -663,6 +663,9 @@ enum CommandInput {
         id: NonZeroU16,
     },
     Clear,
+    Import {
+        diagram: Description,
+    },
 }
 
 impl From<CommandInput> for EditingCommand {
@@ -744,6 +747,9 @@ impl From<CommandInput> for EditingCommand {
                 id: ShapeId::new(id),
             },
             CommandInput::Clear => Self::Clear,
+            CommandInput::Import { diagram } => Self::Import {
+                diagram: diagram.into(),
+            },
         }
     }
 }

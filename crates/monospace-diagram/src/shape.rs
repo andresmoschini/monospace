@@ -922,6 +922,42 @@ impl Shape {
             },
         }
     }
+    /// This figure with every reference endpoint renamed according to `renames`.
+    ///
+    /// Each entry renames one original identity to its new one. A reference is renamed at most
+    /// once, using the first entry whose original matches, and the replacement is never looked up
+    /// again. References naming an identity not in `renames`, absolute endpoints, anchors, offsets,
+    /// `out` values, terminals and every other field are preserved. Boxes and lines come back
+    /// unchanged.
+    #[must_use]
+    pub fn with_renamed_references(&self, renames: &[(ShapeId, ShapeId)]) -> Self {
+        match self {
+            Self::Box { .. } | Self::Line { .. } => self.clone(),
+            Self::Connector { from, to, stroke } => Self::Connector {
+                from: Endpoint {
+                    at: rename_endpoint_at(from.at, renames),
+                    terminal: from.terminal.clone(),
+                },
+                to: Endpoint {
+                    at: rename_endpoint_at(to.at, renames),
+                    terminal: to.terminal.clone(),
+                },
+                stroke: stroke.clone(),
+            },
+        }
+    }
+}
+
+fn rename_endpoint_at(at: EndpointAt, renames: &[(ShapeId, ShapeId)]) -> EndpointAt {
+    match at {
+        EndpointAt::Absolute { .. } => at,
+        EndpointAt::Reference(mut reference) => {
+            if let Some((_, new)) = renames.iter().find(|(old, _)| *old == reference.id) {
+                reference.id = *new;
+            }
+            EndpointAt::Reference(reference)
+        }
+    }
 }
 
 /// Clamps `current + delta` to `min(current, floor)..=u16::MAX`.

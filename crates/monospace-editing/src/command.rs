@@ -3,7 +3,8 @@
 //! [`docs/editing-model.md`](../../../docs/editing-model.md).
 
 use monospace_diagram::{
-    Anchor, Delta, Diagram, Direction, End, Reference, Shape, ShapeId, Stroke, Terminal, Text,
+    Anchor, Delta, Diagram, Direction, End, EndpointAt, Reference, Shape, ShapeId, Stroke,
+    Terminal, Text,
 };
 
 /// The scope a command recorded as its step.
@@ -165,6 +166,11 @@ pub enum Command {
     },
     /// The diagram is emptied, preserving its counter.
     Clear,
+    /// The retained figures of `diagram` are appended in one step.
+    Import {
+        /// The diagram whose retained figures are imported.
+        diagram: Diagram,
+    },
 }
 
 impl Command {
@@ -200,75 +206,132 @@ impl Command {
     /// `Add` is the one single-target command that cannot name the figure it creates: the diagram
     /// assigns it, and this is the call that learns which one it was. Every other single-target
     /// command names its figure — with `Hang` naming the connector rather than the target it hangs
-    /// from — and records `Affected::One(id)`. Whole-diagram commands (`Clear`) record
+    /// from — and records `Affected::One(id)`. Whole-diagram commands (`Clear`, `Import`) record
     /// `Affected::Whole`.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn apply_to(&self, diagram: &Diagram) -> Option<(Diagram, Affected)> {
-        match *self {
-            Self::Add { ref shape } => {
+        match self {
+            Self::Add { shape } => {
                 let (made, id) = diagram.add(shape.clone());
                 Some((made, Affected::One(id)))
             }
-            Self::Move { id, by } => touched(diagram, id, |shape| shape.displaced_by(by)),
-            Self::Resize { id, by } => touched(diagram, id, |shape| shape.resized_by(by)),
-            Self::RotateLine { id } => touched(diagram, id, Shape::with_rotated_orientation),
-            Self::SetStroke { id, ref stroke } => {
+            Self::Move { id, by } => touched(diagram, *id, |shape| shape.displaced_by(*by)),
+            Self::Resize { id, by } => touched(diagram, *id, |shape| shape.resized_by(*by)),
+            Self::RotateLine { id } => touched(diagram, *id, Shape::with_rotated_orientation),
+            Self::SetStroke { id, stroke } => {
                 let stroke = stroke.clone();
-                touched(diagram, id, |shape| shape.with_stroke(stroke))
+                touched(diagram, *id, |shape| shape.with_stroke(stroke))
             }
-            Self::SetText { id, ref text } => {
+            Self::SetText { id, text } => {
                 let text = text.clone();
-                touched(diagram, id, |shape| shape.with_text(text))
+                touched(diagram, *id, |shape| shape.with_text(text))
             }
-            Self::InvertTerminals { id } => touched(diagram, id, Shape::with_inverted_terminals),
-            Self::MoveEndpoint { id, end, by, out } => {
-                touched(diagram, id, |shape| shape.with_endpoint_moved(end, by, out))
-            }
+            Self::InvertTerminals { id } => touched(diagram, *id, Shape::with_inverted_terminals),
+            Self::MoveEndpoint { id, end, by, out } => touched(diagram, *id, |shape| {
+                shape.with_endpoint_moved(*end, *by, *out)
+            }),
             Self::ResetEndpoint { id, end } => {
-                touched(diagram, id, |shape| shape.with_endpoint_reset(end))
+                touched(diagram, *id, |shape| shape.with_endpoint_reset(*end))
             }
-            Self::SetEndpointTerminal {
-                id,
-                end,
-                ref terminal,
-            } => {
+            Self::SetEndpointTerminal { id, end, terminal } => {
                 let terminal = terminal.clone();
-                touched(diagram, id, |shape| {
-                    shape.with_endpoint_terminal(end, terminal)
+                touched(diagram, *id, |shape| {
+                    shape.with_endpoint_terminal(*end, terminal)
                 })
             }
-            Self::DetachEndpoint { id, end } => touched(diagram, id, |shape| {
-                shape.with_endpoint_detached(end, diagram)
+            Self::DetachEndpoint { id, end } => touched(diagram, *id, |shape| {
+                shape.with_endpoint_detached(*end, diagram)
             }),
-            Self::SetEndpointLeaving { id, end, leaving } => touched(diagram, id, |shape| {
-                shape.with_endpoint_leaving(end, leaving)
+            Self::SetEndpointLeaving { id, end, leaving } => touched(diagram, *id, |shape| {
+                shape.with_endpoint_leaving(*end, *leaving)
             }),
             Self::Hang {
                 id,
                 end,
                 target,
                 anchor,
-            } => touched(diagram, id, |shape| {
+            } => touched(diagram, *id, |shape| {
                 shape.with_endpoint_attached(
-                    end,
-                    Reference::new(target, anchor, Delta::ZERO, 0),
+                    *end,
+                    Reference::new(*target, *anchor, Delta::ZERO, 0),
                     diagram,
                 )
             }),
             Self::Forward { id } => diagram
-                .can_forward(id)
-                .then(|| (diagram.forward(id), Affected::One(id))),
+                .can_forward(*id)
+                .then(|| (diagram.forward(*id), Affected::One(*id))),
             Self::Backward { id } => diagram
-                .can_backward(id)
-                .then(|| (diagram.backward(id), Affected::One(id))),
+                .can_backward(*id)
+                .then(|| (diagram.backward(*id), Affected::One(*id))),
             Self::ToFront { id } => diagram
-                .can_forward(id)
-                .then(|| (diagram.to_front(id), Affected::One(id))),
+                .can_forward(*id)
+                .then(|| (diagram.to_front(*id), Affected::One(*id))),
             Self::ToBack { id } => diagram
-                .can_backward(id)
-                .then(|| (diagram.to_back(id), Affected::One(id))),
+                .can_backward(*id)
+                .then(|| (diagram.to_back(*id), Affected::One(*id))),
             Self::Remove { id } => diagram
-                .get(id)
-                .map(|_| (diagram.remove(id), Affected::One(id))),
+                .get(*id)
+                .map(|_| (diagram.remove(*id), Affected::One(*id))),
+            Self::Import { diagram: source } => {
+                let source = source.clone();
+
+                // Retained figures: start with all source figures, then repeatedly drop connectors
+                // naming a figure outside the remaining set.
+                let mut retained: Vec<ShapeId> = source.shapes().map(|(id, _)| id).collect();
+                loop {
+                    let set: std::collections::HashSet<ShapeId> =
+                        retained.iter().copied().collect();
+                    let mut changed = false;
+                    retained.retain(|id| {
+                        if let Some(Shape::Connector { from, to, .. }) = source.get(*id) {
+                            let from_ok = match from.at {
+                                EndpointAt::Reference(reference) => set.contains(&reference.id),
+                                EndpointAt::Absolute { .. } => true,
+                            };
+                            let to_ok = match to.at {
+                                EndpointAt::Reference(reference) => set.contains(&reference.id),
+                                EndpointAt::Absolute { .. } => true,
+                            };
+                            if !(from_ok && to_ok) {
+                                changed = true;
+                                return false;
+                            }
+                        }
+                        true
+                    });
+                    if !changed {
+                        break;
+                    }
+                }
+
+                if retained.is_empty() {
+                    return None;
+                }
+
+                // Add each survivor in drawing order, keeping the assigned identity.
+                let mut current = diagram.clone();
+                let mut mapping: Vec<(ShapeId, ShapeId)> = Vec::new();
+                for old in &retained {
+                    let shape = source.get(*old).cloned().unwrap();
+                    let (next, new_id) = current.add(shape);
+                    current = next;
+                    mapping.push((*old, new_id));
+                }
+
+                // Replace each imported figure with its renamed copy.
+                for old in &retained {
+                    let new_id = mapping
+                        .iter()
+                        .find(|(original, _)| *original == *old)
+                        .map(|(_, new)| *new)
+                        .unwrap();
+                    let shape = source.get(*old).cloned().unwrap();
+                    let renamed = shape.with_renamed_references(&mapping);
+                    current = current.replace(new_id, renamed);
+                }
+
+                Some((current, Affected::Whole))
+            }
             Self::Clear => (diagram.shape_count() > 0).then(|| (diagram.clear(), Affected::Whole)),
         }
     }

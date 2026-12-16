@@ -573,9 +573,9 @@ figure is not a connector, the shape comes back unchanged.
 Together, `Shape::displaced_by`, `Shape::resized_by`, `Shape::with_rotated_orientation`,
 `Shape::with_stroke`, `Shape::with_text`, `Shape::with_inverted_terminals`,
 `Shape::with_endpoint_moved`, `Shape::with_endpoint_reset`, `Shape::with_endpoint_terminal`,
-`Shape::with_endpoint_detached`, `Shape::with_endpoint_leaving`, and `Shape::with_endpoint_attached`
-are the twelve figure mutations: each produces a new shape value, so looking up a figure and
-replacing it with the modified copy is the complete operation.
+`Shape::with_endpoint_detached`, `Shape::with_endpoint_leaving`, `Shape::with_endpoint_attached`,
+and `Shape::with_renamed_references` are the thirteen figure mutations: each produces a new shape
+value, so looking up a figure and replacing it with the modified copy is the complete operation.
 
 Removing a shape freezes what hung from it, which _Positions_ states: every reference naming it
 becomes the absolute point it was resolving to, and nothing else about the diagram is rewritten. A

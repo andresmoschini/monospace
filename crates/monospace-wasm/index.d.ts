@@ -246,4 +246,5 @@ export type Command =
   | { kind: "toBack"; id: number }
   | { kind: "add"; shape: ShapeInput }
   | { kind: "remove"; id: number }
-  | { kind: "clear" };
+  | { kind: "clear" }
+  | { kind: "import"; diagram: Description };

@@ -93,6 +93,7 @@ command says, and one more meaning is one more arm.
 | `ToBack { id }`                             | to the back of the order                                                 | `to_back`                                        |
 | `Add { shape }`                             | a shape is added to the diagram                                          | `add`                                            |
 | `Clear`                                     | the diagram is emptied, preserving the counter                           | `clear`                                          |
+| `Import { diagram }`                        | retained figures appended in one step                                    | `add`, then `replace`                            |
 | `Remove { id }`                             | the figure is taken out                                                  | `remove`                                         |
 
 The commands above are what [`docs/model.md`](model.md) calls _The initial set_ for shapes: enough
@@ -114,6 +115,12 @@ records the step, and returns the assigned identity alongside the advanced sessi
 `Clear` empties the diagram via `Diagram::clear`, preserving the counter, and records one step with
 `Affected::Whole` when the diagram held figures. Clearing an already empty diagram changes nothing
 and records no step, leaving what was ahead of the position ahead (#285).
+
+`Import` parses nothing: the caller hands over a `Diagram`, and the retained figures are appended in
+their source drawing order under fresh identities from the destination's counter, with references
+among them renamed to the new identities. Connectors naming a figure outside the retained set are
+omitted, and an empty retained set changes nothing and records no step. A successful import records
+one step with `Affected::Whole`.
 
 `InvertTerminals` asks the shape to swap `from.terminal` and `to.terminal` while preserving
 attachments and coordinates, and records no step when both endpoints carry identical terminals or
