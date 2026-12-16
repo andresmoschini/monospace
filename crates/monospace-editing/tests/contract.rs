@@ -1677,9 +1677,9 @@ fn the_moves_that_change_nothing_record_no_step() {
         assert_eq!(
             picture_in(no_op.diagram(), FIXTURE),
             initial_pic,
-            "{command:?} changed the picture"
+            "command changed the picture"
         );
-        assert!(!no_op.can_undo(), "{command:?} recorded a step");
+        assert!(!no_op.can_undo(), "command recorded a step");
     }
 }
 
@@ -1694,12 +1694,12 @@ fn each_absolute_move_is_one_step_that_undo_reverses() {
         let before = picture_in(session.diagram(), FIXTURE);
         let moved = session.perform(command.clone());
 
-        assert!(moved.can_undo(), "{command:?} recorded no step");
-        assert!(!moved.can_redo(), "{command:?} recorded more than one step");
+        assert!(moved.can_undo(), "command recorded no step");
+        assert!(!moved.can_redo(), "command recorded more than one step");
         assert_eq!(
             picture_in(moved.undo().diagram(), FIXTURE),
             before,
-            "one undo did not reverse {command:?}"
+            "one undo did not reverse command"
         );
     }
 }
@@ -2506,25 +2506,21 @@ fn holds_the_figure(diagram: &Diagram, command: &Command, expected: ShapeId) {
     assert_eq!(
         walked.affected_by_undo(),
         Some(Affected::One(expected)),
-        "{command:?} recorded the wrong figure"
+        "command recorded the wrong figure"
     );
-    assert_eq!(
-        walked.affected_by_redo(),
-        None,
-        "{command:?} left a step ahead"
-    );
+    assert_eq!(walked.affected_by_redo(), None, "command left a step ahead");
 
     let given_back = walked.undo();
 
     assert_eq!(
         given_back.affected_by_undo(),
         None,
-        "{command:?} left a second step behind"
+        "command left a second step behind"
     );
     assert_eq!(
         given_back.affected_by_redo(),
         Some(Affected::One(expected)),
-        "{command:?} lost its figure when it was walked back"
+        "command lost its figure when it was walked back"
     );
 }
 

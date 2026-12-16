@@ -73,7 +73,7 @@ const SHORTCUTS: &[Shortcut] = &[
     Shortcut {
         key: KeyCode::Char('Q'),
         modifiers: KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
-        reply: Reply::force_quit(),
+        reply: Reply::Quit { forced: true },
         reach: Reach::Always,
     },
     Shortcut {
@@ -97,7 +97,7 @@ const SHORTCUTS: &[Shortcut] = &[
     Shortcut {
         key: KeyCode::Char('q'),
         modifiers: KeyModifiers::CONTROL,
-        reply: Reply::quit(),
+        reply: Reply::Quit { forced: false },
         reach: Reach::Unclaimed,
     },
     Shortcut {
@@ -238,7 +238,10 @@ mod tests {
     fn the_way_out_is_the_shortcut_the_menu_shows() {
         let event = key(KeyCode::Char('q'), KeyModifiers::CONTROL);
 
-        assert_eq!(handle_unclaimed(&event), Reply::quit());
+        assert!(matches!(
+            handle_unclaimed(&event),
+            Reply::Quit { forced: false }
+        ));
     }
 
     /// **The two ways out differ in their reach, and that is the decision.** The forced exit is
@@ -252,16 +255,20 @@ mod tests {
         );
         let way_out = key(KeyCode::Char('q'), KeyModifiers::CONTROL);
 
-        assert_eq!(handle_always(&forced_exit), Reply::force_quit());
-        assert_eq!(handle_unclaimed(&way_out), Reply::quit());
-        assert_eq!(
-            handle_unclaimed(&forced_exit),
-            Reply::Ignored,
+        assert!(matches!(
+            handle_always(&forced_exit),
+            Reply::Quit { forced: true }
+        ));
+        assert!(matches!(
+            handle_unclaimed(&way_out),
+            Reply::Quit { forced: false }
+        ));
+        assert!(
+            matches!(handle_unclaimed(&forced_exit), Reply::Ignored),
             "the forced exit answered after the chrome"
         );
-        assert_eq!(
-            handle_always(&way_out),
-            Reply::Ignored,
+        assert!(
+            matches!(handle_always(&way_out), Reply::Ignored),
             "the way out answered before the chrome"
         );
     }
@@ -276,12 +283,7 @@ mod tests {
                     kind,
                 ));
 
-                assert_eq!(
-                    handle_at(&event, shortcut.reach),
-                    Reply::Ignored,
-                    "{kind:?} answered {:?}",
-                    shortcut.reply
-                );
+                assert!(matches!(handle_at(&event, shortcut.reach), Reply::Ignored));
             }
         }
     }
@@ -296,17 +298,15 @@ mod tests {
     fn a_shortcut_is_the_combination_it_shows_and_not_another_one() {
         for shortcut in SHORTCUTS {
             for modifiers in combinations_but(shortcut.modifiers) {
-                assert_eq!(
+                assert!(matches!(
                     handle_at(&key(shortcut.key, modifiers), shortcut.reach),
-                    Reply::Ignored,
-                    "{:?} with {modifiers:?} answered",
-                    shortcut.reply
-                );
+                    Reply::Ignored
+                ));
             }
         }
 
         let another_key = key(KeyCode::Char('x'), KeyModifiers::CONTROL);
-        assert_eq!(handle_unclaimed(&another_key), Reply::Ignored);
+        assert!(matches!(handle_unclaimed(&another_key), Reply::Ignored));
     }
 
     /// Every combination of the modifiers a terminal reports for these keys, other than `own`.
@@ -341,7 +341,7 @@ mod tests {
         });
 
         for reach in [Reach::Always, Reach::Unclaimed] {
-            assert_eq!(handle_at(&event, reach), Reply::Ignored);
+            assert!(matches!(handle_at(&event, reach), Reply::Ignored));
         }
     }
 

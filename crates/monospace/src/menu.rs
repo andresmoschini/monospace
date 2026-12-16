@@ -419,7 +419,7 @@ fn meaning(label: usize, entry: usize) -> Reply {
         (FILE, SAVE) => Reply::Act(Action::Save),
         (FILE, EXPORT_TEXT) => Reply::Act(Action::ExportText),
         (FILE, OPEN_DEMO) => Reply::Act(Action::OpenDemo),
-        (FILE, QUIT) => Reply::quit(),
+        (FILE, QUIT) => Reply::Quit { forced: false },
         (EDIT, UNDO) => Reply::Act(Action::Undo),
         (EDIT, REDO) => Reply::Act(Action::Redo),
         (HELP, ABOUT) => Reply::Act(Action::About),
@@ -760,7 +760,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Repaint),
-            "Alt+F did not report a screen change: {outcome:?}"
+            "Alt+F did not report a screen change: "
         );
         assert_eq!(chrome.leaf(), Focus::Bar, "Alt+F did not focus the bar");
         assert!(chrome.popup_active(), "the drop-down did not open");
@@ -769,7 +769,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Repaint),
-            "escape did not report a screen change: {outcome:?}"
+            "escape did not report a screen change: "
         );
         assert_eq!(
             chrome.leaf(),
@@ -851,10 +851,7 @@ mod tests {
             Focus::Bar,
             "F10 left the keyboard where it was"
         );
-        assert!(
-            matches!(outcome, Reply::Repaint),
-            "F10 answered {outcome:?}"
-        );
+        assert!(matches!(outcome, Reply::Repaint), "F10 answered ");
         assert!(chrome.popup_active(), "F10 did not open a drop-down");
 
         let outcome = handle(&key(KeyCode::F(10)), &mut chrome);
@@ -864,10 +861,7 @@ mod tests {
             Focus::Region,
             "second F10 left the keyboard on the bar"
         );
-        assert!(
-            matches!(outcome, Reply::Repaint),
-            "second F10 answered {outcome:?}"
-        );
+        assert!(matches!(outcome, Reply::Repaint), "second F10 answered ");
         assert!(!chrome.popup_active(), "second F10 left the drop-down open");
     }
 
@@ -885,10 +879,7 @@ mod tests {
             "the escape left the keyboard on the bar"
         );
         assert!(!chrome.popup_active(), "the escape left the drop-down open");
-        assert!(
-            matches!(outcome, Reply::Repaint),
-            "the escape answered {outcome:?}"
-        );
+        assert!(matches!(outcome, Reply::Repaint), "the escape answered ");
     }
 
     /// **`Alt+E` while `File` is open switches to `Edit` directly without triggering `File > Export
@@ -903,7 +894,7 @@ mod tests {
             &mut chrome,
         );
 
-        assert_eq!(outcome, Reply::Repaint, "Alt+E answered {outcome:?}");
+        assert!(matches!(outcome, Reply::Repaint), "Alt+E answered ");
         assert_eq!(chrome.leaf(), Focus::Bar, "Alt+E left the bar");
         assert!(chrome.popup_active(), "Alt+E closed the drop-down");
         assert_eq!(
@@ -925,7 +916,7 @@ mod tests {
             &mut chrome,
         );
 
-        assert_eq!(outcome, Reply::Repaint, "Alt+F answered {outcome:?}");
+        assert!(matches!(outcome, Reply::Repaint), "Alt+F answered ");
         assert_eq!(
             chrome.leaf(),
             Focus::Region,
@@ -946,7 +937,7 @@ mod tests {
 
         let outcome = handle(&key(KeyCode::Char('f')), &mut chrome);
 
-        assert_eq!(outcome, Reply::Repaint, "bare 'f' answered {outcome:?}");
+        assert!(matches!(outcome, Reply::Repaint), "bare 'f' answered ");
         assert_eq!(
             chrome.leaf(),
             Focus::Region,
@@ -978,7 +969,7 @@ mod tests {
         let _ = handle(&click(column, row), &mut chrome);
         let outcome = handle(&release, &mut chrome);
 
-        assert_eq!(outcome, Reply::Repaint, "double-click answered {outcome:?}");
+        assert!(matches!(outcome, Reply::Repaint), "double-click answered ");
         assert_eq!(
             chrome.leaf(),
             Focus::Region,
@@ -1019,10 +1010,9 @@ mod tests {
 
         let outcome = on_the_bar(&click(column, row), &mut chrome);
 
-        assert_eq!(
-            outcome,
-            Reply::Consumed,
-            "a press the drop-down trapped answered {outcome:?}"
+        assert!(
+            matches!(outcome, Reply::Consumed),
+            "a press the drop-down trapped answered "
         );
         assert!(chrome.popup_active(), "the press closed the drop-down");
     }
@@ -1037,7 +1027,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::New)),
-            "the entry did not become the action of new: {outcome:?}"
+            "the entry did not become the action of new: "
         );
         assert!(
             !chrome.popup_active(),
@@ -1055,7 +1045,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::Open)),
-            "the entry did not become the action of the open dialog: {outcome:?}"
+            "the entry did not become the action of the open dialog: "
         );
         assert!(
             !chrome.popup_active(),
@@ -1073,7 +1063,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::Save)),
-            "the entry did not become the action of the save dialog: {outcome:?}"
+            "the entry did not become the action of the save dialog: "
         );
         assert!(
             !chrome.popup_active(),
@@ -1091,7 +1081,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::OpenDemo)),
-            "the entry did not become the action of open demo: {outcome:?}"
+            "the entry did not become the action of open demo: "
         );
         assert!(
             !chrome.popup_active(),
@@ -1106,9 +1096,8 @@ mod tests {
 
         let outcome = take(&mut chrome, "Quit");
 
-        assert_eq!(
-            outcome,
-            Reply::quit(),
+        assert!(
+            matches!(outcome, Reply::Quit { forced: false }),
             "the entry did not become the answer of the way out"
         );
         assert!(
@@ -1129,7 +1118,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::Undo)),
-            "the entry did not become the action of the undo key: {outcome:?}"
+            "the entry did not become the action of the undo key: "
         );
         assert!(
             !chrome.popup_active(),
@@ -1173,7 +1162,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::About)),
-            "the entry did not become the action of the About dialog: {outcome:?}"
+            "the entry did not become the action of the About dialog: "
         );
         assert!(
             !chrome.popup_active(),
@@ -1192,7 +1181,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::Redo)),
-            "the entry did not become the action of the redo key: {outcome:?}"
+            "the entry did not become the action of the redo key: "
         );
         assert!(
             !chrome.popup_active(),
@@ -1263,10 +1252,9 @@ mod tests {
             &mut chrome,
         );
 
-        assert_eq!(
-            outcome,
-            Reply::Ignored,
-            "the bar answered a shortcut: {outcome:?}"
+        assert!(
+            matches!(outcome, Reply::Ignored),
+            "the bar answered a shortcut: "
         );
         assert_eq!(chrome.leaf(), Focus::Bar, "the bar gave the keyboard away");
         assert!(
@@ -1282,9 +1270,8 @@ mod tests {
 
         let outcome = take(&mut chrome, "Quit");
 
-        assert_eq!(
-            outcome,
-            Reply::quit(),
+        assert!(
+            matches!(outcome, Reply::Quit { forced: false }),
             "the click did not become the answer of the way out"
         );
     }
@@ -1299,7 +1286,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Repaint),
-            "the click did not report a screen change: {outcome:?}"
+            "the click did not report a screen change: "
         );
         assert!(
             chrome.popup_active(),
@@ -1314,7 +1301,7 @@ mod tests {
 
         let outcome = handle(&key(KeyCode::Char('z')), &mut chrome);
 
-        assert_eq!(outcome, Reply::Ignored, "{outcome:?}");
+        assert!(matches!(outcome, Reply::Ignored), "");
         assert!(chrome.popup_active(), "an unused key closed the drop-down");
     }
 
@@ -1341,7 +1328,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::ExportText)),
-            "the entry did not become the action of the export dialog: {outcome:?}"
+            "the entry did not become the action of the export dialog: "
         );
         assert!(
             !chrome.popup_active(),
@@ -1525,7 +1512,7 @@ mod tests {
         open_with_flags(&mut none_enabled, 'e', none_flags);
         for code in [KeyCode::Up, KeyCode::Down, KeyCode::Home, KeyCode::End] {
             let reply = on_the_bar(&key(code), &mut none_enabled);
-            assert_eq!(reply, Reply::Consumed, "{code:?} on all-disabled");
+            assert!(matches!(reply, Reply::Consumed), "{code:?} on all-disabled");
             assert!(none_enabled.popup_active(), "{code:?} closed menu");
             assert_eq!(
                 none_enabled.menu().popup.selected(),
@@ -1541,7 +1528,7 @@ mod tests {
         assert_eq!(redo_only.menu().popup.selected(), Some(REDO));
         for code in [KeyCode::Up, KeyCode::Down, KeyCode::Home, KeyCode::End] {
             let reply = on_the_bar(&key(code), &mut redo_only);
-            assert_eq!(reply, Reply::Consumed, "{code:?} on sole Redo");
+            assert!(matches!(reply, Reply::Consumed), "{code:?} on sole Redo");
             assert!(redo_only.popup_active(), "{code:?} closed menu");
             assert_eq!(
                 redo_only.menu().popup.selected(),
@@ -1557,7 +1544,7 @@ mod tests {
         assert_eq!(undo_only.menu().popup.selected(), Some(UNDO));
         for code in [KeyCode::Up, KeyCode::Down, KeyCode::Home, KeyCode::End] {
             let reply = on_the_bar(&key(code), &mut undo_only);
-            assert_eq!(reply, Reply::Consumed, "{code:?} on sole Undo");
+            assert!(matches!(reply, Reply::Consumed), "{code:?} on sole Undo");
             assert!(undo_only.popup_active(), "{code:?} closed menu");
             assert_eq!(
                 undo_only.menu().popup.selected(),
@@ -1575,7 +1562,7 @@ mod tests {
         open_with_flags(&mut none_enabled, 'e', none_flags);
         for code in [KeyCode::Enter, KeyCode::Char('u'), KeyCode::Char('r')] {
             let reply = on_the_bar(&key(code), &mut none_enabled);
-            assert_eq!(reply, Reply::Consumed, "{code:?} on all-disabled");
+            assert!(matches!(reply, Reply::Consumed), "{code:?} on all-disabled");
             assert!(none_enabled.popup_active(), "{code:?} closed menu");
             assert_eq!(none_enabled.menu().popup.selected(), None);
         }
@@ -1584,34 +1571,34 @@ mod tests {
         let mut redo_only = drawn();
         let redo_flags = flags(false, true);
         open_with_flags(&mut redo_only, 'e', redo_flags);
-        assert_eq!(
+        assert!(matches!(
             on_the_bar(&key(KeyCode::Char('u')), &mut redo_only),
             Reply::Consumed
-        );
+        ));
         assert!(redo_only.popup_active());
         assert_eq!(redo_only.menu().popup.selected(), Some(REDO));
 
-        assert_eq!(
+        assert!(matches!(
             on_the_bar(&key(KeyCode::Char('r')), &mut redo_only),
             Reply::Act(Action::Redo)
-        );
+        ));
         assert!(!redo_only.popup_active());
 
         // Only Undo enabled: 'r' is consumed; 'u' activates Undo.
         let mut undo_only = drawn();
         let undo_flags = flags(true, false);
         open_with_flags(&mut undo_only, 'e', undo_flags);
-        assert_eq!(
+        assert!(matches!(
             on_the_bar(&key(KeyCode::Char('r')), &mut undo_only),
             Reply::Consumed
-        );
+        ));
         assert!(undo_only.popup_active());
         assert_eq!(undo_only.menu().popup.selected(), Some(UNDO));
 
-        assert_eq!(
+        assert!(matches!(
             on_the_bar(&key(KeyCode::Char('u')), &mut undo_only),
             Reply::Act(Action::Undo)
-        );
+        ));
         assert!(!undo_only.popup_active());
     }
 
@@ -1623,15 +1610,15 @@ mod tests {
         open_with_flags(&mut none_enabled, 'e', none_flags);
         for idx in [UNDO, REDO] {
             let area = none_enabled.menu().popup.item_areas[idx];
-            assert_eq!(
+            assert!(matches!(
                 on_the_bar(&moved(area.left(), area.y), &mut none_enabled),
                 Reply::Consumed
-            );
+            ));
             assert_eq!(none_enabled.menu().popup.selected(), None);
-            assert_eq!(
+            assert!(matches!(
                 on_the_bar(&click(area.left(), area.y), &mut none_enabled),
                 Reply::Consumed
-            );
+            ));
             assert!(none_enabled.popup_active());
             assert_eq!(none_enabled.menu().popup.selected(), None);
         }
@@ -1641,15 +1628,15 @@ mod tests {
         let redo_flags = flags(false, true);
         open_with_flags(&mut redo_only, 'e', redo_flags);
         let undo_area = redo_only.menu().popup.item_areas[UNDO];
-        assert_eq!(
+        assert!(matches!(
             on_the_bar(&moved(undo_area.left(), undo_area.y), &mut redo_only),
             Reply::Consumed
-        );
+        ));
         assert_eq!(redo_only.menu().popup.selected(), Some(REDO));
-        assert_eq!(
+        assert!(matches!(
             on_the_bar(&click(undo_area.left(), undo_area.y), &mut redo_only),
             Reply::Consumed
-        );
+        ));
         assert!(redo_only.popup_active());
         assert_eq!(redo_only.menu().popup.selected(), Some(REDO));
     }
@@ -1661,17 +1648,26 @@ mod tests {
         open_with_flags(&mut chrome, 'e', both_flags);
         assert_eq!(chrome.menu().popup.selected(), Some(UNDO));
 
-        assert_eq!(on_the_bar(&key(KeyCode::End), &mut chrome), Reply::Repaint);
+        assert!(matches!(
+            on_the_bar(&key(KeyCode::End), &mut chrome),
+            Reply::Repaint
+        ));
         assert_eq!(chrome.menu().popup.selected(), Some(REDO));
-        assert_eq!(on_the_bar(&key(KeyCode::End), &mut chrome), Reply::Consumed);
+        assert!(matches!(
+            on_the_bar(&key(KeyCode::End), &mut chrome),
+            Reply::Consumed
+        ));
         assert_eq!(chrome.menu().popup.selected(), Some(REDO));
 
-        assert_eq!(on_the_bar(&key(KeyCode::Home), &mut chrome), Reply::Repaint);
+        assert!(matches!(
+            on_the_bar(&key(KeyCode::Home), &mut chrome),
+            Reply::Repaint
+        ));
         assert_eq!(chrome.menu().popup.selected(), Some(UNDO));
-        assert_eq!(
+        assert!(matches!(
             on_the_bar(&key(KeyCode::Home), &mut chrome),
             Reply::Consumed
-        );
+        ));
         assert_eq!(chrome.menu().popup.selected(), Some(UNDO));
     }
 
@@ -1682,10 +1678,10 @@ mod tests {
         open_with_flags(&mut chrome, 'e', redo_flags);
         assert_eq!(chrome.menu().popup.selected(), Some(REDO));
 
-        assert_eq!(
+        assert!(matches!(
             on_the_bar(&key(KeyCode::Enter), &mut chrome),
             Reply::Act(Action::Redo)
-        );
+        ));
         assert!(!chrome.popup_active());
     }
 }

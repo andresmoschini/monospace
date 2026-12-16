@@ -544,9 +544,11 @@ mod tests {
         assert!(state.selected().is_some(), "the box was not selected");
 
         for button in [MouseButton::Right, MouseButton::Middle] {
-            assert_eq!(
-                handle(&press(button, at.x, at.y), &mut state, Focus::Region),
-                Reply::Ignored,
+            assert!(
+                matches!(
+                    handle(&press(button, at.x, at.y), &mut state, Focus::Region),
+                    Reply::Ignored
+                ),
                 "{button:?} was the region's"
             );
         }
@@ -557,9 +559,8 @@ mod tests {
             row: at.y,
             modifiers: KeyModifiers::NONE,
         });
-        assert_eq!(
-            handle(&released, &mut state, Focus::Region),
-            Reply::Ignored,
+        assert!(
+            matches!(handle(&released, &mut state, Focus::Region), Reply::Ignored),
             "a release was a press"
         );
 
@@ -588,14 +589,15 @@ mod tests {
             (KeyCode::Up, (0, -1)),
             (KeyCode::Down, (0, 1)),
         ] {
-            assert_eq!(
-                handle(&key(arrow), &mut state, Focus::Region),
-                Reply::Act(Action::Command(Command::Move {
-                    id,
-                    by: (delta.0, delta.1).into(),
-                })),
-                "{arrow:?} did not answer the movement"
-            );
+            if let Reply::Act(Action::Command(Command::Move {
+                id: got_id,
+                by: got_by,
+            })) = handle(&key(arrow), &mut state, Focus::Region)
+            {
+                assert!(got_id == id && got_by == (delta.0, delta.1).into());
+            } else {
+                panic!("{arrow:?} did not answer the movement");
+            }
         }
     }
 
@@ -609,13 +611,15 @@ mod tests {
 
         let answer = handle(&key(KeyCode::Right), &mut state, Focus::Region);
 
-        assert_eq!(
-            answer,
-            Reply::Act(Action::Command(Command::Move {
-                id,
-                by: (1, 0).into(),
-            }))
-        );
+        if let Reply::Act(Action::Command(Command::Move {
+            id: got_id,
+            by: got_by,
+        })) = answer
+        {
+            assert!(got_id == id && got_by == (1, 0).into());
+        } else {
+            panic!("unexpected reply");
+        }
         assert_eq!(
             state.selected(),
             Some(id),
@@ -631,9 +635,11 @@ mod tests {
         assert_eq!(state.selected(), None);
 
         for arrow in [KeyCode::Right, KeyCode::Left, KeyCode::Up, KeyCode::Down] {
-            assert_eq!(
-                handle(&key(arrow), &mut state, Focus::Region),
-                Reply::Ignored,
+            assert!(
+                matches!(
+                    handle(&key(arrow), &mut state, Focus::Region),
+                    Reply::Ignored
+                ),
                 "{arrow:?} was not ignored with nothing selected"
             );
         }
@@ -650,13 +656,15 @@ mod tests {
             KeyModifiers::CONTROL,
             KeyModifiers::ALT,
         ] {
-            assert_eq!(
-                handle(
-                    &Event::Key(KeyEvent::new(KeyCode::Right, modifiers)),
-                    &mut state,
-                    Focus::Region,
+            assert!(
+                matches!(
+                    handle(
+                        &Event::Key(KeyEvent::new(KeyCode::Right, modifiers)),
+                        &mut state,
+                        Focus::Region,
+                    ),
+                    Reply::Ignored
                 ),
-                Reply::Ignored,
                 "a modified arrow was the region's"
             );
         }
@@ -667,16 +675,17 @@ mod tests {
                 KeyModifiers::NONE,
                 kind,
             ));
-            assert_eq!(
-                handle(&event, &mut state, Focus::Region),
-                Reply::Ignored,
+            assert!(
+                matches!(handle(&event, &mut state, Focus::Region), Reply::Ignored),
                 "{kind:?} was a press"
             );
         }
 
-        assert_eq!(
-            handle(&key(KeyCode::Char('x')), &mut state, Focus::Region),
-            Reply::Ignored,
+        assert!(
+            matches!(
+                handle(&key(KeyCode::Char('x')), &mut state, Focus::Region),
+                Reply::Ignored
+            ),
             "a key that is no arrow was the region's"
         );
     }
@@ -696,18 +705,18 @@ mod tests {
             (KeyCode::Up, (0, -1)),
             (KeyCode::Down, (0, 1)),
         ] {
-            assert_eq!(
-                handle(
-                    &Event::Key(KeyEvent::new(arrow, KeyModifiers::SHIFT)),
-                    &mut state,
-                    Focus::Region,
-                ),
-                Reply::Act(Action::Command(Command::Resize {
-                    id,
-                    by: (delta.0, delta.1).into(),
-                })),
-                "{arrow:?} with Shift did not answer the resize"
-            );
+            if let Reply::Act(Action::Command(Command::Resize {
+                id: got_id,
+                by: got_by,
+            })) = handle(
+                &Event::Key(KeyEvent::new(arrow, KeyModifiers::SHIFT)),
+                &mut state,
+                Focus::Region,
+            ) {
+                assert!(got_id == id && got_by == (delta.0, delta.1).into());
+            } else {
+                panic!("{arrow:?} with Shift did not answer the resize");
+            }
         }
     }
 
@@ -718,44 +727,46 @@ mod tests {
         let id = ShapeId::new(NonZeroU16::new(1).unwrap());
         state.select(Some(id));
 
-        assert_eq!(
-            handle(
-                &Event::Key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT)),
-                &mut state,
-                Focus::Region,
-            ),
-            Reply::Act(Action::Command(Command::Resize {
-                id,
-                by: (-1, 0).into(),
-            }))
-        );
-        assert_eq!(
-            handle(
-                &Event::Key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT)),
-                &mut state,
-                Focus::Region,
-            ),
-            Reply::Act(Action::Command(Command::Resize {
-                id,
-                by: (1, 0).into(),
-            }))
-        );
-        assert_eq!(
+        if let Reply::Act(Action::Command(Command::Resize {
+            id: got_id,
+            by: got_by,
+        })) = handle(
+            &Event::Key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT)),
+            &mut state,
+            Focus::Region,
+        ) {
+            assert!(got_id == id && got_by == (-1, 0).into());
+        } else {
+            panic!("unexpected reply");
+        }
+        if let Reply::Act(Action::Command(Command::Resize {
+            id: got_id,
+            by: got_by,
+        })) = handle(
+            &Event::Key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT)),
+            &mut state,
+            Focus::Region,
+        ) {
+            assert!(got_id == id && got_by == (1, 0).into());
+        } else {
+            panic!("unexpected reply");
+        }
+        assert!(matches!(
             handle(
                 &Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)),
                 &mut state,
                 Focus::Region,
             ),
             Reply::Ignored
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             handle(
                 &Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT)),
                 &mut state,
                 Focus::Region,
             ),
             Reply::Ignored
-        );
+        ));
     }
 
     /// **Shift plus vertical arrows resize a vertical line; horizontal arrows are ignored** (D1 of #301).
@@ -765,44 +776,46 @@ mod tests {
         let id = ShapeId::new(NonZeroU16::new(1).unwrap());
         state.select(Some(id));
 
-        assert_eq!(
-            handle(
-                &Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)),
-                &mut state,
-                Focus::Region,
-            ),
-            Reply::Act(Action::Command(Command::Resize {
-                id,
-                by: (0, -1).into(),
-            }))
-        );
-        assert_eq!(
-            handle(
-                &Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT)),
-                &mut state,
-                Focus::Region,
-            ),
-            Reply::Act(Action::Command(Command::Resize {
-                id,
-                by: (0, 1).into(),
-            }))
-        );
-        assert_eq!(
+        if let Reply::Act(Action::Command(Command::Resize {
+            id: got_id,
+            by: got_by,
+        })) = handle(
+            &Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)),
+            &mut state,
+            Focus::Region,
+        ) {
+            assert!(got_id == id && got_by == (0, -1).into());
+        } else {
+            panic!("unexpected reply");
+        }
+        if let Reply::Act(Action::Command(Command::Resize {
+            id: got_id,
+            by: got_by,
+        })) = handle(
+            &Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT)),
+            &mut state,
+            Focus::Region,
+        ) {
+            assert!(got_id == id && got_by == (0, 1).into());
+        } else {
+            panic!("unexpected reply");
+        }
+        assert!(matches!(
             handle(
                 &Event::Key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT)),
                 &mut state,
                 Focus::Region,
             ),
             Reply::Ignored
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             handle(
                 &Event::Key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT)),
                 &mut state,
                 Focus::Region,
             ),
             Reply::Ignored
-        );
+        ));
     }
 
     /// **Shift plus an arrow is ignored when a connector is selected** (rule 5 of contextual bar).
@@ -810,14 +823,14 @@ mod tests {
     fn shift_arrows_are_ignored_when_a_connector_is_selected() {
         let mut state = a_state_over(A_CONNECTOR);
         state.select(Some(ShapeId::new(NonZeroU16::new(1).unwrap())));
-        assert_eq!(
+        assert!(matches!(
             handle(
                 &Event::Key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT)),
                 &mut state,
                 Focus::Region,
             ),
             Reply::Ignored
-        );
+        ));
     }
 
     /// **Shift plus an arrow is ignored when nothing is selected** (rule 4 of #284).
@@ -826,14 +839,14 @@ mod tests {
         let mut state = a_state_over(A_BOX);
         assert_eq!(state.selected(), None);
 
-        assert_eq!(
+        assert!(matches!(
             handle(
                 &Event::Key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT)),
                 &mut state,
                 Focus::Region,
             ),
             Reply::Ignored
-        );
+        ));
     }
 
     /// **A bar that holds the keyboard answers the arrows itself** (rule 6): `Up` and `Down` are
@@ -846,9 +859,8 @@ mod tests {
         assert!(state.selected().is_some(), "the box was not selected");
 
         for arrow in [KeyCode::Up, KeyCode::Down] {
-            assert_eq!(
-                handle(&key(arrow), &mut state, Focus::Bar),
-                Reply::Ignored,
+            assert!(
+                matches!(handle(&key(arrow), &mut state, Focus::Bar), Reply::Ignored),
                 "{arrow:?} reached the region while the bar held the keyboard"
             );
         }
@@ -867,7 +879,7 @@ mod tests {
 
         let outcome = handle(&key(KeyCode::Esc), &mut state, Focus::Region);
 
-        assert_eq!(outcome, Reply::Repaint);
+        assert!(matches!(outcome, Reply::Repaint));
         assert_eq!(state.selected(), None);
     }
 
@@ -880,7 +892,7 @@ mod tests {
 
         let outcome = handle(&key(KeyCode::Esc), &mut state, Focus::Region);
 
-        assert_eq!(outcome, Reply::Ignored);
+        assert!(matches!(outcome, Reply::Ignored));
         assert_eq!(state.selected(), None);
     }
 
@@ -895,7 +907,7 @@ mod tests {
 
         let outcome = handle(&key(KeyCode::Esc), &mut state, Focus::Bar);
 
-        assert_eq!(outcome, Reply::Ignored);
+        assert!(matches!(outcome, Reply::Ignored));
         assert!(state.selected().is_some(), "the box lost its selection");
     }
 
@@ -963,9 +975,8 @@ mod tests {
                     let mut s = make_state();
                     let event = Event::Key(KeyEvent::new(code, modifiers));
                     let reply = handle(&event, &mut s, Focus::Region);
-                    assert_ne!(
-                        reply,
-                        Reply::Ignored,
+                    assert!(
+                        !matches!(reply, Reply::Ignored),
                         "offered key {code:?} with modifiers {modifiers:?} in context with bar {bar:?} was ignored"
                     );
                 }
@@ -985,10 +996,9 @@ mod tests {
                 let mut s = make_state();
                 let event = Event::Key(KeyEvent::new(code, modifiers));
                 let reply = handle(&event, &mut s, Focus::Region);
-                assert_eq!(
-                    reply,
-                    Reply::Ignored,
-                    "unoffered key {code:?} with modifiers {modifiers:?} in context with bar {bar:?} answered unexpected reply: {reply:?}"
+                assert!(
+                    matches!(reply, Reply::Ignored),
+                    "unoffered key answered unexpected reply"
                 );
             }
         }
@@ -998,9 +1008,8 @@ mod tests {
             let event = Event::Key(KeyEvent::new(code, modifiers));
             let reply = handle(&event, &mut s, Focus::Region);
 
-            assert_eq!(
-                reply,
-                Reply::Ignored,
+            assert!(
+                matches!(reply, Reply::Ignored),
                 "{code:?} with modifiers {modifiers:?} was unexpected in: {bar}"
             );
         }
@@ -1062,14 +1071,15 @@ mod tests {
             let id = ShapeId::new(NonZeroU16::new(1).unwrap());
             state.select(Some(id));
 
-            assert_eq!(
-                handle(&key(arrow), &mut state, Focus::Region),
-                Reply::Act(Action::Command(Command::Move {
-                    id,
-                    by: delta.into(),
-                })),
-                "{arrow:?} did not answer the movement"
-            );
+            if let Reply::Act(Action::Command(Command::Move {
+                id: got_id,
+                by: got_by,
+            })) = handle(&key(arrow), &mut state, Focus::Region)
+            {
+                assert!(got_id == id && got_by == delta.into());
+            } else {
+                panic!("{arrow:?} did not answer the movement");
+            }
         }
     }
 
@@ -1083,9 +1093,11 @@ mod tests {
             let mut state = a_state_over(AN_ATTACHED_CONNECTOR);
             state.select(Some(ShapeId::new(NonZeroU16::new(3).unwrap())));
 
-            assert_eq!(
-                handle(&key(arrow), &mut state, Focus::Region),
-                Reply::Ignored,
+            assert!(
+                matches!(
+                    handle(&key(arrow), &mut state, Focus::Region),
+                    Reply::Ignored
+                ),
                 "{arrow:?} was not ignored for a connector with two attached endpoints"
             );
         }
@@ -1102,10 +1114,10 @@ mod tests {
             &mut state,
             Focus::Region,
         );
-        assert_eq!(
+        assert!(matches!(
             answer,
             Reply::Act(Action::Command(Command::InvertTerminals { id }))
-        );
+        ));
 
         // Pressing i when a box is selected is ignored.
         let mut box_state = a_state_over(A_BOX);
@@ -1115,7 +1127,7 @@ mod tests {
             &mut box_state,
             Focus::Region,
         );
-        assert_eq!(box_answer, Reply::Ignored);
+        assert!(matches!(box_answer, Reply::Ignored));
 
         // Pressing i when nothing is selected is ignored.
         let mut idle_state = a_state_over(A_CONNECTOR);
@@ -1124,7 +1136,7 @@ mod tests {
             &mut idle_state,
             Focus::Region,
         );
-        assert_eq!(idle_answer, Reply::Ignored);
+        assert!(matches!(idle_answer, Reply::Ignored));
     }
 
     #[test]
@@ -1138,10 +1150,10 @@ mod tests {
             &mut state,
             Focus::Region,
         );
-        assert_eq!(
+        assert!(matches!(
             answer,
             Reply::Act(Action::Command(Command::RotateLine { id }))
-        );
+        ));
 
         // Pressing r when a box is selected is ignored.
         let mut box_state = a_state_over(A_BOX);
@@ -1151,7 +1163,7 @@ mod tests {
             &mut box_state,
             Focus::Region,
         );
-        assert_eq!(box_answer, Reply::Ignored);
+        assert!(matches!(box_answer, Reply::Ignored));
 
         // Pressing r when a connector is selected is ignored.
         let mut conn_state = a_state_over(A_CONNECTOR);
@@ -1161,7 +1173,7 @@ mod tests {
             &mut conn_state,
             Focus::Region,
         );
-        assert_eq!(conn_answer, Reply::Ignored);
+        assert!(matches!(conn_answer, Reply::Ignored));
 
         // Pressing r when nothing is selected is ignored.
         let mut idle_state = a_state_over(A_LINE);
@@ -1170,7 +1182,7 @@ mod tests {
             &mut idle_state,
             Focus::Region,
         );
-        assert_eq!(idle_answer, Reply::Ignored);
+        assert!(matches!(idle_answer, Reply::Ignored));
     }
 
     /// **In `STROKE_SELECT`, key acceptance matches what the contextual bar offers**: the bar offers
@@ -1249,7 +1261,7 @@ mod tests {
 
         // From is on Top anchor: all four arrows move offset (dx, dy)
         let right_arrow = key(KeyCode::Right);
-        assert_eq!(
+        assert!(matches!(
             handle(&right_arrow, &mut state, Focus::Region),
             Reply::Act(Action::Command(Command::MoveEndpoint {
                 id,
@@ -1257,9 +1269,9 @@ mod tests {
                 by: Delta { dx: 1, dy: 0 },
                 out: 0,
             }))
-        );
+        ));
         let up_arrow = key(KeyCode::Up);
-        assert_eq!(
+        assert!(matches!(
             handle(&up_arrow, &mut state, Focus::Region),
             Reply::Act(Action::Command(Command::MoveEndpoint {
                 id,
@@ -1267,11 +1279,11 @@ mod tests {
                 by: Delta { dx: 0, dy: -1 },
                 out: 0,
             }))
-        );
+        ));
 
         // Adjust out on attached endpoint: '+' and '-'
         let key_plus = key(KeyCode::Char('+'));
-        assert_eq!(
+        assert!(matches!(
             handle(&key_plus, &mut state, Focus::Region),
             Reply::Act(Action::Command(Command::MoveEndpoint {
                 id,
@@ -1279,9 +1291,9 @@ mod tests {
                 by: Delta::ZERO,
                 out: 1,
             }))
-        );
+        ));
         let key_minus = key(KeyCode::Char('-'));
-        assert_eq!(
+        assert!(matches!(
             handle(&key_minus, &mut state, Focus::Region),
             Reply::Act(Action::Command(Command::MoveEndpoint {
                 id,
@@ -1289,18 +1301,21 @@ mod tests {
                 by: Delta::ZERO,
                 out: -1,
             }))
-        );
+        ));
 
         // Reset is not offered when offset is 0 and out is 0
         let key_r = key(KeyCode::Char('r'));
-        assert_eq!(handle(&key_r, &mut state, Focus::Region), Reply::Ignored);
+        assert!(matches!(
+            handle(&key_r, &mut state, Focus::Region),
+            Reply::Ignored
+        ));
 
         // Switch to To endpoint (which has offset: (0, 1), out: 2 on Left anchor)
         state.set_sub_mode(Some(SubMode::Endpoint(End::To)));
 
         // All four arrows move offset on To endpoint too
         let down_arrow = key(KeyCode::Down);
-        assert_eq!(
+        assert!(matches!(
             handle(&down_arrow, &mut state, Focus::Region),
             Reply::Act(Action::Command(Command::MoveEndpoint {
                 id,
@@ -1308,8 +1323,8 @@ mod tests {
                 by: Delta { dx: 0, dy: 1 },
                 out: 0,
             }))
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             handle(&right_arrow, &mut state, Focus::Region),
             Reply::Act(Action::Command(Command::MoveEndpoint {
                 id,
@@ -1317,13 +1332,13 @@ mod tests {
                 by: Delta { dx: 1, dy: 0 },
                 out: 0,
             }))
-        );
+        ));
 
         // Reset IS offered and accepted on To endpoint
-        assert_eq!(
+        assert!(matches!(
             handle(&key_r, &mut state, Focus::Region),
             Reply::Act(Action::Command(Command::ResetEndpoint { id, end: End::To }))
-        );
+        ));
 
         // On detached endpoint (A_CONNECTOR): all 4 arrows move, '+', '-', 'r' are ignored
         let mut detached_state = a_state_over(A_CONNECTOR);
@@ -1331,7 +1346,7 @@ mod tests {
         detached_state.select(Some(conn_id));
         detached_state.set_sub_mode(Some(SubMode::Endpoint(End::From)));
 
-        assert_eq!(
+        assert!(matches!(
             handle(&up_arrow, &mut detached_state, Focus::Region),
             Reply::Act(Action::Command(Command::MoveEndpoint {
                 id: conn_id,
@@ -1339,19 +1354,19 @@ mod tests {
                 by: Delta { dx: 0, dy: -1 },
                 out: 0,
             }))
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             handle(&key_plus, &mut detached_state, Focus::Region),
             Reply::Ignored
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             handle(&key_minus, &mut detached_state, Focus::Region),
             Reply::Ignored
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             handle(&key_r, &mut detached_state, Focus::Region),
             Reply::Ignored
-        );
+        ));
     }
 
     #[test]
@@ -1365,20 +1380,20 @@ mod tests {
         assert!(bar.contains("[0] Detach"), "bar was: {bar}");
 
         let answer = handle(&key(KeyCode::Char('0')), &mut state, Focus::Region);
-        assert_eq!(
+        assert!(matches!(
             answer,
             Reply::Act(Action::Command(Command::DetachEndpoint {
                 id,
                 end: End::From
             }))
-        );
+        ));
 
         // On detached endpoint (A_CONNECTOR), '0' is ignored
         let mut detached_state = a_state_over(A_CONNECTOR);
         detached_state.select(Some(ShapeId::new(NonZeroU16::new(1).unwrap())));
         detached_state.set_sub_mode(Some(SubMode::Endpoint(End::From)));
         let answer = handle(&key(KeyCode::Char('0')), &mut detached_state, Focus::Region);
-        assert_eq!(answer, Reply::Ignored);
+        assert!(matches!(answer, Reply::Ignored));
     }
 
     #[test]
@@ -1393,35 +1408,35 @@ mod tests {
 
         // Pressing '1' enters End::From and returns Reply::Repaint
         let answer = handle(&key_1, &mut state, Focus::Region);
-        assert_eq!(answer, Reply::Repaint);
+        assert!(matches!(answer, Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
         assert_eq!(state.selected(), Some(id));
 
         // Pressing '1' again while in End::From returns Reply::Ignored and stays in End::From
         let answer = handle(&key_1, &mut state, Focus::Region);
-        assert_eq!(answer, Reply::Ignored);
+        assert!(matches!(answer, Reply::Ignored));
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
 
         // Pressing '2' while in End::From switches to End::To and returns Reply::Repaint
         let answer = handle(&key_2, &mut state, Focus::Region);
-        assert_eq!(answer, Reply::Repaint);
+        assert!(matches!(answer, Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::To)));
         assert_eq!(state.selected(), Some(id));
 
         // Pressing '2' again while in End::To returns Reply::Ignored and stays in End::To
         let answer = handle(&key_2, &mut state, Focus::Region);
-        assert_eq!(answer, Reply::Ignored);
+        assert!(matches!(answer, Reply::Ignored));
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::To)));
 
         // Pressing '1' while in End::To switches back to End::From and returns Reply::Repaint
         let answer = handle(&key_1, &mut state, Focus::Region);
-        assert_eq!(answer, Reply::Repaint);
+        assert!(matches!(answer, Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
         assert_eq!(state.selected(), Some(id));
 
         // Pressing Esc leaves sub-mode (None), keeps ShapeId selected, and returns Reply::Repaint
         let answer = handle(&key_esc, &mut state, Focus::Region);
-        assert_eq!(answer, Reply::Repaint);
+        assert!(matches!(answer, Reply::Repaint));
         assert_eq!(state.sub_mode(), None);
         assert_eq!(state.selected(), Some(id));
 
@@ -1431,42 +1446,42 @@ mod tests {
         // Pressing '1' or '2' on a selected box returns Reply::Ignored and leaves sub_mode() as None
         let mut box_state = a_state_over(A_BOX);
         box_state.select(Some(id));
-        assert_eq!(
+        assert!(matches!(
             handle(&key_1, &mut box_state, Focus::Region),
             Reply::Ignored
-        );
+        ));
         assert_eq!(box_state.sub_mode(), None);
-        assert_eq!(
+        assert!(matches!(
             handle(&key_2, &mut box_state, Focus::Region),
             Reply::Ignored
-        );
+        ));
         assert_eq!(box_state.sub_mode(), None);
 
         // Pressing '1' or '2' on a selected line returns Reply::Ignored and leaves sub_mode() as None
         let mut line_state = a_state_over(A_LINE);
         line_state.select(Some(id));
-        assert_eq!(
+        assert!(matches!(
             handle(&key_1, &mut line_state, Focus::Region),
             Reply::Ignored
-        );
+        ));
         assert_eq!(line_state.sub_mode(), None);
-        assert_eq!(
+        assert!(matches!(
             handle(&key_2, &mut line_state, Focus::Region),
             Reply::Ignored
-        );
+        ));
         assert_eq!(line_state.sub_mode(), None);
 
         // Pressing '1' or '2' in IDLE returns Reply::Ignored and leaves sub_mode() as None
         let mut idle_state = a_state_over(A_CONNECTOR);
-        assert_eq!(
+        assert!(matches!(
             handle(&key_1, &mut idle_state, Focus::Region),
             Reply::Ignored
-        );
+        ));
         assert_eq!(idle_state.sub_mode(), None);
-        assert_eq!(
+        assert!(matches!(
             handle(&key_2, &mut idle_state, Focus::Region),
             Reply::Ignored
-        );
+        ));
         assert_eq!(idle_state.sub_mode(), None);
     }
 
@@ -1481,7 +1496,7 @@ mod tests {
         assert!(bar.contains("TERMINAL: [t]"), "bar was: {bar}");
 
         let answer = handle(&key(KeyCode::Char('t')), &mut state, Focus::Region);
-        assert_eq!(answer, Reply::Repaint);
+        assert!(matches!(answer, Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::TerminalSelect(End::From)));
     }
 
@@ -1494,22 +1509,22 @@ mod tests {
         // Test End::From
         state.set_sub_mode(Some(SubMode::Endpoint(End::From)));
         let answer_t = handle(&key(KeyCode::Char('t')), &mut state, Focus::Region);
-        assert_eq!(answer_t, Reply::Repaint);
+        assert!(matches!(answer_t, Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::TerminalSelect(End::From)));
 
         let answer_esc = handle(&key(KeyCode::Esc), &mut state, Focus::Region);
-        assert_eq!(answer_esc, Reply::Repaint);
+        assert!(matches!(answer_esc, Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
         assert_eq!(state.selected(), Some(id));
 
         // Test End::To
         state.set_sub_mode(Some(SubMode::Endpoint(End::To)));
         let answer_t_to = handle(&key(KeyCode::Char('t')), &mut state, Focus::Region);
-        assert_eq!(answer_t_to, Reply::Repaint);
+        assert!(matches!(answer_t_to, Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::TerminalSelect(End::To)));
 
         let answer_esc_to = handle(&key(KeyCode::Esc), &mut state, Focus::Region);
-        assert_eq!(answer_esc_to, Reply::Repaint);
+        assert!(matches!(answer_esc_to, Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::To)));
         assert_eq!(state.selected(), Some(id));
     }
@@ -1553,26 +1568,28 @@ mod tests {
         for (key_char, expected_terminal) in cases {
             state.set_sub_mode(Some(SubMode::TerminalSelect(End::From)));
             let answer = handle(&key(KeyCode::Char(key_char)), &mut state, Focus::Region);
-            assert_eq!(
-                answer,
-                Reply::Act(Action::Command(Command::SetEndpointTerminal {
-                    id,
-                    end: End::From,
-                    terminal: expected_terminal.clone(),
-                }))
-            );
+            if let Reply::Act(Action::Command(Command::SetEndpointTerminal {
+                id: got_id,
+                end,
+                terminal,
+            })) = answer
+            {
+                assert!(got_id == id && end == End::From && terminal == expected_terminal.clone());
+            } else {
+                panic!("unexpected reply");
+            }
             assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
 
             state.set_sub_mode(Some(SubMode::TerminalSelect(End::To)));
             let answer_to = handle(&key(KeyCode::Char(key_char)), &mut state, Focus::Region);
-            assert_eq!(
+            assert!(matches!(
                 answer_to,
                 Reply::Act(Action::Command(Command::SetEndpointTerminal {
                     id,
                     end: End::To,
                     terminal: expected_terminal,
                 }))
-            );
+            ));
             assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::To)));
         }
     }
@@ -1589,12 +1606,12 @@ mod tests {
         assert!(bar.contains("LEAVING: [d]"), "bar was: {bar}");
 
         let answer_d = handle(&key(KeyCode::Char('d')), &mut state, Focus::Region);
-        assert_eq!(answer_d, Reply::Repaint);
+        assert!(matches!(answer_d, Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::LeavingSelect(End::From)));
 
         // Pressing Esc in LeavingSelect returns to Endpoint(End::From)
         let answer_esc = handle(&key(KeyCode::Esc), &mut state, Focus::Region);
-        assert_eq!(answer_esc, Reply::Repaint);
+        assert!(matches!(answer_esc, Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
         assert_eq!(state.selected(), Some(id));
 
@@ -1609,26 +1626,26 @@ mod tests {
         for (ch, direction) in cases {
             state.set_sub_mode(Some(SubMode::LeavingSelect(End::From)));
             let answer = handle(&key(KeyCode::Char(ch)), &mut state, Focus::Region);
-            assert_eq!(
+            assert!(matches!(
                 answer,
                 Reply::Act(Action::Command(Command::SetEndpointLeaving {
                     id,
                     end: End::From,
                     leaving: direction,
                 }))
-            );
+            ));
             assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
 
             state.set_sub_mode(Some(SubMode::LeavingSelect(End::To)));
             let answer_to = handle(&key(KeyCode::Char(ch)), &mut state, Focus::Region);
-            assert_eq!(
+            assert!(matches!(
                 answer_to,
                 Reply::Act(Action::Command(Command::SetEndpointLeaving {
                     id,
                     end: End::To,
                     leaving: direction,
                 }))
-            );
+            ));
             assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::To)));
         }
 
@@ -1637,7 +1654,7 @@ mod tests {
         attached_state.select(Some(ShapeId::new(NonZeroU16::new(3).unwrap())));
         attached_state.set_sub_mode(Some(SubMode::Endpoint(End::From)));
         let answer = handle(&key(KeyCode::Char('d')), &mut attached_state, Focus::Region);
-        assert_eq!(answer, Reply::Ignored);
+        assert!(matches!(answer, Reply::Ignored));
     }
 
     #[test]
@@ -1651,7 +1668,7 @@ mod tests {
             &mut state,
             Focus::Region,
         );
-        assert_eq!(answer, Reply::Ignored);
+        assert!(matches!(answer, Reply::Ignored));
     }
 
     #[test]
@@ -1664,7 +1681,7 @@ mod tests {
             &mut state,
             Focus::Region,
         );
-        assert_eq!(answer, Reply::Repaint);
+        assert!(matches!(answer, Reply::Repaint));
         assert_eq!(
             state.sub_mode(),
             Some(crate::diagram_state::SubMode::StrokeSelect)
@@ -1681,7 +1698,7 @@ mod tests {
             &mut state,
             Focus::Region,
         );
-        assert_eq!(answer, Reply::Ignored);
+        assert!(matches!(answer, Reply::Ignored));
         assert_eq!(state.sub_mode(), None);
     }
 
@@ -1708,13 +1725,11 @@ mod tests {
                 &mut state,
                 Focus::Region,
             );
-            assert_eq!(
-                answer,
-                Reply::Act(Action::Command(Command::SetStroke {
-                    id,
-                    stroke: Stroke::from(stroke_name),
-                }))
-            );
+            if let Reply::Act(Action::Command(Command::SetStroke { id: got_id, stroke })) = answer {
+                assert!(got_id == id && stroke == Stroke::from(stroke_name));
+            } else {
+                panic!("unexpected reply");
+            }
             assert_eq!(state.sub_mode(), None);
         }
     }
@@ -1731,7 +1746,7 @@ mod tests {
             &mut state,
             Focus::Region,
         );
-        assert_eq!(answer, Reply::Repaint);
+        assert!(matches!(answer, Reply::Repaint));
         assert_eq!(state.sub_mode(), None);
         assert_eq!(state.selected(), Some(id));
     }
@@ -1758,7 +1773,7 @@ mod tests {
                 &mut state,
                 Focus::Region,
             );
-            assert_eq!(answer, Reply::Ignored, "{code:?} was not ignored");
+            assert!(matches!(answer, Reply::Ignored), "{code:?} was not ignored");
             assert_eq!(
                 state.sub_mode(),
                 Some(crate::diagram_state::SubMode::StrokeSelect)
@@ -1786,7 +1801,7 @@ mod tests {
                 &mut state,
                 Focus::Region,
             );
-            assert_eq!(answer, Reply::Ignored, "{code:?} was not ignored");
+            assert!(matches!(answer, Reply::Ignored), "{code:?} was not ignored");
         }
     }
 
@@ -1801,7 +1816,7 @@ mod tests {
                 &mut state,
                 Focus::Region,
             );
-            assert_eq!(answer, Reply::Repaint);
+            assert!(matches!(answer, Reply::Repaint));
             assert_eq!(
                 state.sub_mode(),
                 Some(crate::diagram_state::SubMode::OrderMode)
@@ -1819,7 +1834,7 @@ mod tests {
             &mut state,
             Focus::Region,
         );
-        assert_eq!(answer, Reply::Ignored);
+        assert!(matches!(answer, Reply::Ignored));
         assert_eq!(state.sub_mode(), None);
     }
 
@@ -1835,7 +1850,10 @@ mod tests {
             &mut state,
             Focus::Region,
         );
-        assert_eq!(answer, Reply::Act(Action::Command(Command::Forward { id })));
+        assert!(matches!(
+            answer,
+            Reply::Act(Action::Command(Command::Forward { id }))
+        ));
         assert_eq!(
             state.sub_mode(),
             Some(crate::diagram_state::SubMode::OrderMode)
@@ -1854,10 +1872,10 @@ mod tests {
             &mut state,
             Focus::Region,
         );
-        assert_eq!(
+        assert!(matches!(
             answer,
             Reply::Act(Action::Command(Command::Backward { id }))
-        );
+        ));
         assert_eq!(
             state.sub_mode(),
             Some(crate::diagram_state::SubMode::OrderMode)
@@ -1876,7 +1894,10 @@ mod tests {
             &mut state,
             Focus::Region,
         );
-        assert_eq!(answer, Reply::Act(Action::Command(Command::ToFront { id })));
+        assert!(matches!(
+            answer,
+            Reply::Act(Action::Command(Command::ToFront { id }))
+        ));
         assert_eq!(
             state.sub_mode(),
             Some(crate::diagram_state::SubMode::OrderMode)
@@ -1895,7 +1916,10 @@ mod tests {
             &mut state,
             Focus::Region,
         );
-        assert_eq!(answer, Reply::Act(Action::Command(Command::ToBack { id })));
+        assert!(matches!(
+            answer,
+            Reply::Act(Action::Command(Command::ToBack { id }))
+        ));
         assert_eq!(
             state.sub_mode(),
             Some(crate::diagram_state::SubMode::OrderMode)
@@ -1914,7 +1938,7 @@ mod tests {
             &mut state,
             Focus::Region,
         );
-        assert_eq!(answer, Reply::Repaint);
+        assert!(matches!(answer, Reply::Repaint));
         assert_eq!(state.sub_mode(), None);
         assert_eq!(state.selected(), Some(id));
     }
@@ -1944,7 +1968,7 @@ mod tests {
                 &mut state,
                 Focus::Region,
             );
-            assert_eq!(answer, Reply::Ignored, "{code:?} was not ignored");
+            assert!(matches!(answer, Reply::Ignored), "{code:?} was not ignored");
             assert_eq!(
                 state.sub_mode(),
                 Some(crate::diagram_state::SubMode::OrderMode)
@@ -1973,26 +1997,47 @@ mod tests {
         let tab = Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         let back_tab = Event::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
 
-        assert_eq!(handle(&tab, &mut state, Focus::Region), Reply::Repaint);
+        assert!(matches!(
+            handle(&tab, &mut state, Focus::Region),
+            Reply::Repaint
+        ));
         assert_eq!(state.selected(), Some(id1));
 
-        assert_eq!(handle(&tab, &mut state, Focus::Region), Reply::Repaint);
+        assert!(matches!(
+            handle(&tab, &mut state, Focus::Region),
+            Reply::Repaint
+        ));
         assert_eq!(state.selected(), Some(id2));
 
-        assert_eq!(handle(&tab, &mut state, Focus::Region), Reply::Repaint);
+        assert!(matches!(
+            handle(&tab, &mut state, Focus::Region),
+            Reply::Repaint
+        ));
         assert_eq!(state.selected(), Some(id3));
 
-        assert_eq!(handle(&tab, &mut state, Focus::Region), Reply::Repaint);
+        assert!(matches!(
+            handle(&tab, &mut state, Focus::Region),
+            Reply::Repaint
+        ));
         assert_eq!(state.selected(), Some(id1));
 
-        assert_eq!(handle(&back_tab, &mut state, Focus::Region), Reply::Repaint);
+        assert!(matches!(
+            handle(&back_tab, &mut state, Focus::Region),
+            Reply::Repaint
+        ));
         assert_eq!(state.selected(), Some(id3));
 
-        assert_eq!(handle(&back_tab, &mut state, Focus::Region), Reply::Repaint);
+        assert!(matches!(
+            handle(&back_tab, &mut state, Focus::Region),
+            Reply::Repaint
+        ));
         assert_eq!(state.selected(), Some(id2));
 
         state.select(None);
-        assert_eq!(handle(&back_tab, &mut state, Focus::Region), Reply::Repaint);
+        assert!(matches!(
+            handle(&back_tab, &mut state, Focus::Region),
+            Reply::Repaint
+        ));
         assert_eq!(state.selected(), Some(id3));
         assert!(!state.can_undo());
     }
@@ -2004,8 +2049,14 @@ mod tests {
         let tab = Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         let back_tab = Event::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
 
-        assert_eq!(handle(&tab, &mut empty, Focus::Region), Reply::Ignored);
-        assert_eq!(handle(&back_tab, &mut empty, Focus::Region), Reply::Ignored);
+        assert!(matches!(
+            handle(&tab, &mut empty, Focus::Region),
+            Reply::Ignored
+        ));
+        assert!(matches!(
+            handle(&back_tab, &mut empty, Focus::Region),
+            Reply::Ignored
+        ));
         assert_eq!(empty.selected(), None);
 
         let mut state = a_state_over(A_CONNECTOR);
@@ -2022,8 +2073,14 @@ mod tests {
         for mode in sub_modes {
             state.select(Some(id1));
             state.set_sub_mode(Some(mode));
-            assert_eq!(handle(&tab, &mut state, Focus::Region), Reply::Ignored);
-            assert_eq!(handle(&back_tab, &mut state, Focus::Region), Reply::Ignored);
+            assert!(matches!(
+                handle(&tab, &mut state, Focus::Region),
+                Reply::Ignored
+            ));
+            assert!(matches!(
+                handle(&back_tab, &mut state, Focus::Region),
+                Reply::Ignored
+            ));
             assert_eq!(state.selected(), Some(id1));
             assert_eq!(state.sub_mode(), Some(mode));
         }
@@ -2038,14 +2095,17 @@ mod tests {
         let tab = Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         let back_tab = Event::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
 
-        assert_eq!(handle(&tab, &mut state, Focus::Region), Reply::Consumed);
+        assert!(matches!(
+            handle(&tab, &mut state, Focus::Region),
+            Reply::Consumed
+        ));
         assert_eq!(state.selected(), Some(id1));
         assert!(!state.can_undo());
 
-        assert_eq!(
+        assert!(matches!(
             handle(&back_tab, &mut state, Focus::Region),
             Reply::Consumed
-        );
+        ));
         assert_eq!(state.selected(), Some(id1));
         assert!(!state.can_undo());
     }
@@ -2135,64 +2195,64 @@ mod tests {
 
         // In IDLE, neither 'd' nor '0' is offered, so both are ignored.
         let mut idle_state = a_state_over(A_BOX);
-        assert_eq!(
+        assert!(matches!(
             handle(&key(KeyCode::Char('d')), &mut idle_state, Focus::Region),
             Reply::Ignored
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             handle(&key(KeyCode::Char('0')), &mut idle_state, Focus::Region),
             Reply::Ignored
-        );
+        ));
 
         // For a selected box, 'd' is offered (Duplicate) while '0' is ignored.
         let mut box_state = a_state_over(A_BOX);
         box_state.select(Some(ShapeId::new(NonZeroU16::new(1).unwrap())));
-        assert_eq!(
+        assert!(matches!(
             handle(&key(KeyCode::Char('d')), &mut box_state, Focus::Region),
             Reply::Repaint
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             handle(&key(KeyCode::Char('0')), &mut box_state, Focus::Region),
             Reply::Ignored
-        );
+        ));
 
         // In StrokeSelect and OrderMode sub-modes, 'd' is not offered and is ignored.
         box_state.set_sub_mode(Some(SubMode::StrokeSelect));
-        assert_eq!(
+        assert!(matches!(
             handle(&key(KeyCode::Char('d')), &mut box_state, Focus::Region),
             Reply::Ignored
-        );
+        ));
         box_state.set_sub_mode(Some(SubMode::OrderMode));
-        assert_eq!(
+        assert!(matches!(
             handle(&key(KeyCode::Char('d')), &mut box_state, Focus::Region),
             Reply::Ignored
-        );
+        ));
 
         // On detached connector endpoint, 'd' is offered (leaving select), '0' is ignored.
         let mut detached_state = a_state_over(A_CONNECTOR);
         detached_state.select(Some(ShapeId::new(NonZeroU16::new(1).unwrap())));
         detached_state.set_sub_mode(Some(SubMode::Endpoint(End::From)));
-        assert_ne!(
+        assert!(!matches!(
             handle(&key(KeyCode::Char('d')), &mut detached_state, Focus::Region),
             Reply::Ignored
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             handle(&key(KeyCode::Char('0')), &mut detached_state, Focus::Region),
             Reply::Ignored
-        );
+        ));
 
         // On attached connector endpoint, '0' is offered (detach), 'd' is ignored.
         let mut attached_state = a_state_over(AN_ATTACHED_CONNECTOR);
         attached_state.select(Some(ShapeId::new(NonZeroU16::new(3).unwrap())));
         attached_state.set_sub_mode(Some(SubMode::Endpoint(End::From)));
-        assert_eq!(
+        assert!(matches!(
             handle(&key(KeyCode::Char('d')), &mut attached_state, Focus::Region),
             Reply::Ignored
-        );
-        assert_ne!(
+        ));
+        assert!(!matches!(
             handle(&key(KeyCode::Char('0')), &mut attached_state, Focus::Region),
             Reply::Ignored
-        );
+        ));
     }
 
     #[test]
@@ -2206,26 +2266,41 @@ mod tests {
         let c = Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
         let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
 
-        assert_eq!(handle(&b, &mut state, Focus::Region), Reply::Repaint);
+        assert!(matches!(
+            handle(&b, &mut state, Focus::Region),
+            Reply::Repaint
+        ));
         let box_id = state.selected().expect("shape selected after b");
         assert!(matches!(state.selected_shape(), Some(Shape::Box { .. })));
         assert_eq!(state.sub_mode(), None);
 
         // Deselect back to IDLE
-        assert_eq!(handle(&esc, &mut state, Focus::Region), Reply::Repaint);
+        assert!(matches!(
+            handle(&esc, &mut state, Focus::Region),
+            Reply::Repaint
+        ));
         assert_eq!(state.selected(), None);
 
-        assert_eq!(handle(&l, &mut state, Focus::Region), Reply::Repaint);
+        assert!(matches!(
+            handle(&l, &mut state, Focus::Region),
+            Reply::Repaint
+        ));
         let line_id = state.selected().expect("shape selected after l");
         assert_ne!(line_id, box_id);
         assert!(matches!(state.selected_shape(), Some(Shape::Line { .. })));
         assert_eq!(state.sub_mode(), None);
 
         // Deselect back to IDLE
-        assert_eq!(handle(&esc, &mut state, Focus::Region), Reply::Repaint);
+        assert!(matches!(
+            handle(&esc, &mut state, Focus::Region),
+            Reply::Repaint
+        ));
         assert_eq!(state.selected(), None);
 
-        assert_eq!(handle(&c, &mut state, Focus::Region), Reply::Repaint);
+        assert!(matches!(
+            handle(&c, &mut state, Focus::Region),
+            Reply::Repaint
+        ));
         let conn_id = state.selected().expect("shape selected after c");
         assert_ne!(conn_id, line_id);
         assert!(matches!(
@@ -2245,9 +2320,18 @@ mod tests {
         let l = Event::Key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
         let c = Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
 
-        assert_eq!(handle(&b, &mut state, Focus::Region), Reply::Ignored);
-        assert_eq!(handle(&l, &mut state, Focus::Region), Reply::Ignored);
-        assert_eq!(handle(&c, &mut state, Focus::Region), Reply::Ignored);
+        assert!(matches!(
+            handle(&b, &mut state, Focus::Region),
+            Reply::Ignored
+        ));
+        assert!(matches!(
+            handle(&l, &mut state, Focus::Region),
+            Reply::Ignored
+        ));
+        assert!(matches!(
+            handle(&c, &mut state, Focus::Region),
+            Reply::Ignored
+        ));
         assert_eq!(state.selected(), Some(id1));
         assert_eq!(state.session().diagram().shape_count(), 1);
     }
@@ -2269,7 +2353,7 @@ mod tests {
         let at = screen(2, 1);
         let reply = handle(&click(at.x, at.y), &mut state, Focus::Region);
 
-        assert_eq!(reply, Reply::Repaint);
+        assert!(matches!(reply, Reply::Repaint));
         assert_eq!(
             state.selected(),
             Some(ShapeId::new(NonZeroU16::new(1).unwrap()))
@@ -2326,7 +2410,7 @@ mod tests {
         let at = screen(8, 0);
         let reply = handle(&click(at.x, at.y), &mut state, Focus::Region);
 
-        assert_eq!(reply, Reply::Repaint);
+        assert!(matches!(reply, Reply::Repaint));
         assert_eq!(
             state.sub_mode(),
             Some(SubMode::AttachSelect {
@@ -2363,7 +2447,7 @@ mod tests {
         let at = screen(8, 0);
         let reply = handle(&click(at.x, at.y), &mut state, Focus::Region);
 
-        assert_eq!(reply, Reply::Consumed);
+        assert!(matches!(reply, Reply::Consumed));
         assert_eq!(
             state.sub_mode(),
             Some(SubMode::AttachSelect {
@@ -2389,7 +2473,7 @@ mod tests {
 
         let at_conn = screen(0, 5);
         let reply_conn = handle(&click(at_conn.x, at_conn.y), &mut state, Focus::Region);
-        assert_eq!(reply_conn, Reply::Consumed);
+        assert!(matches!(reply_conn, Reply::Consumed));
         assert_eq!(
             state.sub_mode(),
             Some(SubMode::AttachSelect {
@@ -2401,7 +2485,7 @@ mod tests {
 
         let at_empty = screen(15, 5);
         let reply_empty = handle(&click(at_empty.x, at_empty.y), &mut state, Focus::Region);
-        assert_eq!(reply_empty, Reply::Consumed);
+        assert!(matches!(reply_empty, Reply::Consumed));
         assert_eq!(
             state.sub_mode(),
             Some(SubMode::AttachSelect {
@@ -2426,7 +2510,7 @@ mod tests {
         let _ = paint(&mut state);
 
         let reply_border = handle(&click(0, 0), &mut state, Focus::Region);
-        assert_eq!(reply_border, Reply::Ignored);
+        assert!(matches!(reply_border, Reply::Ignored));
         assert_eq!(
             state.sub_mode(),
             Some(SubMode::AttachSelect {
@@ -2437,7 +2521,7 @@ mod tests {
         assert_eq!(state.selected(), Some(id3));
 
         let reply_outside = handle(&click(25, 25), &mut state, Focus::Region);
-        assert_eq!(reply_outside, Reply::Ignored);
+        assert!(matches!(reply_outside, Reply::Ignored));
         assert_eq!(
             state.sub_mode(),
             Some(SubMode::AttachSelect {
@@ -2460,7 +2544,7 @@ mod tests {
 
         let reply = handle(&click(1, 1), &mut state, Focus::Region);
 
-        assert_eq!(reply, Reply::Repaint);
+        assert!(matches!(reply, Reply::Repaint));
         assert_eq!(state.selected_ids(), vec![shape_id(1)]);
         assert_eq!(state.selected(), Some(shape_id(1)));
     }
@@ -2475,7 +2559,7 @@ mod tests {
 
         let reply = handle(&click(6, 1), &mut state, Focus::Region);
 
-        assert_eq!(reply, Reply::Repaint);
+        assert!(matches!(reply, Reply::Repaint));
         assert_eq!(state.selected_ids(), Vec::new());
     }
 
@@ -2488,7 +2572,7 @@ mod tests {
 
         let reply = handle(&control_click(9, 1), &mut state, Focus::Region);
 
-        assert_eq!(reply, Reply::Repaint);
+        assert!(matches!(reply, Reply::Repaint));
         assert_eq!(state.selected_ids(), vec![shape_id(1), shape_id(2)]);
         assert_eq!(state.selected(), None);
     }
@@ -2503,7 +2587,7 @@ mod tests {
 
         let reply = handle(&control_click(1, 1), &mut state, Focus::Region);
 
-        assert_eq!(reply, Reply::Repaint);
+        assert!(matches!(reply, Reply::Repaint));
         assert_eq!(state.selected_ids(), vec![shape_id(2)]);
         assert_eq!(
             state.selected(),
@@ -2522,7 +2606,7 @@ mod tests {
 
         let reply = handle(&control_click(1, 1), &mut state, Focus::Region);
 
-        assert_eq!(reply, Reply::Repaint);
+        assert!(matches!(reply, Reply::Repaint));
         assert_eq!(state.selected_ids(), Vec::new());
         assert_eq!(state.selected(), None);
     }
@@ -2534,10 +2618,10 @@ mod tests {
         let mut state = a_state_over(TWO_BOXES);
         let _ = paint(&mut state);
         handle(&click(1, 1), &mut state, Focus::Region);
-        assert_eq!(
+        assert!(matches!(
             handle(&key(KeyCode::Char('s')), &mut state, Focus::Region),
             Reply::Repaint
-        );
+        ));
         assert_eq!(state.sub_mode(), Some(SubMode::StrokeSelect));
 
         handle(&control_click(9, 1), &mut state, Focus::Region);
@@ -2556,7 +2640,10 @@ mod tests {
 
         let reply = handle(&control_click(6, 1), &mut state, Focus::Region);
 
-        assert_eq!(reply, Reply::Consumed, "an untouched set owed a frame");
+        assert!(
+            matches!(reply, Reply::Consumed),
+            "an untouched set owed a frame"
+        );
         assert_eq!(state.selected_ids(), vec![shape_id(1), shape_id(2)]);
     }
 
@@ -2570,7 +2657,7 @@ mod tests {
 
         let reply = handle(&shift_click(9, 1), &mut state, Focus::Region);
 
-        assert_eq!(reply, Reply::Repaint);
+        assert!(matches!(reply, Reply::Repaint));
         assert_eq!(state.selected_ids(), vec![shape_id(2)]);
     }
 
@@ -2583,12 +2670,12 @@ mod tests {
         handle(&click(1, 1), &mut state, Focus::Region);
 
         let reply = handle(&key(KeyCode::Tab), &mut state, Focus::Region);
-        assert_eq!(reply, Reply::Repaint);
+        assert!(matches!(reply, Reply::Repaint));
         assert_eq!(state.selected_ids(), vec![shape_id(2)]);
 
         let back_tab = Event::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
         let reply = handle(&back_tab, &mut state, Focus::Region);
-        assert_eq!(reply, Reply::Repaint);
+        assert!(matches!(reply, Reply::Repaint));
         assert_eq!(state.selected_ids(), vec![shape_id(1)]);
     }
 
@@ -2613,10 +2700,10 @@ mod tests {
         handle(&control_click(6, 1), &mut state, Focus::Region);
         let steps_before = state.can_undo();
 
-        assert_eq!(
+        assert!(matches!(
             handle(&key(KeyCode::Tab), &mut state, Focus::Region),
             Reply::Repaint
-        );
+        ));
         assert_eq!(state.selected_ids(), vec![shape_id(1)]);
         assert_eq!(state.can_undo(), steps_before);
 
@@ -2624,7 +2711,10 @@ mod tests {
         assert_eq!(state.selected_ids(), vec![shape_id(1), shape_id(2)]);
 
         let back_tab = Event::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
-        assert_eq!(handle(&back_tab, &mut state, Focus::Region), Reply::Repaint);
+        assert!(matches!(
+            handle(&back_tab, &mut state, Focus::Region),
+            Reply::Repaint
+        ));
         assert_eq!(state.selected_ids(), vec![shape_id(3)]);
         assert_eq!(state.can_undo(), steps_before);
     }
@@ -2655,9 +2745,8 @@ mod tests {
         ];
 
         for event in ignored {
-            assert_eq!(
-                handle(&event, &mut state, Focus::Region),
-                Reply::Ignored,
+            assert!(
+                matches!(handle(&event, &mut state, Focus::Region), Reply::Ignored),
                 "{event:?} was accepted while a set exists"
             );
             assert_eq!(state.selected_ids(), vec![shape_id(1), shape_id(2)]);
@@ -2676,7 +2765,7 @@ mod tests {
 
         let reply = handle(&key(KeyCode::Esc), &mut state, Focus::Region);
 
-        assert_eq!(reply, Reply::Repaint);
+        assert!(matches!(reply, Reply::Repaint));
         assert_eq!(state.selected_ids(), Vec::new());
         assert_eq!(
             state.can_undo(),
@@ -2704,9 +2793,8 @@ mod tests {
             (KeyCode::Char('f'), KeyModifiers::NONE),
         ] {
             let event = Event::Key(KeyEvent::new(code, modifiers));
-            assert_eq!(
-                handle(&event, &mut state, Focus::Region),
-                Reply::Ignored,
+            assert!(
+                matches!(handle(&event, &mut state, Focus::Region), Reply::Ignored),
                 "{code:?} was accepted while a set exists"
             );
             assert_eq!(state.sub_mode(), None, "{code:?} entered a sub-mode");

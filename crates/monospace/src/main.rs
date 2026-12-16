@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(unused_variables))]
+
 //! The interactive application: the loop, the terminal it runs on, and the way out.
 //!
 //! **The only place the two halves meet.** `callbacks` holds what the application does, and

@@ -204,23 +204,20 @@ mod tests {
     #[test]
     fn the_three_answers_become_the_routers_reply() {
         let mut down = Overlay::Down;
-        assert_eq!(
-            handle(&key(KeyCode::Esc), &mut down),
-            Reply::Ignored,
+        assert!(
+            matches!(handle(&key(KeyCode::Esc), &mut down), Reply::Ignored),
             "a dialog that is down answered the event"
         );
 
         let (mut up, _) = drawn();
-        assert_eq!(
-            handle(&key(KeyCode::Right), &mut up),
-            Reply::Consumed,
+        assert!(
+            matches!(handle(&key(KeyCode::Right), &mut up), Reply::Consumed),
             "a key the dialog kept without a change owed a frame"
         );
 
         let (mut closing, _) = drawn();
-        assert_eq!(
-            handle(&key(KeyCode::Esc), &mut closing),
-            Reply::Repaint,
+        assert!(
+            matches!(handle(&key(KeyCode::Esc), &mut closing), Reply::Repaint),
             "the escape that closes the dialog owed no frame"
         );
     }

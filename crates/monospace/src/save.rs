@@ -308,7 +308,7 @@ mod tests {
 
         let outcome = handle(&key(KeyCode::Tab), &mut state);
 
-        assert_eq!(outcome, Reply::Repaint, "Tab changed nothing");
+        assert!(matches!(outcome, Reply::Repaint), "Tab changed nothing");
         assert!(
             !state_of(&state).input.is_focused(),
             "Tab left the focus in the field"
@@ -368,7 +368,10 @@ mod tests {
     fn escape_closes_the_save_dialog() {
         let (mut state, _) = drawn();
 
-        assert_eq!(handle(&key(KeyCode::Esc), &mut state), Reply::Repaint);
+        assert!(matches!(
+            handle(&key(KeyCode::Esc), &mut state),
+            Reply::Repaint
+        ));
         assert!(!state.is_up(), "escape did not close the dialog");
     }
 
@@ -377,9 +380,8 @@ mod tests {
         let (mut state, _) = drawn();
         state_of_mut(&mut state).set_path("out.json");
 
-        assert_eq!(
-            handle(&key(KeyCode::Enter), &mut state),
-            Reply::Act(Action::SaveFile("out.json".to_owned())),
+        assert!(
+            matches!(handle(&key(KeyCode::Enter), &mut state), Reply::Act(Action::SaveFile(s)) if s == "out.json"),
             "Enter in the field did not accept"
         );
         assert!(!state.is_up(), "the dialog remained open after accept");
@@ -388,13 +390,22 @@ mod tests {
     #[test]
     fn a_dialog_that_is_down_ignores_events() {
         let mut dialog = Overlay::Down;
-        assert_eq!(handle(&key(KeyCode::Enter), &mut dialog), Reply::Ignored);
-        assert_eq!(handle(&key(KeyCode::Esc), &mut dialog), Reply::Ignored);
+        assert!(matches!(
+            handle(&key(KeyCode::Enter), &mut dialog),
+            Reply::Ignored
+        ));
+        assert!(matches!(
+            handle(&key(KeyCode::Esc), &mut dialog),
+            Reply::Ignored
+        ));
     }
 
     #[test]
     fn an_unused_event_is_consumed_while_it_is_up() {
         let (mut state, _) = drawn();
-        assert_eq!(handle(&key(KeyCode::Right), &mut state), Reply::Consumed);
+        assert!(matches!(
+            handle(&key(KeyCode::Right), &mut state),
+            Reply::Consumed
+        ));
     }
 }

@@ -1394,6 +1394,140 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_lines, clippy::match_same_arms)]
+    /// Compares two editing commands without relying on `Debug` or `PartialEq` on `Command`.
+    fn same_editing_command(a: &EditingCommand, b: &EditingCommand) -> bool {
+        match (a, b) {
+            (
+                EditingCommand::Move { id: a_id, by: a_by },
+                EditingCommand::Move { id: b_id, by: b_by },
+            ) => a_id == b_id && a_by == b_by,
+            (
+                EditingCommand::Resize { id: a_id, by: a_by },
+                EditingCommand::Resize { id: b_id, by: b_by },
+            ) => a_id == b_id && a_by == b_by,
+            (EditingCommand::RotateLine { id: a_id }, EditingCommand::RotateLine { id: b_id }) => {
+                a_id == b_id
+            }
+            (
+                EditingCommand::SetStroke {
+                    id: a_id,
+                    stroke: a_stroke,
+                },
+                EditingCommand::SetStroke {
+                    id: b_id,
+                    stroke: b_stroke,
+                },
+            ) => a_id == b_id && a_stroke == b_stroke,
+            (
+                EditingCommand::SetText {
+                    id: a_id,
+                    text: a_text,
+                },
+                EditingCommand::SetText {
+                    id: b_id,
+                    text: b_text,
+                },
+            ) => a_id == b_id && a_text == b_text,
+            (
+                EditingCommand::InvertTerminals { id: a_id },
+                EditingCommand::InvertTerminals { id: b_id },
+            ) => a_id == b_id,
+            (
+                EditingCommand::MoveEndpoint {
+                    id: a_id,
+                    end: a_end,
+                    by: a_by,
+                    out: a_out,
+                },
+                EditingCommand::MoveEndpoint {
+                    id: b_id,
+                    end: b_end,
+                    by: b_by,
+                    out: b_out,
+                },
+            ) => a_id == b_id && a_end == b_end && a_by == b_by && a_out == b_out,
+            (
+                EditingCommand::ResetEndpoint {
+                    id: a_id,
+                    end: a_end,
+                },
+                EditingCommand::ResetEndpoint {
+                    id: b_id,
+                    end: b_end,
+                },
+            ) => a_id == b_id && a_end == b_end,
+            (
+                EditingCommand::SetEndpointTerminal {
+                    id: a_id,
+                    end: a_end,
+                    terminal: a_terminal,
+                },
+                EditingCommand::SetEndpointTerminal {
+                    id: b_id,
+                    end: b_end,
+                    terminal: b_terminal,
+                },
+            ) => a_id == b_id && a_end == b_end && a_terminal == b_terminal,
+            (
+                EditingCommand::DetachEndpoint {
+                    id: a_id,
+                    end: a_end,
+                },
+                EditingCommand::DetachEndpoint {
+                    id: b_id,
+                    end: b_end,
+                },
+            ) => a_id == b_id && a_end == b_end,
+            (
+                EditingCommand::SetEndpointLeaving {
+                    id: a_id,
+                    end: a_end,
+                    leaving: a_leaving,
+                },
+                EditingCommand::SetEndpointLeaving {
+                    id: b_id,
+                    end: b_end,
+                    leaving: b_leaving,
+                },
+            ) => a_id == b_id && a_end == b_end && a_leaving == b_leaving,
+            (
+                EditingCommand::Hang {
+                    id: a_id,
+                    end: a_end,
+                    target: a_target,
+                    anchor: a_anchor,
+                },
+                EditingCommand::Hang {
+                    id: b_id,
+                    end: b_end,
+                    target: b_target,
+                    anchor: b_anchor,
+                },
+            ) => a_id == b_id && a_end == b_end && a_target == b_target && a_anchor == b_anchor,
+            (EditingCommand::Forward { id: a_id }, EditingCommand::Forward { id: b_id }) => {
+                a_id == b_id
+            }
+            (EditingCommand::Backward { id: a_id }, EditingCommand::Backward { id: b_id }) => {
+                a_id == b_id
+            }
+            (EditingCommand::ToFront { id: a_id }, EditingCommand::ToFront { id: b_id }) => {
+                a_id == b_id
+            }
+            (EditingCommand::ToBack { id: a_id }, EditingCommand::ToBack { id: b_id }) => {
+                a_id == b_id
+            }
+            (EditingCommand::Add { shape: a_shape }, EditingCommand::Add { shape: b_shape }) => {
+                a_shape == b_shape
+            }
+            (EditingCommand::Remove { id: a_id }, EditingCommand::Remove { id: b_id }) => {
+                a_id == b_id
+            }
+            (EditingCommand::Clear, EditingCommand::Clear) => true,
+            _ => false,
+        }
+    }
+
     /// The drawing #454's example renders from the object: two filled boxes, a
     /// connector hung from the second to the first, and a captioned box.
     const DRAWING: &str = r#"{
@@ -2513,79 +2647,83 @@ mod tests {
 
         let mapped: Vec<EditingCommand> = commands.into_iter().map(Into::into).collect();
 
-        assert_eq!(
-            mapped,
-            vec![
-                EditingCommand::Move {
-                    id: id(1),
-                    by: delta(1, -2),
+        let expected = vec![
+            EditingCommand::Move {
+                id: id(1),
+                by: delta(1, -2),
+            },
+            EditingCommand::Resize {
+                id: id(2),
+                by: delta(3, 4),
+            },
+            EditingCommand::RotateLine { id: id(3) },
+            EditingCommand::SetStroke {
+                id: id(4),
+                stroke: Stroke::from("double"),
+            },
+            EditingCommand::SetText {
+                id: id(5),
+                text: Some(Text::new("Hi").expect("one line of glyphs")),
+            },
+            EditingCommand::InvertTerminals { id: id(6) },
+            EditingCommand::MoveEndpoint {
+                id: id(7),
+                end: End::From,
+                by: delta(1, -2),
+                out: 3,
+            },
+            EditingCommand::ResetEndpoint {
+                id: id(8),
+                end: End::To,
+            },
+            EditingCommand::SetEndpointTerminal {
+                id: id(9),
+                end: End::From,
+                terminal: CoreTerminal::Symbol {
+                    style: monospace_core::SymbolStyleName::from("solid"),
                 },
-                EditingCommand::Resize {
-                    id: id(2),
-                    by: delta(3, 4),
-                },
-                EditingCommand::RotateLine { id: id(3) },
-                EditingCommand::SetStroke {
-                    id: id(4),
-                    stroke: Stroke::from("double"),
-                },
-                EditingCommand::SetText {
-                    id: id(5),
-                    text: Some(Text::new("Hi").expect("one line of glyphs")),
-                },
-                EditingCommand::InvertTerminals { id: id(6) },
-                EditingCommand::MoveEndpoint {
-                    id: id(7),
-                    end: End::From,
-                    by: delta(1, -2),
-                    out: 3,
-                },
-                EditingCommand::ResetEndpoint {
-                    id: id(8),
-                    end: End::To,
-                },
-                EditingCommand::SetEndpointTerminal {
-                    id: id(9),
-                    end: End::From,
-                    terminal: CoreTerminal::Symbol {
-                        style: monospace_core::SymbolStyleName::from("solid"),
+            },
+            EditingCommand::DetachEndpoint {
+                id: id(10),
+                end: End::To,
+            },
+            EditingCommand::SetEndpointLeaving {
+                id: id(11),
+                end: End::From,
+                leaving: Direction::Left,
+            },
+            EditingCommand::Hang {
+                id: id(12),
+                end: End::To,
+                target: id(2),
+                anchor: Anchor::Bottom,
+            },
+            EditingCommand::Forward { id: id(13) },
+            EditingCommand::Backward { id: id(14) },
+            EditingCommand::ToFront { id: id(15) },
+            EditingCommand::ToBack { id: id(16) },
+            EditingCommand::Add {
+                shape: DiagramShape::Box {
+                    at: Pos { x: 0, y: 0 },
+                    size: Size {
+                        width: 3,
+                        height: 2,
                     },
+                    stroke: light(),
+                    fill: None,
+                    text: None,
                 },
-                EditingCommand::DetachEndpoint {
-                    id: id(10),
-                    end: End::To,
-                },
-                EditingCommand::SetEndpointLeaving {
-                    id: id(11),
-                    end: End::From,
-                    leaving: Direction::Left,
-                },
-                EditingCommand::Hang {
-                    id: id(12),
-                    end: End::To,
-                    target: id(2),
-                    anchor: Anchor::Bottom,
-                },
-                EditingCommand::Forward { id: id(13) },
-                EditingCommand::Backward { id: id(14) },
-                EditingCommand::ToFront { id: id(15) },
-                EditingCommand::ToBack { id: id(16) },
-                EditingCommand::Add {
-                    shape: DiagramShape::Box {
-                        at: Pos { x: 0, y: 0 },
-                        size: Size {
-                            width: 3,
-                            height: 2,
-                        },
-                        stroke: light(),
-                        fill: None,
-                        text: None,
-                    },
-                },
-                EditingCommand::Remove { id: id(17) },
-                EditingCommand::Clear,
-            ]
-        );
+            },
+            EditingCommand::Remove { id: id(17) },
+            EditingCommand::Clear,
+        ];
+        assert_eq!(mapped.len(), expected.len(), "one case per editing command");
+        for (index, (left, right)) in mapped.iter().zip(expected.iter()).enumerate() {
+            assert!(
+                same_editing_command(left, right),
+                "mismatch at editing command case {index}"
+            );
+        }
         assert_eq!(mapped.len(), 19, "one case per editing command");
     }
 

@@ -34,7 +34,7 @@ pub enum Affected {
 /// only for the diagram a command leaves, so one naming a figure the diagram does not hold, one
 /// whose change gives the figure back, and a clear on an already empty diagram leave the history
 /// where it was. See [`Session`](crate::Session) and §5 of the model.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub enum Command {
     /// The figure goes `by`, along each axis.
     ///
