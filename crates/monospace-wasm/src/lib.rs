@@ -2479,6 +2479,10 @@ mod tests {
     /// D3 — every arm of the wire `Command` maps to exactly one editing command, with
     /// its ids, displacements, endpoint and anchor spellings carried through.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the mapping test covers every wire command arm in one place"
+    )]
     fn every_command_kind_maps_to_its_command() {
         let wire = r#"[
             { "kind": "move", "id": 1, "by": { "dx": 1, "dy": -2 } },
@@ -2501,7 +2505,8 @@ mod tests {
             { "kind": "toBack", "id": 16 },
             { "kind": "add", "shape": { "kind": "box", "at": { "x": 0, "y": 0 },
               "size": { "width": 3, "height": 2 }, "stroke": "light" } },
-            { "kind": "remove", "id": 17 }
+            { "kind": "remove", "id": 17 },
+            { "kind": "clear" }
         ]"#;
         let commands: Vec<CommandInput> =
             serde_json::from_str(wire).expect("every arm is well formed");
@@ -2578,8 +2583,152 @@ mod tests {
                     },
                 },
                 EditingCommand::Remove { id: id(17) },
+                EditingCommand::Clear,
             ]
         );
-        assert_eq!(mapped.len(), 18, "one case per editing command");
+        assert_eq!(mapped.len(), 19, "one case per editing command");
+    }
+
+    /// Rules 2, 7 and 9 of #478: clearing a diagram with a connector hanging from a box
+    /// records `Whole`, restores canonical JSON byte-for-byte on undo, and reopening the
+    /// cleared description continues numbering from the preserved counter.
+    #[test]
+    fn clear_records_whole_restores_canonical_description_and_preserves_counter() {
+        let initial = r#"{
+            "next_id": 3,
+            "shapes": [
+                {
+                    "kind": "box",
+                    "id": 1,
+                    "at": { "x": 0, "y": 0 },
+                    "size": { "width": 4, "height": 3 },
+                    "stroke": "light"
+                },
+                {
+                    "kind": "connector",
+                    "id": 2,
+                    "from": {
+                        "at": { "kind": "reference", "shape": 1, "anchor": "right" },
+                        "terminal": { "kind": "arm" }
+                    },
+                    "to": {
+                        "at": { "kind": "point", "x": 9, "y": 1 },
+                        "leaving": "right",
+                        "terminal": { "kind": "arm" }
+                    },
+                    "stroke": "light"
+                }
+            ]
+        }"#;
+        let session = object_session(initial);
+        let saved = serialize_session(&session).expect("canonical before clear");
+
+        let (cleared, affected) =
+            perform_command(&session, EditingCommand::Clear).expect("clear succeeds");
+        assert_eq!(affected, Some(Affected::Whole));
+        let cleared_text = serialize_session(&cleared).expect("cleared serializes");
+        assert_eq!(cleared_text, "{\n  \"next_id\": 3,\n  \"shapes\": []\n}\n");
+
+        let (undone, undo_affected) = undo_session(&cleared);
+        assert_eq!(undo_affected, Some(Affected::Whole));
+        assert_eq!(
+            serialize_session(&undone).expect("undone serializes"),
+            saved
+        );
+
+        let (redone, redo_affected) = super::redo_session(&undone);
+        assert_eq!(redo_affected, Some(Affected::Whole));
+        assert_eq!(
+            serialize_session(&redone).expect("redone serializes"),
+            cleared_text
+        );
+
+        let reopened = open_description(&cleared_text).expect("cleared description reopens");
+        let (_, assigned) = add_shape(&reopened, box_at(0));
+        assert_eq!(assigned, id(3));
+    }
+
+    /// Rules 3, 4 and 7 of #478: clearing an already empty diagram answers `None` and leaves
+    /// `can_undo` / `can_redo` untouched, while a changing clear from behind the end discards redo.
+    #[test]
+    fn clear_of_empty_diagram_is_a_no_op_and_clear_of_nonempty_discards_redo() {
+        let empty = object_session(r#"{ "next_id": 3, "shapes": [] }"#);
+        let (after_noop, affected) =
+            perform_command(&empty, EditingCommand::Clear).expect("empty clear succeeds");
+        assert_eq!(affected, None);
+        assert!(!after_noop.can_undo());
+        assert!(!after_noop.can_redo());
+
+        let populated = object_session(
+            r#"{ "next_id": 2, "shapes": [{ "kind": "box", "id": 1, "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 }, "stroke": "light" }] }"#,
+        );
+        let (moved, _) = perform_command(
+            &populated,
+            EditingCommand::Move {
+                id: id(1),
+                by: delta(2, 0),
+            },
+        )
+        .expect("move succeeds");
+        let (undone, _) = undo_session(&moved);
+        assert!(undone.can_redo());
+
+        let (cleared, affected) =
+            perform_command(&undone, EditingCommand::Clear).expect("clear succeeds");
+        assert_eq!(affected, Some(Affected::Whole));
+        assert!(!cleared.can_redo());
+        assert!(cleared.can_undo());
+    }
+
+    /// Rules 2–7 of #478: the boundary table starting with box 1 under `next_id: 1`.
+    #[test]
+    fn clear_add_walk_table_answers_exact_scopes_and_counters() {
+        let initial = r#"{
+            "next_id": 1,
+            "shapes": [
+                { "kind": "box", "id": 1, "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 }, "stroke": "light" }
+            ]
+        }"#;
+        let line = DiagramShape::Line {
+            at: Pos { x: 0, y: 0 },
+            len: 5,
+            orientation: monospace_core::Orientation::Vertical,
+            stroke: light(),
+        };
+
+        let s0 = object_session(initial);
+        let (s1, a1) = perform_command(&s0, EditingCommand::Clear).expect("clear");
+        assert_eq!(a1, Some(Affected::Whole));
+        assert_eq!(s1.diagram().shape_count(), 0);
+        assert_eq!(s1.diagram().next_id().get(), 1);
+
+        let (s2, added_id) = add_shape(&s1, line);
+        assert_eq!(added_id, id(1));
+        assert_eq!(s2.diagram().next_id().get(), 2);
+
+        let (s3, a3) = undo_session(&s2);
+        assert_eq!(a3, Some(Affected::One(id(1))));
+        assert_eq!(s3.diagram().shape_count(), 0);
+        assert_eq!(s3.diagram().next_id().get(), 1);
+
+        let (s4, a4) = perform_command(&s3, EditingCommand::Clear).expect("no-op clear");
+        assert_eq!(a4, None);
+        assert!(s4.can_undo());
+        assert!(s4.can_redo());
+
+        let (s5, a5) = undo_session(&s4);
+        assert_eq!(a5, Some(Affected::Whole));
+        assert_eq!(s5.diagram().shape_count(), 1);
+        assert_eq!(s5.diagram().next_id().get(), 1);
+
+        let (s6, a6) = super::redo_session(&s5);
+        assert_eq!(a6, Some(Affected::Whole));
+        assert_eq!(s6.diagram().shape_count(), 0);
+        assert_eq!(s6.diagram().next_id().get(), 1);
+
+        let (s7, a7) = super::redo_session(&s6);
+        assert_eq!(a7, Some(Affected::One(id(1))));
+        assert_eq!(s7.diagram().shape_count(), 1);
+        assert_eq!(s7.diagram().next_id().get(), 2);
     }
 }
