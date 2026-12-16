@@ -2789,3 +2789,307 @@ fn affected_scope_distinguishes_one_from_whole_and_boundaries() {
     assert_eq!(cleared.affected_by_redo(), None);
     assert_eq!(cleared.undo().undo().affected_by_undo(), None);
 }
+
+fn import_snapshot(diagram: &Diagram) -> (NonZeroU16, Vec<(ShapeId, Shape)>) {
+    snapshot(diagram)
+}
+
+fn titled_box(at: Pos, width: u16, label: &str) -> Shape {
+    Shape::Box {
+        at,
+        size: Size { width, height: 3 },
+        stroke: Stroke::from("light"),
+        fill: None,
+        text: Some(Text::new(label).expect("valid label")),
+    }
+}
+
+fn ref_connector(from_id: ShapeId, to_id: ShapeId) -> Shape {
+    Shape::Connector {
+        from: Endpoint {
+            at: EndpointAt::Reference(Reference::new(from_id, Anchor::Right, Delta::ZERO, 0)),
+            terminal: Terminal::Arm,
+        },
+        to: Endpoint {
+            at: EndpointAt::Reference(Reference::new(to_id, Anchor::Left, Delta::ZERO, 0)),
+            terminal: Terminal::Arm,
+        },
+        stroke: Stroke::from("light"),
+    }
+}
+
+fn hanging_to_point(from_id: ShapeId, x: i16, y: i16) -> Shape {
+    Shape::Connector {
+        from: Endpoint {
+            at: EndpointAt::Reference(Reference::new(from_id, Anchor::Right, Delta::ZERO, 0)),
+            terminal: Terminal::Arm,
+        },
+        to: Endpoint {
+            at: EndpointAt::Absolute {
+                at: Pos { x, y },
+                leaving: Direction::Right,
+            },
+            terminal: Terminal::Arm,
+        },
+        stroke: Stroke::from("light"),
+    }
+}
+
+/// Rules 1, 2, 3, 4, 7 and 8 of #473: the main spec example with Client (1), Server (2),
+/// broken connector (2 -> 7), Database (1), Cache (3), and connector (4: 1 -> 3).
+#[test]
+fn import_merges_retained_figures_renames_references_and_undoes_as_one_step() {
+    let client = titled_box(ORIGIN, 8, "Client");
+    let server = titled_box(Pos { x: 10, y: 0 }, 8, "Server");
+    let destination = Diagram::new().add(client.clone()).0.add(server.clone()).0;
+    let before = import_snapshot(&destination);
+    let before_count = destination.shape_count();
+
+    let database = titled_box(ORIGIN, 9, "Database");
+    let cache = titled_box(Pos { x: 12, y: 0 }, 7, "Cache");
+    let source = Diagram::numbered_from(NonZeroU16::new(9).expect("nonzero"))
+        .add_under(id(1), database.clone())
+        .add_under(id(2), hanging_to_point(id(7), 20, 1))
+        .add_under(id(3), cache.clone())
+        .add_under(id(4), ref_connector(id(1), id(3)));
+
+    let session = Session::new(destination);
+    let imported = session.perform(Command::Import { diagram: source });
+
+    assert_eq!(imported.affected_by_undo(), Some(Affected::Whole));
+    assert_eq!(imported.affected_by_redo(), None);
+    assert_eq!(
+        imported.diagram().next_id(),
+        NonZeroU16::new(6).expect("nonzero")
+    );
+
+    let after_shapes: Vec<(ShapeId, Shape)> = imported
+        .diagram()
+        .shapes()
+        .map(|(shape_id, shape)| (shape_id, shape.clone()))
+        .collect();
+    assert_eq!(
+        after_shapes,
+        vec![
+            (id(1), client),
+            (id(2), server),
+            (id(3), database),
+            (id(4), cache),
+            (id(5), ref_connector(id(3), id(4))),
+        ]
+    );
+
+    // D4: pairing retained source ids [1, 3, 4] with appended tail yields 1->3, 3->4, 4->5.
+    let appended_ids: Vec<ShapeId> = after_shapes[before_count..]
+        .iter()
+        .map(|(shape_id, _)| *shape_id)
+        .collect();
+    assert_eq!(appended_ids, vec![id(3), id(4), id(5)]);
+
+    let after = import_snapshot(imported.diagram());
+    let undone = imported.undo();
+    assert_eq!(undone.affected_by_undo(), None);
+    assert_eq!(undone.affected_by_redo(), Some(Affected::Whole));
+    assert_eq!(import_snapshot(undone.diagram()), before);
+
+    let redone = undone.redo();
+    assert_eq!(redone.affected_by_undo(), Some(Affected::Whole));
+    assert_eq!(import_snapshot(redone.diagram()), after);
+}
+
+/// Rules 3 and 5 of #473: transitive missing-target chains drop out even when the missing id
+/// exists in the destination, whereas mutual connector cycles survive with renamed references.
+#[test]
+fn import_drops_transitive_missing_chains_but_keeps_mutual_connector_cycles() {
+    let destination = Diagram::new().add_under(id(7), small_box(ORIGIN));
+    let session = Session::new(destination);
+    let before = import_snapshot(session.diagram());
+
+    // [connector 8 -> 9, connector 9 -> 7], with 7 absent from source (though present in dest).
+    let broken_chain = Diagram::new()
+        .add_under(id(8), hanging_to_point(id(9), 10, 1))
+        .add_under(id(9), hanging_to_point(id(7), 12, 1));
+    let after_broken = session.perform(Command::Import {
+        diagram: broken_chain,
+    });
+    assert!(!after_broken.can_undo());
+    assert_eq!(import_snapshot(after_broken.diagram()), before);
+
+    // [connector 8 -> 9, connector 9 -> 8]: mutual cycle survives with renamed ids 1 and 2.
+    let cycle = Diagram::new()
+        .add_under(id(8), hanging_to_point(id(9), 10, 1))
+        .add_under(id(9), hanging_to_point(id(8), 12, 1));
+    let after_cycle = session.perform(Command::Import { diagram: cycle });
+    assert_eq!(after_cycle.affected_by_undo(), Some(Affected::Whole));
+    let shapes: Vec<(ShapeId, Shape)> = after_cycle
+        .diagram()
+        .shapes()
+        .map(|(shape_id, shape)| (shape_id, shape.clone()))
+        .collect();
+    assert_eq!(
+        shapes,
+        vec![
+            (id(7), small_box(ORIGIN)),
+            (id(1), hanging_to_point(id(2), 10, 1)),
+            (id(2), hanging_to_point(id(1), 12, 1)),
+        ]
+    );
+}
+
+/// Rules 1, 4 and 7 of #473: importing a single box assigns it `next_id`, resolving a pre-existing
+/// destination connector naming that missing id, records `Whole`, and undo makes it unresolved
+/// again.
+#[test]
+fn import_can_resolve_existing_destination_reference_until_undone() {
+    let dest = Diagram::numbered_from(NonZeroU16::new(2).expect("nonzero"))
+        .add_under(id(1), hanging_to_point(id(2), 9, 1));
+    let window = Size {
+        width: 12,
+        height: 4,
+    };
+    let before_pic = picture_in(&dest, window);
+
+    let source = Diagram::new().add_under(id(9), small_box(ORIGIN));
+    let imported = Session::new(dest).perform(Command::Import { diagram: source });
+
+    assert_eq!(imported.affected_by_undo(), Some(Affected::Whole));
+    assert!(imported.diagram().get(id(2)).is_some());
+    assert_ne!(picture_in(imported.diagram(), window), before_pic);
+
+    let undone = imported.undo();
+    assert_eq!(undone.affected_by_redo(), Some(Affected::Whole));
+    assert!(undone.diagram().get(id(2)).is_none());
+    assert_eq!(picture_in(undone.diagram(), window), before_pic);
+}
+
+/// Rules 1, 2 and 8 of #473: forward references in source drawing order, an occupied destination
+/// counter stepping over taken ordinals, and repeated source ids keeping first place / last content.
+#[test]
+fn import_handles_forward_references_occupied_counter_and_repeated_source_ids() {
+    // Destination has id 2 already taken while next_id stands at 2 -> fresh ids step over 2.
+    let destination = Diagram::numbered_from(NonZeroU16::new(2).expect("nonzero"))
+        .add_under(id(2), small_box(Pos { x: 20, y: 0 }));
+
+    // Source: connector 10 placed BEFORE its target box 20; id 10 initially broken (names 99)
+    // then replaced via repeated add_under with a valid forward reference to 20.
+    let target_box = small_box(Pos { x: 10, y: 0 });
+    let source = Diagram::new()
+        .add_under(id(10), hanging_to_point(id(99), 5, 1))
+        .add_under(id(20), target_box.clone())
+        .add_under(id(10), hanging_to_point(id(20), 5, 1));
+
+    let imported = Session::new(destination).perform(Command::Import { diagram: source });
+    let shapes: Vec<(ShapeId, Shape)> = imported
+        .diagram()
+        .shapes()
+        .map(|(shape_id, shape)| (shape_id, shape.clone()))
+        .collect();
+    assert_eq!(
+        shapes,
+        vec![
+            (id(2), small_box(Pos { x: 20, y: 0 })),
+            (id(3), hanging_to_point(id(4), 5, 1)),
+            (id(4), target_box),
+        ]
+    );
+    assert_eq!(
+        imported.diagram().next_id(),
+        NonZeroU16::new(5).expect("nonzero")
+    );
+}
+
+/// Rules 4, 5, 6 and 7 of #473: clear followed by import walks cleanly in both directions;
+/// empty / all-omitted imports preserve redo; changing import from behind the end discards redo.
+#[test]
+fn import_history_with_clear_noop_and_redo_discard() {
+    let original = one_box(ORIGIN);
+    let original_snap = import_snapshot(&original);
+    let imported_box = small_box(Pos { x: 6, y: 0 });
+    let source = Diagram::new().add(imported_box.clone()).0;
+
+    let cleared = Session::new(original).perform(Command::Clear);
+    let after_import = cleared.perform(Command::Import {
+        diagram: source.clone(),
+    });
+    let imported_snap = import_snapshot(after_import.diagram());
+
+    // First undo leaves empty canvas; second restores original.
+    let back_to_empty = after_import.undo();
+    assert_eq!(back_to_empty.diagram().shape_count(), 0);
+    assert_eq!(back_to_empty.affected_by_undo(), Some(Affected::Whole));
+    assert_eq!(back_to_empty.affected_by_redo(), Some(Affected::Whole));
+
+    // Empty and all-omitted imports with redo available record nothing and keep redo intact.
+    let after_empty = back_to_empty.perform(Command::Import {
+        diagram: Diagram::new(),
+    });
+    assert!(after_empty.can_redo());
+    assert_eq!(after_empty.affected_by_redo(), Some(Affected::Whole));
+
+    let only_broken = Diagram::new().add_under(id(1), hanging_to_point(id(7), 9, 1));
+    let after_omitted = after_empty.perform(Command::Import {
+        diagram: only_broken,
+    });
+    assert!(after_omitted.can_redo());
+    assert_eq!(
+        import_snapshot(after_omitted.redo().diagram()),
+        imported_snap
+    );
+
+    // Second undo reaches original; two redos return to post-import.
+    let back_to_original = back_to_empty.undo();
+    assert_eq!(import_snapshot(back_to_original.diagram()), original_snap);
+    assert_eq!(
+        import_snapshot(back_to_original.redo().redo().diagram()),
+        imported_snap
+    );
+
+    // Changing import from behind the end discards redo.
+    let replacement = back_to_original.perform(Command::Import { diagram: source });
+    assert!(!replacement.can_redo());
+    assert_eq!(replacement.affected_by_undo(), Some(Affected::Whole));
+    assert_eq!(replacement.diagram().shape_count(), 2);
+}
+
+/// Rule 9 of #473: only retained figures consume ordinals; issuing `u16::MAX` saturates there;
+/// exhausting ordinals mid-import panics without corrupting the caller's original session.
+#[test]
+fn import_at_u16_max_issues_ceiling_and_mid_import_panic_preserves_session() {
+    let max_nz = NonZeroU16::new(u16::MAX).expect("nonzero");
+    let destination = Diagram::numbered_from(max_nz);
+
+    // Source has one omitted broken connector and one retained box: only the retained box
+    // consumes `u16::MAX`.
+    let one_survivor = Diagram::new()
+        .add_under(id(1), hanging_to_point(id(99), 5, 1))
+        .add_under(id(2), small_box(ORIGIN));
+    let imported = Session::new(destination.clone()).perform(Command::Import {
+        diagram: one_survivor,
+    });
+    assert_eq!(imported.diagram().shape_count(), 1);
+    assert!(imported.diagram().get(id(u16::MAX)).is_some());
+    assert_eq!(imported.diagram().next_id(), max_nz);
+
+    // Two retained figures when only `u16::MAX` is left panics mid-import; the caller's
+    // original session remains completely intact.
+    let session = Session::new(destination);
+    let before = import_snapshot(session.diagram());
+    let two_survivors = Diagram::new()
+        .add(small_box(ORIGIN))
+        .0
+        .add(small_box(Pos { x: 6, y: 0 }))
+        .0;
+
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = session.perform(Command::Import {
+            diagram: two_survivors,
+        });
+    }));
+    assert!(
+        panicked.is_err(),
+        "exhausting ordinals mid-import must panic"
+    );
+    assert!(!session.can_undo());
+    assert!(!session.can_redo());
+    assert_eq!(import_snapshot(session.diagram()), before);
+}
