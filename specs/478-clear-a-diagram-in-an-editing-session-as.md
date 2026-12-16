@@ -7,18 +7,10 @@ date: 2026-12-16
 
 ## Why now
 
-The web app built on this session (andresmoschini/monospace-studio#15) needs a Clear button and a
-generation flow that writes into the live canvas: both start by emptying the diagram the session
-already holds, and both depend on this landing together with #473. Today the only ways to that empty
-diagram are opening a fresh session, which throws the history away, or removing figures one by one,
-which records one step per figure and cannot be given back in a single undo.
-
-What is already settled by #478 and the models: this is a `Command` carried out through
-`Session::perform` like every other command, it records exactly one step however many figures it
-removes, and clearing an already empty diagram records none (the no-change rule of #285). The
-counter question is settled in D2 and the scope distinction in D3: today every command touches
-either one figure or every figure, and a clear is the first of the second kind. The recorded scope
-is also #473's question, settled in D3 and D4 below so the import inherits it.
+The web app (andresmoschini/monospace-studio#15) needs to empty the live canvas and restore it in
+one undo. Opening a fresh session throws away the history; removing figures one by one records a
+step per figure. The Clear button needs this command alone. Generation follows it with an import
+(issue #473), a separate step that inherits the recorded scope and WASM answers defined here.
 
 ## Scope
 
@@ -28,8 +20,7 @@ is also #473's question, settled in D3 and D4 below so the import inherits it.
 - `Command::Clear` in `monospace-editing`, carried out through `Session::perform` and becoming that
   operation; one recorded step on a diagram that held figures, none on one that was already empty.
 - A generalized `affected` on `Step` and on `Session::affected_by_undo` / `affected_by_redo`,
-  recording the scope of what the command touched — one figure, or every figure — rather than always
-  naming one identity (D3).
+  distinguishing a command with one target from a whole-diagram command (D3).
 - The WASM `MonospaceSession` command union gaining `{ kind: "clear" }`, and its `perform` / `undo`
   / `redo` answers adopting the spelling D4 settles.
 - The TUI walk adapting to the generalized `affected` signature (D5). No Clear entry point is added
@@ -44,8 +35,7 @@ is also #473's question, settled in D3 and D4 below so the import inherits it.
 - A menu entry or keybinding for Clear in the TUI. It is a later caller, as with #473.
 - A new `Session` method beside `perform`, or a caller loop of `Remove` commands recording one step
   per figure.
-- Rescuing the `u16` identity ceiling. `clear` preserves the counter, so the existing refusal when
-  no ordinal is left stands unchanged.
+- Changing `add` at the `u16` ceiling or reserving identities across history snapshots.
 - Any change to the description format. An empty diagram with a preserved counter is already
   representable, and reopening it is already defined.
 
@@ -67,92 +57,59 @@ conversation that opened this branch (2026-12-16).
 
 **D2 — `clear` preserves `next_id`; it does not reset the numbering to 1.**
 
-**Answer:** the counter stands where it was. A cleared diagram serializes with the `next_id` it held
-(`{"next_id": N, "shapes": []}`), and the next figure added takes the first ordinal at or after `N`.
-**Why not** reset to 1, as opening a new diagram would: the identities a clear removes are still
-named by the steps behind it in the same history, so reissuing them to new figures makes one ordinal
-name two different figures within one session's walk — the sequence _clear, add, undo, undo_ would
-restore the old figures under the same identities the post-clear figure held. That is the reuse
-_Identity_ in [`docs/diagram-model.md`](../docs/diagram-model.md) rules out when it states that the
-identity `add` gives is one the diagram has not handed out before, and it is the reason `remove`
-does not touch the counter. Fresh numbering stays available the explicit way: open a new session,
-which is a new history rather than a step in this one. **Answered by** the maintainer, in the
-conversation that opened this branch (2026-12-16).
+**Answer:** preserve the exact counter, as `remove` does. With no occupied identities left, the next
+`add` issues that number. Uniqueness is within a diagram, not across snapshots: `add_under` can
+place a figure at the counter without advancing it, and the counter saturates at `u16::MAX`. Undo
+and redo restore snapshots, so even a reused ordinal identifies only one figure in each state. **Why
+not** reset to 1: that would restart ordinary numbering in the middle of an editing session. **Why
+not** advance past the largest removed identity: an explicitly numbered figure would consume free
+ordinals below it, and there is no successor to `u16::MAX`. Neither alternative preserves the
+numbering the caller supplied. **Answered by** the maintainer when opening and reviewing this branch
+(2026-12-16).
 
-**D3 — what a step records as affected, distinguishing one figure from every figure.**
+**D3 — a step records the command's scope, not a count of changed figures.**
 
-**Answer:** a step records an `Affected`: `One(ShapeId)` when its command touched one figure, or
-`Whole` when it touched every figure of the diagram it operated on. `Session::affected_by_undo` and
-`affected_by_redo` answer that recorded scope under the existing outer "no step" answer, so undo and
-redo name the same scope for the step crossed. `Affected` derives `Clone`, `Copy`, `Debug`,
-`PartialEq` and `Eq`: with no collection scope today, a step stores a scope, never a list.
-
-Today every command touches either one figure or every figure, so no array is recorded yet. A clear
-touches every figure the diagram held, and an import touches every figure of the diagram it is
-handed. Neither needs its affected answer to enumerate identities — the caller that cleared already
-held the diagram, and the caller that imported is handed the assigned identities by the import's own
-answer in #473, which is a different question from what a walk over the history selects. A future
-command naming a subset — deleting five selected figures together, when such a command exists — will
-extend the recorded scope then; designing that extension is later work (see _Open questions_), and
-nothing here forecloses it. **Why not** keep recording one `ShapeId` and answer the first or last
-figure a clear touched: the answer would pretend the step touched one figure, and on a redo of a
-clear that figure is named only to be absent. **Why not** enumerate every figure a clear touched: it
-records, at walk time, a list the clear's caller already had and that the walk itself must not
-select from (D5). **Why not** record nothing for a whole-diagram step: "no step" and "a step that
-touched everything" become the same answer, and the WASM surface could not tell a successful clear
-from a no-op (D4). This decision is also #473's: an import's scope is every figure of its source
-diagram exactly as a clear's is every figure of the current one, so the spelling settled here is the
-one the import inherits, without deciding it again there. **Answered by** the maintainer, in the
-conversation that opened this branch (2026-12-16).
+**Answer:** `Affected::One(ShapeId)` names the command's single target. `Affected::Whole` marks a
+whole-diagram command, even a clear of one figure or an import retaining just one. Removing a box
+still names only the box, even if removal freezes several connector ends. The two history queries
+answer the recorded scope of the step about to be crossed, or `None` at the corresponding boundary.
+**Why not** pick the first or last figure: neither is the target of a clear. **Why not** enumerate
+identities: a clear's caller can read them before the command; an import's caller can derive the
+assigned identities from the appended figures (issue #473, D4). Neither walk needs a list (D5).
+**Why not** record nothing: the caller could not distinguish a whole-diagram step from the end of
+the history. **Answered by** the maintainer, in the conversation that opened this branch
+(2026-12-16).
 
 **D4 — what the WASM `perform`, `undo` and `redo` answer for each affected scope.**
 
-**Answer:** `perform`, `undo` and `redo` answer `number | "whole" | null`: the id for the one-figure
-scope, the string `"whole"` for the every-figure scope, and `null` only when no step was recorded.
-`index.d.ts` spells the three answers exactly so.
+**Answer:** `perform`, `undo` and `redo` answer `number | "whole" | null`: the id for `One`,
+`"whole"` for `Whole`, and `null` when the call recorded or crossed no step. Widen both the types
+and the contract in `index.d.ts`: callers expecting only `number | null` must now handle the string.
+`add` still returns the assigned number. **Why not** answer `null` for clear: the studio needs to
+distinguish success from a no-op. **Why not** return an array: the recorded scope carries no list
+(D3), and the restored diagram already supplies the identities on undo. **Answered by** the
+maintainer, in the conversation that opened this branch (2026-12-16).
 
-Today each answers the single affected figure's id or `null` when nothing was recorded, and
-`index.d.ts` spells that `number | null`; the one-figure answer is unchanged, and the every-figure
-answer is a distinct value that is neither `null` nor an enumeration — the `"whole"` spelling has
-precedent in the facade's string spellings. **Why not** answer a clear with `null` like a no-op: the
-facade's own contract is that `null` means nothing was recorded, and the studio's Clear button reads
-the answer to know the clear landed. **Why not** answer every figure's id: for the scope reasons in
-D3, and because on undo the ids are readable from the restored diagram itself. `add`, the
-convenience method beside `perform`, is not in question: it hands back the one identity it assigns,
-as it does today. **Answered by** the maintainer, in the conversation that opened this branch
-(2026-12-16).
+**D5 — what a TUI history walk does with a whole-diagram step.**
 
-**D5 — what a TUI history walk does with an every-figure step.**
-
-**Answer:** postponed, with a provisional rule for this change: a walk crossing an every-figure step
-clears the selection and drops any active sub-mode, exactly as a walk does today when the figure it
-touched is gone. A walk has never produced a multi-figure selection: it collapses to the one figure
-its step touched, or to none (#299, #378), and a step whose scope is every figure has no one figure
-to collapse to. The definitive behavior for such a step is deferred until a caller first produces
-one in the TUI — a Clear or Import entry point — because no every-figure step is reachable there
-today. **Why not** decide that behavior now by selecting every figure the resulting diagram holds:
-that would make undoing a clear restore the drawing with all of it selected, a selection no walk has
-ever produced, and it would have to be designed as its own behavior rather than grown into by a
-signature change. **Why not** select the first figure: arbitrary, and no other walk answer picks a
-member. The one/every distinction is recorded now (D3) precisely so that the deferred walk can be
-designed later without redesigning what a step records; what is postponed is the selection behavior,
-not the recording. **Answered by** the maintainer, in the conversation that opened this branch
-(2026-12-16).
+**Answer:** crossing a `Whole` step clears the selection and drops any active sub-mode. This rule is
+provisional until the TUI gains a Clear or Import entry point. **Why not** select everything: a walk
+currently selects one figure or none (issues #299 and #378), and an import would also select
+unrelated figures already in the destination. **Why not** select the first figure: nothing in the
+command distinguishes it. **Answered by** the maintainer, in the conversation that opened this
+branch (2026-12-16).
 
 ## Model slice
 
-- [`docs/diagram-model.md`](../docs/diagram-model.md) §9 _Changing a diagram_: the seven changes
-  become eight, with `clear` added to the table and a paragraph stating that it empties shapes and
-  order and does not touch the counter. §3 _Identity_ needs no new sentence: the rule that `add`
-  never hands out an ordinal before already decides D2, and §9 now cites it for `clear` as `remove`
-  does. §10 _Properties worth testing_ gains the clear-then-add case of rule 6 below.
-- [`docs/editing-model.md`](../docs/editing-model.md): §1 and §2 stop counting seven operations and
-  gain the `Clear` row in the initial-set table with its no-op rule; §5 _Steps_ rewords the affected
-  figure as the figures the command touched (per D3) and keeps "recorded, not derived"; §9
-  _Properties_ updates the affected and seven-operations entries to include `clear`.
-- [`docs/application-model.md`](../docs/application-model.md) §3 _The state_ and §4 _The action
-  model_: the walk sentences ("selects the figure its step touched", collapsing to one member) gain
-  the every-figure case of D5 — the selection clears — with sub-mode dropping unchanged.
+- [`docs/diagram-model.md`](../docs/diagram-model.md) §§3 and 9: qualify the claim that `add` never
+  reissues an ordinal. The existing counter stops at `u16::MAX`; `add` refuses only when every
+  ordinal from the counter up is occupied. Add `clear` as the eighth operation, alongside `add` as
+  an operation taking no target identity. §10 gains the counter cases in rules 5, 6 and 10.
+- [`docs/editing-model.md`](../docs/editing-model.md): update the seven-operation references in the
+  introduction and §§1, 2, 4, 6 and 9. Add `Clear` and its no-op rule to §2; §§5 and 9 record the
+  scope and the distinction between `Whole` and a missing step.
+- [`docs/application-model.md`](../docs/application-model.md) §§3, 4 and 7: extend the selection
+  rule and its properties to cover walking a `Whole` step (D5).
 - No change to [`docs/model.md`](../docs/model.md): nothing here reaches the buffer or a figure's
   drawing.
 
@@ -197,42 +154,39 @@ export class MonospaceSession {
 }
 ```
 
-A successful clear answers `"whole"`, not with the figure identities it removed and not with `null`;
-clearing an empty diagram records no step and answers `null`, as every no-op does today (#285).
-
 ## Behavior
 
 1. `Diagram::clear` empties the shapes and the order and preserves `next_id`: clearing a diagram
    holding figures under `next_id` `N` hands back an empty diagram whose `next_id()` is `N`, and
-   clearing an empty diagram hands back a diagram equal to it, counter included.
-2. `Command::Clear` through `Session::perform` records exactly one step: one undo restores the
-   diagram whole — same figures, same drawing order, connectors still hanging from the figures they
-   hung from, because the step before holds that diagram, not a reconstruction — and one redo
-   empties it again.
+   clearing an empty diagram preserves its counter too. The input diagram is unchanged.
+2. On a nonempty diagram `Session::perform(Command::Clear)` records exactly one step. One undo
+   restores the same figures, identities, drawing order, references and counter. One redo empties it
+   again. WASM answers `"whole"` for all three calls, even for a diagram holding just one figure.
 3. Clearing an already empty diagram changes nothing: no step is recorded, what was ahead of the
-   position stays ahead (#285), and the WASM `perform` answers `null`.
+   position stays ahead (#285), and the WASM `perform` answers `null` even when the step immediately
+   behind the position was itself a clear.
 4. A clear that removes figures, carried out from behind the end of the history, discards what was
    ahead, as every changing command does.
-5. The first figure added after a clear continues the numbering: on a diagram cleared at `next_id`
-   `N`, `add` issues `N` (stepping over taken ordinals as it always does), never 1.
-6. Identities never repeat across a clear within one history: clear, add, undo the add, undo the
-   clear — the restored figures hold their pre-clear identities, the post-clear figure held a later
-   one, and redoing both steps brings each back under its own. No state in the walk holds two
-   figures under one identity, and no identity names two different figures in the walk.
-7. The affected answer of a step records its scope — one figure, or every figure — recorded when the
-   step was made (per D3 for the spelling). The every-figure scope names no identities. Asking
-   before undo and before redo names the same scope for the step being crossed.
-8. A TUI walk crossing an every-figure step clears the selection and drops any active sub-mode (D5).
+5. After clearing at `next_id` `N`, the first `add` issues `N`, even if `N` was 1 or was occupied by
+   a caller-supplied figure before the clear.
+6. In the sequence clear, add, undo, undo, redo, redo, each walk restores the exact snapshot on that
+   side of the step. If the old and new figures share an ordinal, they never coexist and neither
+   replaces the other in a stored snapshot.
+7. Both queries answer `Some(Affected::Whole)` for clear, `Some(Affected::One(id))` for existing
+   single-target commands (including both `Command::Add` and `Session::add`), and `None` if there is
+   no step in the requested direction. WASM maps these to `"whole"`, the number and `null`,
+   respectively. Undo and redo report the same scope for the same step.
+8. A TUI walk crossing `Whole` clears selection. Crossing `One(id)` selects that figure if present
+   and nothing otherwise. Both end any active sub-mode and preserve the view. A walk with no step
+   leaves selection and sub-mode alone.
 9. The description of a cleared diagram is `{"next_id": N, "shapes": []}` with the preserved `N`;
    opening it reproduces an empty diagram that continues the numbering where the cleared one stood.
-10. Nothing else changes: the diagram operations keep their silence for missing figures, `add` keeps
-    refusing by panic when no ordinal is left, and `clear` at `next_id` `u16::MAX` neither wraps nor
-    resets.
+10. Clearing at `u16::MAX` leaves that counter in place. The first `add` can issue `u16::MAX` and
+    leaves the counter there. Another `add` while it is occupied panics, as it does today.
 
 ## Examples
 
-_None of this has been observed: it is what the acceptance list checks, not the record of a run, and
-the WASM answers await D4._
+_These are expected results, not the record of a run._
 
 Clearing a diagram whose connector hangs from its box. Before, with the connector attached to Box
 1's right side:
@@ -272,30 +226,46 @@ After `perform({ kind: "clear" })`, the description is the empty one with the co
 { "next_id": 3, "shapes": [] }
 ```
 
-One undo gives back the first description byte for byte — the connector still hung from Box 1, not
-frozen at its resolved point, because no removal ever ran over it. One redo empties again.
+Save `serialize()` before clearing. The clear, undo and redo each answer `"whole"`. Immediately
+after undo, `serialize()` matches the saved text byte for byte, including the reference to Box 1.
+Compare canonical output with canonical output: the input above omits the default `offset`.
 
 Clearing the empty diagram records nothing: `perform({ kind: "clear" })` on the second description
 above answers `null`, `canUndo()` is unchanged by it, and a step that was ahead of the position can
 still be redone.
 
-The numbering continues. Into the cleared diagram, adding a box is issued id `3`, not `1`. Undoing
-that add and then the clear restores Box 1 and Connector 2; redoing both brings the new box back as
-id `3`. At no point in the walk does id `3` name the connector, nor id `1` the new box.
+Adding a box to that cleared diagram gives it id `3`. Here is the boundary case instead: open a
+diagram with a single box explicitly placed under id `1` and `next_id: 1`.
+
+| Call             | WASM answer | Diagram afterwards | `next_id` |
+| ---------------- | ----------- | ------------------ | --------- |
+| `perform(clear)` | `"whole"`   | empty              | 1         |
+| `add(line)`      | `1`         | line 1             | 2         |
+| `undo()`         | `1`         | empty              | 1         |
+| `perform(clear)` | `null`      | empty              | 1         |
+| `undo()`         | `"whole"`   | box 1              | 1         |
+| `redo()`         | `"whole"`   | empty              | 1         |
+| `redo()`         | `1`         | line 1             | 2         |
 
 ## What proves it
 
-None yet. The tests do not exist; the building stage names the test that holds each rule in
-`## Behavior`, and a rule with no test named against it is unfinished.
+Planned checks; the building stage supplies the test names and results.
+
+- Diagram tests (1, 5, 10): inspect both input and result for empty and populated diagrams, a
+  caller-supplied identity at the counter and an occupied `u16::MAX` freed by clear.
+- Editing tests (2–7): walk the examples in both directions, compare ordered figures and counters,
+  and query the scope before each walk and at both boundaries. Exercise both ways to add and a
+  removal that freezes a reference. Undo a changing edit on a nonempty diagram, clear, and verify
+  the discarded edit cannot be redone.
+- TUI tests (8): supply a session with a clear in its history. Walk both ways, including redo with a
+  selection and active sub-mode. Contrast `One` and a walk at a boundary.
+- WASM tests and `crates/monospace-wasm/example.ts` (2–7, 9): check the table's exact answers,
+  `canUndo()` and `canRedo()` across a no-op, canonical restoration, and numbering after reopening
+  the cleared description.
 
 ## Open questions
 
-- How #473's spec cites this one's D3/D4 as settled practice: settled here, cited there, so the
-  import does not re-litigate the affected spelling. The import's own answer — the assigned
-  identities it hands back — remains #473's to decide and is not this scope.
-- The deferred walk of D5, and a `Several` scope: when a TUI entry point first produces an
-  every-figure step — a Clear or Import menu entry — whether crossing it should restore a
-  multi-figure selection; and when a command first names several figures at once (for example
-  deleting a selected subset together), extending the recorded scope with their identities and
-  designing its walk. Neither exists today, so no array is recorded now. D3 records the one/every
-  distinction; D5's provisional clear-the-selection rule holds until those designs exist.
+- When the TUI first offers Clear or Import, should a walk restore a multi-figure selection? D5
+  applies until then.
+- When a command first targets a subset, how should the step record those identities and what should
+  a walk select?
