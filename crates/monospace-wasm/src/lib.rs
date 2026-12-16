@@ -344,6 +344,30 @@ where
     deserializer.deserialize_any(DisplacementVisitor)
 }
 
+/// An import's `diagram` must be a plain description object, not text or a
+/// sequence. The derived struct deserializer also accepts sequences, so only
+/// forward maps to it.
+fn import_diagram<'de, D>(deserializer: D) -> Result<Description, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct ImportDiagramVisitor;
+
+    impl<'de> Visitor<'de> for ImportDiagramVisitor {
+        type Value = Description;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a plain description object for `diagram`")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+            Description::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+
+    deserializer.deserialize_any(ImportDiagramVisitor)
+}
+
 /// What an endpoint's `at` is, tagged by `kind`: a point, or a reference to a side of
 /// another figure. The tag is the rule: a file cannot say both, cannot say neither,
 /// and cannot say one by mistake.
@@ -664,6 +688,7 @@ enum CommandInput {
     },
     Clear,
     Import {
+        #[serde(deserialize_with = "import_diagram")]
         diagram: Description,
     },
 }
@@ -1101,6 +1126,15 @@ impl MonospaceSession {
     /// Throws when the command is malformed, carrying the deserialization message, and
     /// leaves the session and its history exactly as they were.
     pub fn perform(&mut self, command: JsValue) -> Result<JsValue, JsValue> {
+        if command.is_object()
+            && !command.is_array()
+            && get_property(&command, "kind")?.as_string().as_deref() == Some("import")
+        {
+            let diagram = get_property(&command, "diagram")?;
+            if !is_plain_object(&diagram)? {
+                return Err(thrown("`diagram` must be a plain description object"));
+            }
+        }
         let command: CommandInput =
             serde_wasm_bindgen::from_value(command).map_err(|error| thrown(&error.to_string()))?;
         let (session, affected) =
