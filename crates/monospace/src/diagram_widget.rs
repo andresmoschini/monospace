@@ -1116,7 +1116,7 @@ mod tests {
         );
         assert!(matches!(
             answer,
-            Reply::Act(Action::Command(Command::InvertTerminals { id }))
+            Reply::Act(Action::Command(Command::InvertTerminals { id: got })) if got == id
         ));
 
         // Pressing i when a box is selected is ignored.
@@ -1152,7 +1152,7 @@ mod tests {
         );
         assert!(matches!(
             answer,
-            Reply::Act(Action::Command(Command::RotateLine { id }))
+            Reply::Act(Action::Command(Command::RotateLine { id: got })) if got == id
         ));
 
         // Pressing r when a box is selected is ignored.
@@ -1264,21 +1264,21 @@ mod tests {
         assert!(matches!(
             handle(&right_arrow, &mut state, Focus::Region),
             Reply::Act(Action::Command(Command::MoveEndpoint {
-                id,
+                id: got,
                 end: End::From,
                 by: Delta { dx: 1, dy: 0 },
                 out: 0,
-            }))
+            })) if got == id
         ));
         let up_arrow = key(KeyCode::Up);
         assert!(matches!(
             handle(&up_arrow, &mut state, Focus::Region),
             Reply::Act(Action::Command(Command::MoveEndpoint {
-                id,
+                id: got,
                 end: End::From,
                 by: Delta { dx: 0, dy: -1 },
                 out: 0,
-            }))
+            })) if got == id
         ));
 
         // Adjust out on attached endpoint: '+' and '-'
@@ -1286,21 +1286,21 @@ mod tests {
         assert!(matches!(
             handle(&key_plus, &mut state, Focus::Region),
             Reply::Act(Action::Command(Command::MoveEndpoint {
-                id,
+                id: got,
                 end: End::From,
                 by: Delta::ZERO,
                 out: 1,
-            }))
+            })) if got == id
         ));
         let key_minus = key(KeyCode::Char('-'));
         assert!(matches!(
             handle(&key_minus, &mut state, Focus::Region),
             Reply::Act(Action::Command(Command::MoveEndpoint {
-                id,
+                id: got,
                 end: End::From,
                 by: Delta::ZERO,
                 out: -1,
-            }))
+            })) if got == id
         ));
 
         // Reset is not offered when offset is 0 and out is 0
@@ -1318,26 +1318,27 @@ mod tests {
         assert!(matches!(
             handle(&down_arrow, &mut state, Focus::Region),
             Reply::Act(Action::Command(Command::MoveEndpoint {
-                id,
+                id: got,
                 end: End::To,
                 by: Delta { dx: 0, dy: 1 },
                 out: 0,
-            }))
+            })) if got == id
         ));
         assert!(matches!(
             handle(&right_arrow, &mut state, Focus::Region),
             Reply::Act(Action::Command(Command::MoveEndpoint {
-                id,
+                id: got,
                 end: End::To,
                 by: Delta { dx: 1, dy: 0 },
                 out: 0,
-            }))
+            })) if got == id
         ));
 
         // Reset IS offered and accepted on To endpoint
         assert!(matches!(
             handle(&key_r, &mut state, Focus::Region),
-            Reply::Act(Action::Command(Command::ResetEndpoint { id, end: End::To }))
+            Reply::Act(Action::Command(Command::ResetEndpoint { id: got, end: End::To }))
+                if got == id
         ));
 
         // On detached endpoint (A_CONNECTOR): all 4 arrows move, '+', '-', 'r' are ignored
@@ -1349,11 +1350,11 @@ mod tests {
         assert!(matches!(
             handle(&up_arrow, &mut detached_state, Focus::Region),
             Reply::Act(Action::Command(Command::MoveEndpoint {
-                id: conn_id,
+                id: got,
                 end: End::From,
                 by: Delta { dx: 0, dy: -1 },
                 out: 0,
-            }))
+            })) if got == conn_id
         ));
         assert!(matches!(
             handle(&key_plus, &mut detached_state, Focus::Region),
@@ -1383,9 +1384,9 @@ mod tests {
         assert!(matches!(
             answer,
             Reply::Act(Action::Command(Command::DetachEndpoint {
-                id,
-                end: End::From
-            }))
+                id: got,
+                end: End::From,
+            })) if got == id
         ));
 
         // On detached endpoint (A_CONNECTOR), '0' is ignored
@@ -1568,28 +1569,34 @@ mod tests {
         for (key_char, expected_terminal) in cases {
             state.set_sub_mode(Some(SubMode::TerminalSelect(End::From)));
             let answer = handle(&key(KeyCode::Char(key_char)), &mut state, Focus::Region);
-            if let Reply::Act(Action::Command(Command::SetEndpointTerminal {
-                id: got_id,
-                end,
-                terminal,
-            })) = answer
-            {
-                assert!(got_id == id && end == End::From && terminal == expected_terminal.clone());
-            } else {
-                panic!("unexpected reply");
+            match answer {
+                Reply::Act(Action::Command(Command::SetEndpointTerminal {
+                    id: got_id,
+                    end,
+                    terminal,
+                })) => {
+                    assert_eq!(got_id, id);
+                    assert_eq!(end, End::From);
+                    assert_eq!(terminal, expected_terminal);
+                }
+                _ => panic!("expected SetEndpointTerminal for From"),
             }
             assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
 
             state.set_sub_mode(Some(SubMode::TerminalSelect(End::To)));
             let answer_to = handle(&key(KeyCode::Char(key_char)), &mut state, Focus::Region);
-            assert!(matches!(
-                answer_to,
+            match answer_to {
                 Reply::Act(Action::Command(Command::SetEndpointTerminal {
-                    id,
-                    end: End::To,
-                    terminal: expected_terminal,
-                }))
-            ));
+                    id: got_id,
+                    end,
+                    terminal,
+                })) => {
+                    assert_eq!(got_id, id);
+                    assert_eq!(end, End::To);
+                    assert_eq!(terminal, expected_terminal);
+                }
+                _ => panic!("expected SetEndpointTerminal for To"),
+            }
             assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::To)));
         }
     }
@@ -1626,26 +1633,34 @@ mod tests {
         for (ch, direction) in cases {
             state.set_sub_mode(Some(SubMode::LeavingSelect(End::From)));
             let answer = handle(&key(KeyCode::Char(ch)), &mut state, Focus::Region);
-            assert!(matches!(
-                answer,
+            match answer {
                 Reply::Act(Action::Command(Command::SetEndpointLeaving {
-                    id,
-                    end: End::From,
-                    leaving: direction,
-                }))
-            ));
+                    id: got_id,
+                    end,
+                    leaving,
+                })) => {
+                    assert_eq!(got_id, id);
+                    assert_eq!(end, End::From);
+                    assert_eq!(leaving, direction);
+                }
+                _ => panic!("expected SetEndpointLeaving for From"),
+            }
             assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
 
             state.set_sub_mode(Some(SubMode::LeavingSelect(End::To)));
             let answer_to = handle(&key(KeyCode::Char(ch)), &mut state, Focus::Region);
-            assert!(matches!(
-                answer_to,
+            match answer_to {
                 Reply::Act(Action::Command(Command::SetEndpointLeaving {
-                    id,
-                    end: End::To,
-                    leaving: direction,
-                }))
-            ));
+                    id: got_id,
+                    end,
+                    leaving,
+                })) => {
+                    assert_eq!(got_id, id);
+                    assert_eq!(end, End::To);
+                    assert_eq!(leaving, direction);
+                }
+                _ => panic!("expected SetEndpointLeaving for To"),
+            }
             assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::To)));
         }
 
@@ -1852,7 +1867,7 @@ mod tests {
         );
         assert!(matches!(
             answer,
-            Reply::Act(Action::Command(Command::Forward { id }))
+            Reply::Act(Action::Command(Command::Forward { id: got })) if got == id
         ));
         assert_eq!(
             state.sub_mode(),
@@ -1874,7 +1889,7 @@ mod tests {
         );
         assert!(matches!(
             answer,
-            Reply::Act(Action::Command(Command::Backward { id }))
+            Reply::Act(Action::Command(Command::Backward { id: got })) if got == id
         ));
         assert_eq!(
             state.sub_mode(),
@@ -1896,7 +1911,7 @@ mod tests {
         );
         assert!(matches!(
             answer,
-            Reply::Act(Action::Command(Command::ToFront { id }))
+            Reply::Act(Action::Command(Command::ToFront { id: got })) if got == id
         ));
         assert_eq!(
             state.sub_mode(),
@@ -1918,7 +1933,7 @@ mod tests {
         );
         assert!(matches!(
             answer,
-            Reply::Act(Action::Command(Command::ToBack { id }))
+            Reply::Act(Action::Command(Command::ToBack { id: got })) if got == id
         ));
         assert_eq!(
             state.sub_mode(),

@@ -2312,15 +2312,20 @@ mod tests {
         // Key '1' attaches to Top
         let key_1 = KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE);
         let reply = dispatch_key(&mut state, &key_1);
-        assert!(matches!(
-            reply,
+        match reply {
             Reply::Act(Action::Command(Command::Hang {
-                id: id1,
-                end: End::From,
-                target: id2,
-                anchor: Anchor::Top,
-            }))
-        ));
+                id,
+                end,
+                target,
+                anchor,
+            })) => {
+                assert_eq!(id, id1);
+                assert_eq!(end, End::From);
+                assert_eq!(target, id2);
+                assert_eq!(anchor, Anchor::Top);
+            }
+            _ => panic!("expected Command::Hang for attach selection"),
+        }
         // SubMode is returned to Endpoint
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
     }

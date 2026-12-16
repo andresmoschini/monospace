@@ -289,7 +289,7 @@ mod tests {
     fn saved(reply: Reply) -> Option<Text> {
         match reply {
             Reply::Act(Action::Command(Command::SetText { text, .. })) => text,
-            other => panic!("the editor did not save"),
+            _ => panic!("the editor did not save"),
         }
     }
 
