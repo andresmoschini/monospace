@@ -44,18 +44,18 @@ pub(crate) struct Step {
     )]
     pub(crate) command: Command,
 
-    /// The figure the command touched, which is what a walk over the history selects.
+    /// The scope the command touched, which is what a walk over the history reads.
     ///
     /// **Recorded rather than derived, because one command cannot name what it created.**
     /// `Command::Add` has no identity to read — the diagram assigns one — so `Command::apply_to`
-    /// hands the identity back beside the diagram for that command as for every other. For the
-    /// commands that name a figure this is the `id`; for `Hang` it is the connector, not the target
-    /// it hangs from.
+    /// hands the [`Affected`] scope back beside the diagram for that command as for every other.
+    /// Single-target commands record `Affected::One(id)` (for `Hang`, the connector rather than the
+    /// target it hangs from); whole-diagram commands (`Command::Clear`) record `Affected::Whole`.
     pub(crate) affected: Affected,
 }
 
 impl Step {
-    /// The step `command` leaves behind: `diagram` as that command made it, beside the figure
+    /// The step `command` leaves behind: `diagram` as that command made it, beside the scope
     /// `affected` it touched.
     pub(crate) fn new(command: Command, affected: Affected, diagram: Diagram) -> Self {
         Self {

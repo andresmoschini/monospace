@@ -154,16 +154,18 @@ impl Session {
         self.position < self.steps.len()
     }
 
-    /// The figure the step behind the position touched, or `None` when there is nothing behind.
+    /// The scope the step behind the position touched, or `None` when there is nothing behind.
     ///
     /// **Answerable without walking, like [`can_undo`](Session::can_undo)**, which is why the walk
     /// keeps its signature (§4 of the application model asks before it gives the step back). A
     /// caller that has to know where to leave the selection asks this first and keeps the answer
     /// across the one call that moves the position.
     ///
-    /// **The answer is the step's and not the command's.** For every command that names a figure it
-    /// is that `id`, and for `Command::Add` it is the identity the diagram assigned — the one case
-    /// the command alone cannot name, which is why the step records it (§5 of the editing model).
+    /// **The answer is the step's and not the command's.** Single-target commands record
+    /// `Affected::One(id)` — using the command's `id` or, for `Command::Add`, the identity the
+    /// diagram assigned — while whole-diagram commands (`Command::Clear`) record
+    /// `Affected::Whole` (§5 of the editing model). `None` means no step lies behind the position,
+    /// distinct from `Some(Affected::Whole)`.
     #[must_use]
     pub fn affected_by_undo(&self) -> Option<Affected> {
         self.position
@@ -172,7 +174,7 @@ impl Session {
             .map(|step| step.affected)
     }
 
-    /// The figure the step ahead of the position touched, or `None` when there is nothing ahead.
+    /// The scope the step ahead of the position touched, or `None` when there is nothing ahead.
     ///
     /// **The other direction of [`affected_by_undo`](Session::affected_by_undo)**, asked the same
     /// way and recorded the same way.
@@ -247,7 +249,7 @@ impl Session {
     /// it belongs to has to be handed a copy of what that command went on to replace.
     ///
     /// **What the command becomes is carried out here and nowhere else.** The mapping from a
-    /// meaning to one of the diagram's seven operations is the one in [`Command`], and the session
+    /// meaning to one of the diagram's eight operations is the one in [`Command`], and the session
     /// is what carries it out because only what was asked knows whether what it was asked to do
     /// was one gesture or several: a figure dragged across a screen is one thing to the person
     /// dragging it and many displacements to the diagram. Nothing reads that answer yet — §8 of
@@ -273,11 +275,12 @@ impl Session {
     /// fail, so a command naming a figure it does not hold changes nothing, and neither does one
     /// whose change gives the figure back as it was — a box at its smallest shrunk again, a line
     /// at its shortest shrunk again, a connector resized, a figure brought forward or to the front
-    /// when it is already at the front, or backward or to the back when it is already at the back.
-    /// **What comes back is this session**: the same steps, the same position and the same diagram, so what was ahead
-    /// of the position stays ahead and a no-op discards no branch. The command knows which figure
-    /// it touched and answers whether that figure changed; nothing here compares two diagrams,
-    /// which a diagram has no way of doing.
+    /// when it is already at the front, backward or to the back when it is already at the back, or
+    /// `Command::Clear` on an already empty diagram. **What comes back is this session**: the same
+    /// steps, the same position and the same diagram, so what was ahead of the position stays ahead
+    /// and a no-op discards no branch. Each command decides whether it changed anything and hands
+    /// back its recorded [`Affected`] scope when it did; nothing here compares two diagrams, which
+    /// a diagram has no way of doing.
     #[must_use]
     pub fn perform(&self, command: Command) -> Self {
         let Some((made, affected)) = command.apply_to(self.diagram()) else {
