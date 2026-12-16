@@ -472,3 +472,194 @@ try {
 if (!refusedFootprint) {
   throw new Error("footprintDescription must reject a zero next_id naming `next_id`");
 }
+
+// #473 rules 5–10: import merges retained figures, answers "whole", derives the
+// appended tail, handles repeated source ids before omission, and rejects invalid
+// envelopes or fields while preserving pending redo.
+const importSession = MonospaceSession.open({
+  next_id: 3,
+  shapes: [
+    {
+      kind: "box",
+      id: 1,
+      at: { x: 0, y: 0 },
+      size: { width: 8, height: 3 },
+      stroke: "light",
+      text: "Client",
+    },
+    {
+      kind: "box",
+      id: 2,
+      at: { x: 10, y: 0 },
+      size: { width: 8, height: 3 },
+      stroke: "light",
+      text: "Server",
+    },
+  ],
+});
+const beforeImportCount = importSession.describe().shapes.length;
+const beforeImportJson = importSession.serialize();
+const importSource: Description = {
+  next_id: 9,
+  shapes: [
+    {
+      kind: "box",
+      id: 1,
+      at: { x: 0, y: 0 },
+      size: { width: 9, height: 3 },
+      stroke: "light",
+      text: "Database",
+    },
+    {
+      kind: "connector",
+      id: 2,
+      from: {
+        at: { kind: "reference", shape: 7, anchor: "right" },
+        terminal: { kind: "arm" },
+      },
+      to: {
+        at: { kind: "point", x: 20, y: 1 },
+        leaving: "right",
+        terminal: { kind: "arm" },
+      },
+      stroke: "light",
+    },
+    {
+      kind: "box",
+      id: 3,
+      at: { x: 12, y: 0 },
+      size: { width: 7, height: 3 },
+      stroke: "light",
+      text: "Cache",
+    },
+    {
+      kind: "connector",
+      id: 4,
+      from: {
+        at: { kind: "reference", shape: 1, anchor: "right" },
+        terminal: { kind: "arm" },
+      },
+      to: {
+        at: { kind: "reference", shape: 3, anchor: "left" },
+        terminal: { kind: "arm" },
+      },
+      stroke: "light",
+    },
+  ],
+};
+if (importSession.perform({ kind: "import", diagram: importSource }) !== "whole") {
+  throw new Error('changing import must answer "whole"');
+}
+const afterImport = importSession.describe();
+const appendedIds = afterImport.shapes.slice(beforeImportCount).map((s) => s.id);
+if (afterImport.next_id !== 6 || JSON.stringify(appendedIds) !== JSON.stringify([3, 4, 5])) {
+  throw new Error(
+    `import must assign [3, 4, 5] and next_id 6, got ${JSON.stringify(appendedIds)} and ${afterImport.next_id}`,
+  );
+}
+const afterImportJson = importSession.serialize();
+
+// No-op imports right after a "whole" step still answer null.
+if (importSession.perform({ kind: "import", diagram: { next_id: 2, shapes: [] } }) !== null) {
+  throw new Error("empty import after whole step must answer null");
+}
+if (
+  importSession.perform({
+    kind: "import",
+    diagram: { next_id: 3, shapes: [importSource.shapes[1]] },
+  }) !== null
+) {
+  throw new Error("all-omitted import must answer null");
+}
+
+// Undo leaves redo pending; verify malformed imports throw naming the offending field
+// and preserve both the snapshot and the pending redo result.
+if (importSession.undo() !== "whole" || importSession.serialize() !== beforeImportJson) {
+  throw new Error("undo of import must restore pre-import diagram");
+}
+
+class DescriptionBox {
+  next_id = 1;
+  shapes: Description["shapes"] = [];
+}
+const invalidImportCases: Array<[unknown, string]> = [
+  ['{"next_id":1,"shapes":[]}', "`diagram`"],
+  [[], "`diagram`"],
+  [[1, []], "`diagram`"],
+  [null, "`diagram`"],
+  [new DescriptionBox(), "`diagram`"],
+  [{ next_id: 0, shapes: [] }, "`next_id`"],
+];
+for (const [badDiagram, fieldName] of invalidImportCases) {
+  let threw = false;
+  try {
+    importSession.perform({ kind: "import", diagram: badDiagram as Description });
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes(fieldName)) {
+      throw new Error(
+        `expected error naming ${fieldName}, got ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    threw = true;
+  }
+  if (!threw) {
+    throw new Error(`import must reject invalid diagram naming ${fieldName}`);
+  }
+  if (importSession.serialize() !== beforeImportJson || !importSession.canRedo()) {
+    throw new Error("rejected import must preserve session snapshot and pending redo");
+  }
+}
+if (importSession.redo() !== "whole" || importSession.serialize() !== afterImportJson) {
+  throw new Error("redo after rejected imports must still restore post-import diagram");
+}
+importSession.free();
+
+// Rule 8: repeated source id whose last entry replaces a broken connector survives rule 3.
+const repeatedImportSession = MonospaceSession.open({ next_id: 1, shapes: [] });
+const repeatedAnswer = repeatedImportSession.perform({
+  kind: "import",
+  diagram: {
+    next_id: 3,
+    shapes: [
+      {
+        kind: "connector",
+        id: 1,
+        from: {
+          at: { kind: "reference", shape: 99, anchor: "right" },
+          terminal: { kind: "arm" },
+        },
+        to: {
+          at: { kind: "point", x: 8, y: 1 },
+          leaving: "right",
+          terminal: { kind: "arm" },
+        },
+        stroke: "light",
+      },
+      {
+        kind: "box",
+        id: 2,
+        at: { x: 0, y: 0 },
+        size: { width: 4, height: 3 },
+        stroke: "light",
+      },
+      {
+        kind: "connector",
+        id: 1,
+        from: {
+          at: { kind: "reference", shape: 2, anchor: "right" },
+          terminal: { kind: "arm" },
+        },
+        to: {
+          at: { kind: "point", x: 8, y: 1 },
+          leaving: "right",
+          terminal: { kind: "arm" },
+        },
+        stroke: "light",
+      },
+    ],
+  },
+});
+if (repeatedAnswer !== "whole" || repeatedImportSession.describe().shapes.length !== 2) {
+  throw new Error("repeated source id replacement must apply before rule 3 omission");
+}
+repeatedImportSession.free();
