@@ -570,6 +570,13 @@ standoff `out = 0`, and its departure direction is derived from `anchor.leaving(
 targeted endpoint is already attached, the target is absent or does not answer the anchor, or the
 figure is not a connector, the shape comes back unchanged.
 
+Renaming references on a figure is a replacement too: `with_renamed_references` takes a slice of
+`(old, new)` identity pairs and produces a copy whose connector reference endpoints are renamed
+simultaneously. Each original endpoint identity is looked up once, using the first matching pair,
+and the replacement is never looked up again. References naming an unlisted identity, absolute
+endpoints, anchors, `offset`, `out`, terminals, and every other field are preserved; boxes and lines
+come back unchanged.
+
 Together, `Shape::displaced_by`, `Shape::resized_by`, `Shape::with_rotated_orientation`,
 `Shape::with_stroke`, `Shape::with_text`, `Shape::with_inverted_terminals`,
 `Shape::with_endpoint_moved`, `Shape::with_endpoint_reset`, `Shape::with_endpoint_terminal`,
