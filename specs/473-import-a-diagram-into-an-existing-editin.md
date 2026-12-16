@@ -7,14 +7,13 @@ date: 2026-12-16
 
 ## Why now
 
-The web app built on this session (andresmoschini/monospace-studio#15) generates drawings and writes
-them into the live canvas, on top of whatever the session already holds. Today that caller can only
-open a fresh session — discarding the current diagram and its history — or add figures one at a time
-under identities it must invent not to collide. There is no way to merge a whole parsed diagram into
-the session as one gesture that can be undone. This lands together with #478: the generation flow
-clears the canvas (#478) and imports into it (this issue), and the affected spelling both steps
-record is settled in #478's D3 and D4, which this spec inherits rather than deciding again. Import
-therefore builds after #478's `Affected::Whole` has landed.
+The web app (andresmoschini/monospace-studio#15) needs to merge a generated drawing into the live
+canvas in one step it can undo. Opening a fresh session loses the current drawing and its history;
+adding figures one at a time records a step per figure.
+
+Import builds after clear (issue #478) and inherits `Affected::Whole` and its WASM spelling from
+that spec's D3 and D4. When generation clears a nonempty diagram and then imports a nonempty result,
+the first undo leaves the canvas empty and the second restores the old drawing.
 
 ## Scope
 
@@ -26,9 +25,8 @@ therefore builds after #478's `Affected::Whole` has landed.
 - A figure-renaming operation on `Shape` in `monospace-diagram`, taking the old-to-new mapping (D3).
 - The WASM `MonospaceSession` command union gaining `{ kind: "import"; diagram: Description }`,
   answering with the scope spelling #478 settled (D5).
-- A preparatory structural step, in its own commit before the behavior lands: `Command`, `Action`
-  and `Reply` cease to derive `Debug`, `PartialEq` and `Eq`, keeping `Clone`, and the comparisons
-  that relied on those derives become pattern matches (D2).
+- A preparatory commit adapting the traits and their consumers (D2). Its only purpose is to let a
+  command hold a `Diagram`, so it belongs to this change.
 
 ### Out
 
@@ -52,66 +50,56 @@ therefore builds after #478's `Affected::Whole` has landed.
 every other command. The caller parses (`monospace_description::parse` or builds a diagram
 otherwise) and hands the diagram over; `monospace-editing` gains no dependency on
 `monospace-description` and learns nothing of JSON. A successful import records one step with
-`Affected::Whole` — every figure of the diagram the command operated on, per #478's D3 — however
-many figures it retained, so one undo removes the whole import and one redo restores it under the
-same identities. **Why not** a `Session::import` method beside `add`: the session is where a gesture
-is recorded whole, and a second door would have to re-derive the recording, the branch discard and
-the no-op rule that `perform` already owns. **Why not** one `Add` per figure from the caller: that
-records one step per figure, which is the #285 mistake this command exists to avoid. **Answered by**
-the maintainer, in the conversation that opened this branch (2026-12-16).
+`Affected::Whole` for the import as a unit, even when it retained only one figure. One undo removes
+the whole import and one redo restores it under the same identities. **Why not** a `Session::import`
+method beside `add`: the session is where a gesture is recorded whole, and a second door would have
+to re-derive the recording, the branch discard and the no-op rule that `perform` already owns. **Why
+not** one `Add` per figure from the caller: undo would remove only the last figure rather than the
+whole import. **Answered by** the maintainer, in the conversation that opened this branch
+(2026-12-16).
 
 **D2 — `Command` gives up `Debug`, `PartialEq` and `Eq` before `Import` lands.**
 
-**Answer:** a preparatory, purely structural commit drops those derives from `Command` (public),
-`Action` and `Reply` (the TUI's vocabulary, which derive through `Command`), leaving `Clone`; the
-comparisons that used them — two production checks against `Reply::Ignored` and the test assertions
-on replies and actions — become pattern matches. No behavior changes, and the gate proves it before
-anything else lands. **Why not** compare an imported diagram by value, with hand-written
-implementations in the editing crate: the comparisons being preserved serve no production decision
-today, and a hand-written equality that walks the imported figures would exist only to keep derives
-alive for a crate-internal `Action`. **Why not** compare by identity, or always unequal: a value
-copied to another address is not the same object to pointer comparison, so even a clone would
-compare unequal; and always-unequal breaks the reflexivity `Eq` promises — an instruction would not
-equal its own clone. **Why not** teach `Diagram` those derives: the editing model states that a
-diagram holds no equality of its own, and derived equality would count the source `next_id`, which
-an import ignores, making two identical imports unequal. Following the change-easy-first rule: with
-equality and debug printing gone, adding a variant that holds a `Diagram` —a type that derives only
-`Clone`— breaks nothing, and the behavioral commit that follows is the small one. **Answered by**
-the maintainer, in the conversation that opened this branch (2026-12-16).
+**Answer:** drop those derives from `Command` and the TUI's `Action` and `Reply`, keeping `Clone`.
+This breaks callers relying on those public `Command` traits, even though editing behavior stays the
+same. The TUI's `ContextMeaning`, `ContextAction` and `ContextBlock` also derive `Debug` through
+`Action`. Adapt that chain, match `Reply::Ignored` by variant, and keep the editing diagnostics and
+TUI and WASM tests checking the actual variants and payloads without requiring those traits. **Why
+not** implement equality on `Command` by hand: the production check asks only whether a reply was
+ignored. Walking two diagrams to answer a question no caller here asks, or inventing a debug format
+for them, is unnecessary. **Why not** compare addresses or always report unequal: a clone could
+compare unequal or a value could fail to equal itself. **Why not** derive equality on `Diagram`:
+that would count the source `next_id`, which import ignores, and introduce diagram equality just for
+this command. **Answered by** the maintainer, in the conversation that opened this branch
+(2026-12-16).
 
 **D3 — renaming lives in the diagram crate; connectors hung from omitted figures are omitted.**
 
-**Answer:** `monospace-diagram` gains the figure mutation, and the editing layer orchestrates.
-Import runs in two passes with the destination's own operations: first, each retained figure of the
-source is `add`ed in drawing order, which assigns its fresh identity and lands it in front of the
-existing figures in their relative order; then each is `replace`d by its renamed copy, with
-references among the retained figures rewritten through the mapping the first pass built. A retained
-connector is one whose endpoints are absolute points or references to retained figures. A connector
-with an endpoint naming a figure outside that set is not imported, and the omission repeats until no
-retained connector names an omitted figure. **Why not** rebuild connectors by hand in the editing
-layer: the shapes' fields are public, so it could, but then two crates know a connector's anatomy,
-and the editing model is explicit that a command becomes a figure mutation of the diagram
+**Answer:** `monospace-diagram` gains the figure mutation, and the editing layer orchestrates. Start
+with all source figures and repeatedly drop connectors naming a missing or dropped figure. Then
+`add` each survivor in drawing order, keeping the identity each call assigns. With the mapping
+complete, `replace` each imported figure by its renamed copy. This handles references to figures
+later in the order without exposing a half-renamed diagram. **Why not** rebuild connectors in the
+editing layer: the shapes' fields are public, so it could, but then two crates know a connector's
+anatomy, and the editing model is explicit that a command becomes a figure mutation of the diagram
 (`Shape::with_stroke` and its siblings), never a rebuild written by the caller layer. **Why not**
 precompute the new identities arithmetically and add each figure already renamed: that duplicates
-`add`'s counter logic —stepping over taken ordinals, stopping at the ceiling— in a second crate,
-where the two could drift. **Why not** leave outside references pointing at the destination's
-numbers, freeze them, or refuse the whole import: a frozen point does not exist for a figure absent
-from the source; refusing loses a whole sound import over one broken connector; and an untouched
-number either silently hangs from an unrelated destination figure that happens to hold it, or lies
-not drawn in the diagram waiting for that number to be issued. Omitting the connector is the one
-answer that neither invents an attachment nor strands an invisible figure. **Answered by** the
-maintainer, in the conversation that opened this branch (2026-12-16).
+`add`'s counter logic in a second crate, where the two could drift. **Why not** leave outside
+references pointing at the destination's numbers, freeze them, or refuse the whole import: a frozen
+point does not exist for a figure absent from the source; refusing loses a whole sound import over
+one broken connector; and an untouched number could attach an incoming connector to an unrelated
+destination figure now or later. The reverse case follows ordinary `add`: a pre-existing destination
+reference can start resolving when its missing identity is issued. **Answered by** the maintainer,
+when opening and reviewing this branch (2026-12-16).
 
-**D4 — the assigned identities are handed back by derivation, and nothing else is returned.**
+**D4 — callers derive the assigned identities from the appended figures.**
 
-**Answer:** neither `Session::perform` nor the WASM `perform` answers the old-to-new mapping or the
-assigned identities. The contract is derivable from what the caller already holds: the retained
-figures of the source, in drawing order, pair one-to-one with the figures the import appended — in a
-Rust session, read off the diagrams held before and after (a session is a value, so the before state
-is still in hand); in WASM, off `describe()` before and after. An identity the destination handed
-out is never one the before diagram held, so the appended tail is exact, and the pairing needs no
-new surface in either crate. **Why not** return the mapping from a dedicated method or a special
-WASM answer: it would be a second door besides `perform` for one command, and in WASM it would make
+**Answer:** keep the destination's figure count before `perform`. The remaining tail of `shapes()`
+afterwards gives the assigned identities in order; in WASM use `describe().shapes` before and after.
+To recover the mapping, also keep the source identities in **parsed drawing order**, filtered by D3,
+and pair them with that tail. The destination snapshots alone cannot tell a caller which source
+figures were omitted. **Why not** return the mapping from a dedicated method or a special WASM
+answer: it would be a second door besides `perform` for one command, and in WASM it would make
 `perform` answer a list for import while undo and redo of the same step answer `"whole"` — two
 spellings for one step, where the caller can derive the list from answers it already has. **Why
 not** return only the assigned identities, unpaired: the caller still has to pair them by order to
@@ -135,19 +123,13 @@ opened this branch (2026-12-16).
 
 ## Model slice
 
-- [`docs/editing-model.md`](../docs/editing-model.md): §2 gains the `Import` row — it becomes `add`
-  per retained figure, then `replace` by the renamed copy — and the section's rule that each command
-  says which operation it becomes becomes _one or more of the diagram's eight operations, carried
-  out as a single session step_; §5 records that an import's scope is `Affected::Whole` over its
-  source diagram (#478's D3); §9's property is reworded to match, and its list of reached operations
-  gains `clear` (#478) with import reaching `add` and `replace` in sequence. §5 also gains the
-  omission rule's home: a step is only recorded for the diagram the command left, and a command
-  whose retained set is empty leaves the diagram it found.
+- [`docs/editing-model.md`](../docs/editing-model.md) §§1–3 and §9: a command can compose diagram
+  operations. The `Import` row in §2 specifies retention, drawing order, identity assignment and
+  renaming through `add` and `replace`; §5 records `Whole` only for a nonempty result. §7 explains
+  how to recover the mapping. The eighth operation, `clear`, belongs to #478.
 - [`docs/diagram-model.md`](../docs/diagram-model.md) §9 _Changing a diagram_: the figure mutations
-  go from twelve to thirteen with the renaming mutation, which rewrites the references of a
-  connector's endpoints named in the mapping and leaves every other figure and every unlisted
-  reference as it was. No diagram operation is added: import is `add` and `replace` composed by the
-  editing layer, recorded as one step by the session.
+  gain simultaneous reference renaming (rule 2). §4 _Positions_ already governs whether the
+  resulting references resolve.
 
 ## Public surface
 
@@ -162,7 +144,7 @@ impl Shape {
 // monospace-editing
 pub enum Command {           // Clone only, per D2
     Import { diagram: Diagram },
-};
+}
 ```
 
 ```ts
@@ -183,31 +165,39 @@ export class MonospaceSession {
 1. The retained figures land in front of the existing ones, in their source drawing order, under
    fresh identities from the destination's counter (stepping over taken ordinals as `add` always
    does). The destination's pre-existing figures keep their identities, places and contents; the
-   source identities and the source `next_id` do not carry over.
-2. A retained connector's endpoints that referenced retained figures now reference the new
-   identities, with anchor, offset, standoff and terminal preserved. Absolute endpoints are
-   unchanged. A retained figure's other fields are unchanged.
-3. A connector with an endpoint referencing a figure outside the retained set is not imported; the
-   omission propagates to connectors referencing omitted figures until the retained set is closed
-   under its references. Boxes and lines are always retained.
+   source identities and the source `next_id` do not carry over. A destination connector naming a
+   previously missing identity can now resolve to a newly added figure, just as with `add`.
+2. Each imported reference names the new identity assigned to its source target.
+   `Shape::with_renamed_references` looks up each original endpoint identity once, using the first
+   matching pair. It never looks up the replacement again. It preserves unlisted references,
+   absolute endpoints, anchors, `offset`, `out`, terminals and all other fields. Boxes and lines
+   come back unchanged.
+3. Start with the entire parsed source. Remove a connector if either reference names a figure
+   outside the remaining set, even if the destination holds that identity. Repeat until nothing
+   drops out. Boxes and lines always survive. Membership, not anchor resolution, decides this:
+   connectors referring only to each other survive with renamed references even though connectors
+   offer no anchors.
 4. One successful import is one step: undo removes exactly the retained figures and restores the
-   diagram as it was, pre-existing figures included; redo brings the retained figures back under the
-   same new identities and rehangs their connectors as rule 2 left them.
+   diagram as it was, counter included; redo restores the exact post-import diagram, including the
+   renamed references and the advanced or saturated counter.
 5. An import whose retained set is empty — an empty source, or every figure omitted under rule 3 —
    changes nothing: no step is recorded, what was ahead stays ahead (#285), and the WASM answer is
    `null`.
 6. A changing import carried out from behind the end of the history discards what was ahead, as
    every changing command does.
-7. `affected_by_undo` and `affected_by_redo` answer `Whole` for an import step, in both directions;
-   a TUI walk crossing it clears the selection provisionally, per #478's D5.
+7. `affected_by_undo` and `affected_by_redo` answer `Some(Affected::Whole)` for an import step, even
+   for a single retained figure; a TUI walk crossing it clears the selection provisionally, per
+   #478's D5.
 8. The assigned identities are derivable per D4: the retained source figures, in drawing order, pair
-   one-to-one with the figures appended to the destination, in the same order.
-9. The destination counter advances past every ordinal the import was issued. If no ordinal is left
-   part-way through, the existing `add` refusal stands: the perform does not return, and the
-   caller's session value is untouched because no step was ever recorded from it.
-10. A malformed WASM description throws, naming the field, and leaves the session and its history
-    exactly as they were. A successful import answers `"whole"`; undoing or redoing it answers
-    `"whole"`; an import under rule 5 answers `null`.
+   one-to-one with the appended figures. As in `open`, repeated source ids keep their first place
+   and last contents. Apply rule 3 after that replacement, never to the raw description array.
+9. Only retained figures consume ordinals. Issuing `u16::MAX` leaves the counter there. If no free
+   ordinal remains at or above the counter, `Diagram::add` panics, even mid-import. No partial
+   session is returned; the caller's original Rust session still holds its diagram and history.
+10. WASM requires a plain `diagram` object as in the object form of `open`. Text, arrays, class
+    instances and malformed descriptions throw, identifying the offending field, before any edit.
+    Even the ignored source `next_id` must be valid. A changing import and each walk over it answer
+    `"whole"`; a no-op answers `null` even when the previous step also answered `"whole"`.
 
 ## Examples
 
@@ -267,21 +257,37 @@ over as a description whose counter is irrelevant — say 9:
 }
 ```
 
-The connector numbered 2 hangs from a figure 7 that the source does not hold, so it is omitted (rule
-3). The retained figures —1, 3, 4— are appended under the destination's fresh identities 3, 4, 5,
-and connector 4 now hangs from 3 to 4. The destination afterwards, in drawing order: Client (1),
-Server (2), Database (3), Cache (4), connector (5) hanging from 3 to 4; its counter stands at 6.
-`perform` answered `"whole"`. Pairing the retained source figures (Database, Cache, connector) with
-the appended tail (3, 4, 5) recovers the mapping (D4).
+Connector 2 names a missing figure 7 and drops out. `perform` answers `"whole"`. The destination now
+holds Client (1), Server (2), Database (3), Cache (4) and connector (5), with `next_id: 6`. Pairing
+the survivors with the appended tail gives `1 → 3`, `3 → 4`, `4 → 5`. Connector 5 runs from 3 to 4:
+applying those pairs in sequence to an already renamed endpoint would be wrong.
 
 One undo removes figures 3, 4 and 5 and leaves Client and Server exactly as they were; one redo
 brings all three back under 3, 4 and 5. Importing `{"next_id": 2, "shapes": []}`, or a source
 holding only the omitted connector, changes nothing and answers `null`.
 
+Two cases distinguish the source from the destination:
+
+- In source order `[connector 8 naming 9, connector 9 naming 7]`, with 7 absent from the source,
+  both drop out even if 7 exists in the destination. If 9 names 8 instead, both survive.
+- A destination connector 1 names a missing box 2, with `next_id: 2`. Importing one box assigns
+  it 2. The existing reference now resolves. Undo makes it unresolved again.
+
 ## What proves it
 
-None yet. The tests do not exist; the building stage names the test that holds each rule in
-`## Behavior`, and a rule with no test named against it is unfinished.
+Planned checks; the building stage supplies the test names and results.
+
+- Diagram tests (2): overlapping pairs as above, repeated keys, unlisted targets, a fixed end,
+  nonzero `offset` and `out`, and unchanged boxes and lines.
+- Editing tests (1–4, 8–9): the examples, a forward reference, an occupied counter, a last free
+  ordinal and a two-figure import with only one ordinal left. Compare the prior and restored figures
+  in order and inspect the counter, including after a caught panic.
+- History and TUI tests (4–7): undo and redo a clear followed by an import, then try both empty and
+  changing imports with redo available. Check the recorded scope and selection on each walk.
+- WASM command tests and `crates/monospace-wasm/example.ts` (5–10): check the DTO fields, returned
+  scopes and derived tail, including a repeated id whose last entry replaces a broken connector.
+  Reject a non-object, an array, a class instance and `next_id: 0` with redo pending; verify the
+  same snapshot and redo result afterwards.
 
 ## Open questions
 
@@ -289,6 +295,3 @@ None yet. The tests do not exist; the building stage names the test that holds e
   point first produces a `Whole` step, whether crossing it should restore a selection; and when a
   command first names several figures at once, extending the recorded scope with their identities.
   Neither exists today, so no iteration beyond `One`/`Whole` is recorded.
-- Sequencing against #478: this spec's `Whole` spelling and the eighth diagram operation are #478's
-  to land first. If #473 were built first, it would have to settle `affected` itself — which is the
-  duplication both specs exist to avoid.
