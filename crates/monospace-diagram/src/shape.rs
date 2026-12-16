@@ -3153,4 +3153,78 @@ mod tests {
             box_shape
         );
     }
+
+    /// Rule 2 of #473: `with_renamed_references` renames connector reference endpoints
+    /// simultaneously (first matching pair, never re-looking up replacements), preserves
+    /// unlisted targets, fixed endpoints, anchors, offsets, `out`, terminals and stroke, and
+    /// leaves boxes and lines unchanged.
+    #[test]
+    fn with_renamed_references_applies_simultaneous_first_match_and_preserves_other_fields() {
+        let id = |n: u16| ShapeId::new(NonZeroU16::new(n).unwrap());
+
+        // Overlapping pairs (1 -> 3, 3 -> 4) and repeated key (1 -> 99 after 1 -> 3):
+        // 1 must become 3 (not 4 and not 99), 3 must become 4.
+        let connector = Shape::Connector {
+            from: Endpoint::reference(
+                Reference::new(id(1), Anchor::Right, Delta { dx: 1, dy: -2 }, 3),
+                Terminal::Symbol {
+                    style: monospace_core::SymbolStyleName::from("solid"),
+                },
+            ),
+            to: Endpoint::reference(
+                Reference::new(id(3), Anchor::Left, Delta { dx: -1, dy: 2 }, -1),
+                Terminal::Arm,
+            ),
+            stroke: Stroke::from("double"),
+        };
+        let mapping = [(id(1), id(3)), (id(3), id(4)), (id(1), id(99))];
+        let renamed = connector.with_renamed_references(&mapping);
+        assert_eq!(
+            renamed,
+            Shape::Connector {
+                from: Endpoint::reference(
+                    Reference::new(id(3), Anchor::Right, Delta { dx: 1, dy: -2 }, 3),
+                    Terminal::Symbol {
+                        style: monospace_core::SymbolStyleName::from("solid"),
+                    },
+                ),
+                to: Endpoint::reference(
+                    Reference::new(id(4), Anchor::Left, Delta { dx: -1, dy: 2 }, -1),
+                    Terminal::Arm,
+                ),
+                stroke: Stroke::from("double"),
+            }
+        );
+
+        // Unlisted reference target and fixed absolute endpoint both stay untouched.
+        let mixed = Shape::Connector {
+            from: Endpoint::reference(
+                Reference::new(id(7), Anchor::Top, Delta::ZERO, 2),
+                Terminal::Arm,
+            ),
+            to: Endpoint::absolute(Pos { x: 10, y: 5 }, Direction::Down, Terminal::Arm),
+            stroke: light(),
+        };
+        assert_eq!(mixed.with_renamed_references(&mapping), mixed);
+
+        // Boxes and lines come back unchanged.
+        let box_shape = Shape::Box {
+            at: Pos { x: 1, y: 2 },
+            size: Size {
+                width: 6,
+                height: 3,
+            },
+            stroke: light(),
+            fill: None,
+            text: None,
+        };
+        let line_shape = Shape::Line {
+            at: Pos { x: 0, y: 0 },
+            len: 4,
+            orientation: Orientation::Horizontal,
+            stroke: light(),
+        };
+        assert_eq!(box_shape.with_renamed_references(&mapping), box_shape);
+        assert_eq!(line_shape.with_renamed_references(&mapping), line_shape);
+    }
 }
