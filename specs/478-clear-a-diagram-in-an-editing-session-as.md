@@ -1,6 +1,7 @@
 ---
-status: agreed
+status: implemented
 decided: "#485"
+implemented: "#487"
 date: 2026-12-16
 ---
 
