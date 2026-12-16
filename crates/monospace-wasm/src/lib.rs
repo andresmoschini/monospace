@@ -1087,7 +1087,8 @@ impl MonospaceSession {
     }
 
     /// Carries `command` out and answers the id of the figure the recorded step
-    /// touched, or `null` when the command changed nothing and recorded no step.
+    /// touched, `"whole"` for a whole-diagram command, or `null` when the command
+    /// changed nothing and recorded no step.
     ///
     /// # Errors
     ///
@@ -1117,8 +1118,8 @@ impl MonospaceSession {
         Ok(JsValue::from(ordinal_of(id)))
     }
 
-    /// Gives the step behind the position back, answering the id it touched, or
-    /// `null` at the oldest position.
+    /// Gives the step behind the position back, answering the id it touched,
+    /// `"whole"` for a whole-diagram step, or `null` at the oldest position.
     pub fn undo(&mut self) -> JsValue {
         let (session, affected) = undo_session(&self.session);
         self.session = session;
@@ -1126,7 +1127,7 @@ impl MonospaceSession {
     }
 
     /// Carries the step ahead of the position out again, answering the id it touched,
-    /// or `null` at the newest position.
+    /// `"whole"` for a whole-diagram step, or `null` at the newest position.
     pub fn redo(&mut self) -> JsValue {
         let (session, affected) = redo_session(&self.session);
         self.session = session;
@@ -1260,14 +1261,14 @@ fn serialize_session(session: &Session) -> Result<String, String> {
     serialize_description(session.diagram()).map_err(|error| error.to_string())
 }
 
-/// Carries `command` out, answering the session it leaves and the id of the figure the
-/// recorded step touched, or `None` when it changed nothing.
+/// Carries `command` out, answering the session it leaves and the scope the recorded
+/// step touched, or `None` when it changed nothing.
 ///
 /// **A command changed nothing exactly when the serialized diagram is identical before
 /// and after the call.** The editing layer records no step for a no-op, but it has no
 /// position or step count to ask, so the boundary compares the canonical text it can
 /// already serialize. That comparison also tells a new step apart from a second step
-/// that touched the same id.
+/// that touched the same scope.
 fn perform_command(
     session: &Session,
     command: EditingCommand,
@@ -1282,7 +1283,7 @@ fn perform_command(
 
     let affected = next
         .affected_by_undo()
-        .expect("a recorded step answers the figure it touched");
+        .expect("a recorded step answers the scope it touched");
     Ok((next, Some(affected)))
 }
 
@@ -1291,7 +1292,7 @@ fn add_shape(session: &Session, shape: DiagramShape) -> (Session, ShapeId) {
     session.add(shape)
 }
 
-/// Gives the step behind the position back, answering the id it touched.
+/// Gives the step behind the position back, answering the scope it touched.
 fn undo_session(session: &Session) -> (Session, Option<Affected>) {
     if session.can_undo() {
         (session.undo(), session.affected_by_undo())
@@ -1300,7 +1301,7 @@ fn undo_session(session: &Session) -> (Session, Option<Affected>) {
     }
 }
 
-/// Carries the step ahead of the position out again, answering the id it touched.
+/// Carries the step ahead of the position out again, answering the scope it touched.
 fn redo_session(session: &Session) -> (Session, Option<Affected>) {
     if session.can_redo() {
         (session.redo(), session.affected_by_redo())

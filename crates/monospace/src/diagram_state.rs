@@ -587,10 +587,10 @@ impl DiagramState {
     /// session holds then. At the oldest position nothing comes back, and the caller still owes the
     /// frame because its action was carried out.
     ///
-    /// **The walk selects the figure the step touched** (#299): the question is asked before the
-    /// position moves, and the answer is what the frame after it inverts. When the restored diagram
-    /// does not hold that figure — an undo of an `Add` — nothing is selected. Any active sub-mode
-    /// drops either way.
+    /// **The walk updates the selection from the step's scope** (#299, #478): the question is asked
+    /// before the position moves. For `Affected::One(id)`, the frame after it inverts that figure —
+    /// or leaves nothing selected when the restored diagram does not hold it (an undo of an `Add`).
+    /// For `Affected::Whole`, the selection is cleared. Any active sub-mode drops either way.
     pub(crate) fn undo(&mut self) {
         let Some(affected) = self.session.affected_by_undo() else {
             return;
@@ -606,9 +606,10 @@ impl DiagramState {
     /// application keeps no copy of where the walk stands. At the newest position nothing comes
     /// back, and the caller still owes the frame.
     ///
-    /// **The walk selects the figure the step touched, here too** (#299): the answer is asked before
-    /// the position moves, and a figure the resulting diagram does not hold — a redo of a `Remove` —
-    /// leaves nothing selected. Any active sub-mode drops either way.
+    /// **The walk updates the selection from the step's scope, here too** (#299, #478): the answer
+    /// is asked before the position moves. For `Affected::One(id)`, a figure the resulting diagram
+    /// does not hold — a redo of a `Remove` — leaves nothing selected; for `Affected::Whole`, the
+    /// selection is cleared. Any active sub-mode drops either way.
     pub(crate) fn redo(&mut self) {
         let Some(affected) = self.session.affected_by_redo() else {
             return;
@@ -618,8 +619,8 @@ impl DiagramState {
         self.walked_to(affected);
     }
 
-    /// Selects `affected` when the diagram the walk produced holds it, and ends any active sub-mode
-    /// whether it does or not.
+    /// Updates selection from `affected` (`One(id)` if present, empty for `Whole`) and ends any
+    /// active sub-mode either way.
     ///
     /// **A figure the walk did not leave behind selects nothing** (D3 of #299): undo of an `Add` and
     /// redo of a `Remove` both take the figure the step touched out of the drawing, and a selection

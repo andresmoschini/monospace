@@ -171,20 +171,21 @@ export class MonospaceSession {
   static open(description: Description): MonospaceSession;
 
   /** Carries a command out and answers the id of the figure the recorded step
-   * touched, or `null` when the command changed nothing and recorded no step. Throws,
-   * naming what is wrong, on a malformed command and leaves the session untouched. */
+   * touched, `"whole"` for a whole-diagram command, or `null` when the command
+   * changed nothing and recorded no step. Throws, naming what is wrong, on a
+   * malformed command and leaves the session untouched. */
   perform(command: Command): number | "whole" | null;
 
   /** Adds a figure to the front of the drawing order, records a step and answers the
    * id the diagram assigned. Throws, naming what is wrong, on a malformed shape. */
   add(shape: ShapeInput): number;
 
-  /** Gives the step behind the position back, answering the id it touched, or `null`
-   * at the oldest position. */
+  /** Gives the step behind the position back, answering the id it touched,
+   * `"whole"` for a whole-diagram step, or `null` at the oldest position. */
   undo(): number | "whole" | null;
 
   /** Carries the step ahead of the position out again, answering the id it touched,
-   * or `null` at the newest position. */
+   * `"whole"` for a whole-diagram step, or `null` at the newest position. */
   redo(): number | "whole" | null;
 
   /** Whether there is a step behind the position. */
