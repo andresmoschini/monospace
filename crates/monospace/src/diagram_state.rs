@@ -2535,4 +2535,48 @@ mod tests {
         assert_eq!(state.sub_mode(), Some(SubMode::StrokeSelect));
         assert_eq!(state.origin(), scrolled);
     }
+
+    /// **Rule 7 of #473**: walking across an `Import` step (even importing a single figure) crosses
+    /// `Affected::Whole`, clearing selection, dropping any active sub-mode, and preserving view.
+    #[test]
+    fn walking_an_import_step_clears_selection_drops_sub_mode_and_preserves_view() {
+        let mut state = a_diagram_over(THE_EXAMPLE);
+        let scrolled = Pos { x: 4, y: 1 };
+        state.origin = scrolled;
+
+        let imported = monospace_diagram::Diagram::new()
+            .add(Shape::Box {
+                at: Pos { x: 10, y: 0 },
+                size: Size {
+                    width: 4,
+                    height: 3,
+                },
+                stroke: Stroke::from("light"),
+                fill: None,
+                text: None,
+            })
+            .0;
+
+        state.perform(Command::Import { diagram: imported });
+        let before_undo_count = state.session().diagram().shape_count();
+        assert_eq!(before_undo_count, 4);
+
+        // Select an existing figure and open a sub-mode, then undo across Import (Whole).
+        state.select(Some(shape_id(1)));
+        state.set_sub_mode(Some(SubMode::StrokeSelect));
+        state.undo();
+        assert_eq!(state.session().diagram().shape_count(), 3);
+        assert_eq!(state.selected_ids(), Vec::new());
+        assert_eq!(state.sub_mode(), None);
+        assert_eq!(state.origin(), scrolled);
+
+        // Select a figure and open a sub-mode again, then redo across Import (Whole).
+        state.select(Some(shape_id(2)));
+        state.set_sub_mode(Some(SubMode::StrokeSelect));
+        state.redo();
+        assert_eq!(state.session().diagram().shape_count(), 4);
+        assert_eq!(state.selected_ids(), Vec::new());
+        assert_eq!(state.sub_mode(), None);
+        assert_eq!(state.origin(), scrolled);
+    }
 }
