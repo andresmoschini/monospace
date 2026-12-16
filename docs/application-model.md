@@ -492,7 +492,8 @@ sub-mode (such as `STROKE_SELECT`) is active:
    unclaimed by any layer are ignored by the application (`Control::Continue`), preserving the
    active sub-mode and canvas state without unwanted mutation. The forced exit `Ctrl+Shift+Q` is
    `Reach::Always` and is answered before the region, so it is not part of this rule. A history walk
-   selects the figure the step it crossed touched and drops any active sub-mode
+   selects the figure a single-target step touched — or clears selection for a whole-diagram step
+   (`Affected::Whole`, #478) — and drops any active sub-mode
    ([#299](https://github.com/andresmoschini/monospace/issues/299)).
 
 **A sub-mode ends when the thing it edits stops being the thing selected, and a walk ends it whether
@@ -560,9 +561,12 @@ survives every move**, because the figure is still there under the same identity
 menu's entry, and both apply that same action rather than a code path each: `Ctrl+Z` and **Undo**,
 `Ctrl+Shift+Z` and **Redo**. **The application keeps no position**, so each action asks the session
 to walk one step rather than naming where to go; at either end the session answers with itself, and
-a press of `Ctrl+Z` or `Ctrl+Shift+Z` there changes nothing and still owes the frame, because the
-shortcut stays `Reach::Unclaimed` and the action was carried out. **The Edit entries keep their
-labels and positions while reflecting what the walk can give back**
+a press of `Ctrl+Z` or `Ctrl+Shift+Z` there changes nothing, leaves selection and any active
+sub-mode alone, and still owes the frame, because the shortcut stays `Reach::Unclaimed` and the
+action was carried out. Crossing a single-target step selects its figure if present and nothing
+otherwise; crossing a whole-diagram step (`Affected::Whole`, #478) clears selection provisionally;
+both end any active sub-mode and preserve the view. **The Edit entries keep their labels and
+positions while reflecting what the walk can give back**
 ([#231](https://github.com/andresmoschini/monospace/issues/231)): `Edit > Undo` is disabled when
 `!can_undo` and `Edit > Redo` is disabled when `!can_redo`. A disabled entry is drawn with
 `Modifier::DIM` across the whole row, is never selected or reversed (opening `Edit` lands on the
@@ -879,6 +883,9 @@ framework's buffer one at a time.
 - A walk whose figure the resulting drawing does not hold selects nothing: undo of a creation and
   redo of a removal both leave `IDLE`
   ([#299](https://github.com/andresmoschini/monospace/issues/299)).
+- Walking a whole-diagram step (`Affected::Whole`, #478) clears the selection, drops any active
+  sub-mode, and preserves the view; a walk at a history boundary leaves selection and sub-mode
+  alone.
 - Pressing `s` while a box, line, or connector is selected transitions `DiagramState` to
   `SubMode::StrokeSelect` and requests a repaint.
 - In `StrokeSelect`, keys `1..=5` set the corresponding stroke, reset `sub_mode = None`, and return

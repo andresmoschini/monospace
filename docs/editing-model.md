@@ -229,9 +229,12 @@ and it is why the command is stored rather than derived.
 say.** Every command that carries an `id` names it there; `Add` carries no identity, because the
 diagram assigns one, so `apply_to` hands the identity back beside the diagram and the step records
 it. **`Hang` names the connector whose end moved**, not the `target` it hangs from: what the step
-changed is the figure a walk over the history has to find. **Recorded rather than derived**, because
-the one command that cannot name what it made leaves nothing to read it off, and comparing the two
-diagrams would not tell a figure moved one cell from the same figure teleported.
+changed is the figure a walk over the history has to find. Whole-diagram commands such as `Clear`
+record `Affected::Whole` (even when only one figure was removed), which keeps a whole-diagram step
+distinct from `None` — no step in the requested direction — on `affected_by_undo` and
+`affected_by_redo`. **Recorded rather than derived**, because the one command that cannot name what
+it made leaves nothing to read it off, and comparing the two diagrams would not tell a figure moved
+one cell from the same figure teleported.
 
 **The state a command found is the step before it.** A step therefore says what a command produced
 rather than what it started from, and what it started from is one place further back — which is what
@@ -254,16 +257,16 @@ unresolved_ says what is left to write.
 command naming a figure the diagram does not hold changes nothing, and neither does one whose change
 gives back the figure it found — a box at its smallest shrunk again, a line at its shortest shrunk
 again, a connector resized, a figure brought forward or to the front when it is already at the
-front, or backward or to the back when it is already at the back, or a figure set to the stroke it
-already has. **A step is a change**, and a step that gives the same diagram back is one `Undo`
-presses past: a person who presses it once sees nothing happen.
+front, or backward or to the back when it is already at the back, a figure set to the stroke it
+already has, or `Clear` on an already empty diagram. **A step is a change**, and a step that gives
+the same diagram back is one `Undo` presses past: a person who presses it once sees nothing happen.
 
 **What answers it is the command, and not the caller.** The session does not ask what was meant; it
 asks the command what it did, and `apply_to` answers with the diagram it leaves or with nothing at
 all. **Why not** recording the step and letting `Undo` skip it: the empty steps stay in the history,
 and `can_undo` stops being answerable without walking it. **Why not** comparing the two diagrams in
-the session: a diagram holds no equality of its own, and the command already knows which figure it
-touched.
+the session: a diagram holds no equality of its own, and the command already knows whether it
+changed anything and what scope it touched.
 
 **A command that changes nothing leaves the history untouched, what was ahead included.** The
 position does not move, so a no-op between a give-back and a redo discards no branch. **A branch is
@@ -344,13 +347,14 @@ ambiguity is worth one sentence rather than two names, because both are diagrams
 
 - Giving back every step in order reaches the diagram the session was created over.
 - Redoing them reaches the diagram the session held before any of it was given back.
-- A step names the figure its command touched — the `id` for every command that carries one, and for
-  `Add` the identity the diagram assigned — and a session answers which figure the step behind and
-  the step ahead touched without walking either.
+- A step records the scope its command touched — `Affected::One(id)` for single-target commands (the
+  command's `id`, or for `Add` the identity the diagram assigned) and `Affected::Whole` for
+  whole-diagram commands such as `Clear` — and a session answers `Some(scope)` for the step behind
+  or ahead, distinct from `None` at either boundary, without walking either.
 - A command that changes nothing — a figure the diagram does not hold, a box at its smallest, a line
   at its shortest shrunk again, a connector resized, a figure brought forward or to the front at the
-  front, or backward or to the back at the back — leaves the diagram equal, records no step, and
-  leaves what was ahead of the position ahead.
+  front, backward or to the back at the back, or `Clear` on an already empty diagram — leaves the
+  diagram equal, records no step, and leaves what was ahead of the position ahead.
 - A command that changed the diagram, carried out after a step was given back, leaves nothing ahead
   of the position to give.
 - Each command is what one of the diagram's eight operations becomes, and no command reaches the
