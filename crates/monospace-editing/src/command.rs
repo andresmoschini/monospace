@@ -2,6 +2,8 @@
 //! diagram's own operation underneath. See the _Vocabulary_ row for `Command` and §2 of
 //! [`docs/editing-model.md`](../../../docs/editing-model.md).
 
+use std::collections::HashSet;
+
 use monospace_diagram::{
     Anchor, Delta, Diagram, Direction, End, EndpointAt, Reference, Shape, ShapeId, Stroke,
     Terminal, Text,
@@ -208,7 +210,6 @@ impl Command {
     /// command names its figure — with `Hang` naming the connector rather than the target it hangs
     /// from — and records `Affected::One(id)`. Whole-diagram commands (`Clear`, `Import`) record
     /// `Affected::Whole`.
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn apply_to(&self, diagram: &Diagram) -> Option<(Diagram, Affected)> {
         match self {
             Self::Add { shape } => {
@@ -272,68 +273,54 @@ impl Command {
             Self::Remove { id } => diagram
                 .get(*id)
                 .map(|_| (diagram.remove(*id), Affected::One(*id))),
-            Self::Import { diagram: source } => {
-                let source = source.clone();
-
-                // Retained figures: start with all source figures, then repeatedly drop connectors
-                // naming a figure outside the remaining set.
-                let mut retained: Vec<ShapeId> = source.shapes().map(|(id, _)| id).collect();
-                loop {
-                    let set: std::collections::HashSet<ShapeId> =
-                        retained.iter().copied().collect();
-                    let mut changed = false;
-                    retained.retain(|id| {
-                        if let Some(Shape::Connector { from, to, .. }) = source.get(*id) {
-                            let from_ok = match from.at {
-                                EndpointAt::Reference(reference) => set.contains(&reference.id),
-                                EndpointAt::Absolute { .. } => true,
-                            };
-                            let to_ok = match to.at {
-                                EndpointAt::Reference(reference) => set.contains(&reference.id),
-                                EndpointAt::Absolute { .. } => true,
-                            };
-                            if !(from_ok && to_ok) {
-                                changed = true;
-                                return false;
-                            }
-                        }
-                        true
-                    });
-                    if !changed {
-                        break;
-                    }
-                }
-
-                if retained.is_empty() {
-                    return None;
-                }
-
-                // Add each survivor in drawing order, keeping the assigned identity.
-                let mut current = diagram.clone();
-                let mut mapping: Vec<(ShapeId, ShapeId)> = Vec::new();
-                for old in &retained {
-                    let shape = source.get(*old).cloned().unwrap();
-                    let (next, new_id) = current.add(shape);
-                    current = next;
-                    mapping.push((*old, new_id));
-                }
-
-                // Replace each imported figure with its renamed copy.
-                for old in &retained {
-                    let new_id = mapping
-                        .iter()
-                        .find(|(original, _)| *original == *old)
-                        .map(|(_, new)| *new)
-                        .unwrap();
-                    let shape = source.get(*old).cloned().unwrap();
-                    let renamed = shape.with_renamed_references(&mapping);
-                    current = current.replace(new_id, renamed);
-                }
-
-                Some((current, Affected::Whole))
-            }
+            Self::Import { diagram: source } => import(diagram, source),
             Self::Clear => (diagram.shape_count() > 0).then(|| (diagram.clear(), Affected::Whole)),
         }
+    }
+}
+
+/// Appends the retained figures of `source` onto `diagram` under fresh identities and renames
+/// references among them, or answers `None` when nothing survives.
+fn import(diagram: &Diagram, source: &Diagram) -> Option<(Diagram, Affected)> {
+    let mut retained: Vec<(ShapeId, &Shape)> = source.shapes().collect();
+    loop {
+        let present: HashSet<ShapeId> = retained.iter().map(|(id, _)| *id).collect();
+        let before = retained.len();
+        retained.retain(|(_, shape)| match shape {
+            Shape::Connector { from, to, .. } => {
+                endpoint_in_set(from.at, &present) && endpoint_in_set(to.at, &present)
+            }
+            Shape::Box { .. } | Shape::Line { .. } => true,
+        });
+        if retained.len() == before {
+            break;
+        }
+    }
+
+    if retained.is_empty() {
+        return None;
+    }
+
+    let mut current = diagram.clone();
+    let mut mapping: Vec<(ShapeId, ShapeId)> = Vec::with_capacity(retained.len());
+    for &(old, shape) in &retained {
+        let (next, new_id) = current.add(shape.clone());
+        current = next;
+        mapping.push((old, new_id));
+    }
+
+    for (&(_, shape), &(_, new_id)) in retained.iter().zip(&mapping) {
+        let renamed = shape.with_renamed_references(&mapping);
+        current = current.replace(new_id, renamed);
+    }
+
+    Some((current, Affected::Whole))
+}
+
+fn endpoint_in_set(at: EndpointAt, present: &HashSet<ShapeId>) -> bool {
+    match at {
+        EndpointAt::Reference(reference) => present.contains(&reference.id),
+        EndpointAt::Absolute { .. } => true,
     }
 }
 

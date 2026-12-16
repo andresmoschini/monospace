@@ -922,6 +922,7 @@ impl Shape {
             },
         }
     }
+
     /// This figure with every reference endpoint renamed according to `renames`.
     ///
     /// Each entry renames one original identity to its new one. A reference is renamed at most
