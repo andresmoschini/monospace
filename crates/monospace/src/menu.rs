@@ -419,7 +419,7 @@ fn meaning(label: usize, entry: usize) -> Reply {
         (FILE, SAVE) => Reply::Act(Action::Save),
         (FILE, EXPORT_TEXT) => Reply::Act(Action::ExportText),
         (FILE, OPEN_DEMO) => Reply::Act(Action::OpenDemo),
-        (FILE, QUIT) => Reply::Quit { forced: false },
+        (FILE, QUIT) => Reply::quit(),
         (EDIT, UNDO) => Reply::Act(Action::Undo),
         (EDIT, REDO) => Reply::Act(Action::Redo),
         (HELP, ABOUT) => Reply::Act(Action::About),

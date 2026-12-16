@@ -181,12 +181,28 @@ pub(crate) enum Reply {
     /// dialog may not swallow, so it is `shortcuts`' first reach, and the one answer nothing else
     /// may be added to.
     Quit {
-        #[allow(dead_code)]
+        #[cfg_attr(
+            not(test),
+            expect(
+                dead_code,
+                reason = "carried for #189's unsaved-changes check; dropping Debug/PartialEq removed the only non-test reads"
+            )
+        )]
         forced: bool,
     },
 }
 
 impl Reply {
+    /// The way out, as the menu's entry and the shortcut it shows answer it.
+    pub(crate) const fn quit() -> Reply {
+        Reply::Quit { forced: false }
+    }
+
+    /// The forced exit, as `Ctrl+Shift+Q` answers it.
+    pub(crate) const fn force_quit() -> Reply {
+        Reply::Quit { forced: true }
+    }
+
     /// This answer, raised to a frame where it owes none.
     ///
     /// **It raises and never lowers.** Only an answer that owes no frame becomes `Repaint`; an
@@ -226,11 +242,12 @@ mod tests {
 
     fn reply_eq(a: &Reply, b: &Reply) -> bool {
         match (a, b) {
+            (Reply::Ignored, Reply::Ignored)
+            | (Reply::Consumed, Reply::Consumed)
+            | (Reply::Repaint, Reply::Repaint)
+            | (Reply::Act(Action::About), Reply::Act(Action::About)) => true,
             (Reply::Quit { forced: x }, Reply::Quit { forced: y }) => x == y,
-            (Reply::Act(x), Reply::Act(y)) => {
-                std::mem::discriminant(x) == std::mem::discriminant(y)
-            }
-            _ => std::mem::discriminant(a) == std::mem::discriminant(b),
+            _ => false,
         }
     }
 
@@ -241,8 +258,8 @@ mod tests {
             Reply::Consumed,
             Reply::Repaint,
             Reply::Act(Action::About),
-            Reply::Quit { forced: false },
-            Reply::Quit { forced: true },
+            Reply::quit(),
+            Reply::force_quit(),
         ]
     }
 
@@ -257,7 +274,7 @@ mod tests {
                 Reply::Ignored | Reply::Consumed => {
                     assert!(matches!(raised, Reply::Repaint), "reply was not raised");
                 }
-                _ => assert!(reply_eq(&raised, &reply), " was lowered or changed"),
+                _ => assert!(reply_eq(&raised, &reply), "reply was lowered or changed"),
             }
         }
     }

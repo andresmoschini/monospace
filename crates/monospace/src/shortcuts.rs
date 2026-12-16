@@ -73,7 +73,7 @@ const SHORTCUTS: &[Shortcut] = &[
     Shortcut {
         key: KeyCode::Char('Q'),
         modifiers: KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
-        reply: Reply::Quit { forced: true },
+        reply: Reply::force_quit(),
         reach: Reach::Always,
     },
     Shortcut {
@@ -97,7 +97,7 @@ const SHORTCUTS: &[Shortcut] = &[
     Shortcut {
         key: KeyCode::Char('q'),
         modifiers: KeyModifiers::CONTROL,
-        reply: Reply::Quit { forced: false },
+        reply: Reply::quit(),
         reach: Reach::Unclaimed,
     },
     Shortcut {
