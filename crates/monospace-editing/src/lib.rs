@@ -30,7 +30,7 @@ mod session;
 mod step;
 mod utilities;
 
-pub use command::Command;
+pub use command::{Affected, Command};
 pub use monospace_diagram::{Direction, End, Terminal};
 pub use session::Session;
 pub(crate) use step::Step;

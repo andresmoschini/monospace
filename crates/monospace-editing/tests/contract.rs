@@ -21,7 +21,7 @@ use monospace_core::{
 use monospace_diagram::{
     Anchor, Delta, Diagram, End, Endpoint, EndpointAt, Reference, Shape, ShapeId,
 };
-use monospace_editing::{Command, Session};
+use monospace_editing::{Affected, Command, Session};
 
 /// The specification's window: `window(8, 3)`, wide enough for a four-cell box at the origin and
 /// for the same box four cells to the right, which is the largest displacement the worked example
@@ -2360,7 +2360,7 @@ fn affected_by_undo_and_redo_name_the_figure_each_step_touched() {
     let rotated = Session::new(line).perform(Command::RotateLine { id: id(1) });
     assert_eq!(
         rotated.affected_by_undo(),
-        Some(id(1)),
+        Some(Affected::One(id(1))),
         "`RotateLine` named another figure"
     );
 
@@ -2376,7 +2376,7 @@ fn affected_by_undo_and_redo_name_the_figure_each_step_touched() {
     });
     assert_eq!(
         detached.affected_by_undo(),
-        Some(id(3)),
+        Some(Affected::One(id(3))),
         "`DetachEndpoint` named another figure"
     );
 
@@ -2392,7 +2392,7 @@ fn affected_by_undo_and_redo_name_the_figure_each_step_touched() {
     });
     assert_eq!(
         reset.affected_by_undo(),
-        Some(id(3)),
+        Some(Affected::One(id(3))),
         "`ResetEndpoint` named another figure"
     );
 }
@@ -2499,7 +2499,7 @@ fn holds_the_figure(diagram: &Diagram, command: &Command, expected: ShapeId) {
 
     assert_eq!(
         walked.affected_by_undo(),
-        Some(expected),
+        Some(Affected::One(expected)),
         "{command:?} recorded the wrong figure"
     );
     assert_eq!(
@@ -2517,7 +2517,7 @@ fn holds_the_figure(diagram: &Diagram, command: &Command, expected: ShapeId) {
     );
     assert_eq!(
         given_back.affected_by_redo(),
-        Some(expected),
+        Some(Affected::One(expected)),
         "{command:?} lost its figure when it was walked back"
     );
 }
@@ -2536,7 +2536,7 @@ fn the_affected_figure_of_an_add_is_the_one_the_diagram_assigned() {
     assert_eq!(assigned, id(1), "the diagram assigned another identity");
     assert_eq!(
         added.affected_by_undo(),
-        Some(assigned),
+        Some(Affected::One(assigned)),
         "`add` recorded another figure"
     );
 
@@ -2545,19 +2545,19 @@ fn the_affected_figure_of_an_add_is_the_one_the_diagram_assigned() {
     });
     assert_eq!(
         performed.affected_by_undo(),
-        Some(assigned),
+        Some(Affected::One(assigned)),
         "`perform(Add)` recorded another figure than `add`"
     );
 
     let second = added.add(small_box(Pos { x: 2, y: 0 })).0;
     assert_eq!(
         second.affected_by_undo(),
-        Some(id(2)),
+        Some(Affected::One(id(2))),
         "the second add recorded the first identity"
     );
     assert_eq!(
         second.undo().affected_by_redo(),
-        Some(id(2)),
+        Some(Affected::One(id(2))),
         "walking the second add back lost its figure"
     );
 }

@@ -25,6 +25,17 @@ use monospace_diagram::{
 /// the diagram a command leaves, so one naming a figure the diagram does not hold, and one
 /// whose change gives the figure back, leave the history where it was. See
 /// [`Session`](crate::Session) and §5 of the model.
+///
+/// The scope a command recorded as its step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Affected {
+    /// A command with one target figure.
+    One(ShapeId),
+    /// A command that changed the whole diagram.
+    Whole,
+}
+
+/// One thing a caller means to do to a diagram.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// The figure goes `by`, along each axis.
@@ -189,11 +200,11 @@ impl Command {
     /// this is the call that learns which one it was. Every other command names its figure, and
     /// `Hang` names the connector rather than the target it hangs from — the figure the command
     /// changed is the one a walk has to select.
-    pub(crate) fn apply_to(&self, diagram: &Diagram) -> Option<(Diagram, ShapeId)> {
+    pub(crate) fn apply_to(&self, diagram: &Diagram) -> Option<(Diagram, Affected)> {
         match *self {
             Self::Add { ref shape } => {
                 let (made, id) = diagram.add(shape.clone());
-                Some((made, id))
+                Some((made, Affected::One(id)))
             }
             Self::Move { id, by } => touched(diagram, id, |shape| shape.displaced_by(by)),
             Self::Resize { id, by } => touched(diagram, id, |shape| shape.resized_by(by)),
@@ -241,11 +252,21 @@ impl Command {
                     diagram,
                 )
             }),
-            Self::Forward { id } => diagram.can_forward(id).then(|| (diagram.forward(id), id)),
-            Self::Backward { id } => diagram.can_backward(id).then(|| (diagram.backward(id), id)),
-            Self::ToFront { id } => diagram.can_forward(id).then(|| (diagram.to_front(id), id)),
-            Self::ToBack { id } => diagram.can_backward(id).then(|| (diagram.to_back(id), id)),
-            Self::Remove { id } => diagram.get(id).map(|_| (diagram.remove(id), id)),
+            Self::Forward { id } => diagram
+                .can_forward(id)
+                .then(|| (diagram.forward(id), Affected::One(id))),
+            Self::Backward { id } => diagram
+                .can_backward(id)
+                .then(|| (diagram.backward(id), Affected::One(id))),
+            Self::ToFront { id } => diagram
+                .can_forward(id)
+                .then(|| (diagram.to_front(id), Affected::One(id))),
+            Self::ToBack { id } => diagram
+                .can_backward(id)
+                .then(|| (diagram.to_back(id), Affected::One(id))),
+            Self::Remove { id } => diagram
+                .get(id)
+                .map(|_| (diagram.remove(id), Affected::One(id))),
         }
     }
 }
@@ -261,9 +282,9 @@ fn touched(
     diagram: &Diagram,
     id: ShapeId,
     change: impl FnOnce(&Shape) -> Shape,
-) -> Option<(Diagram, ShapeId)> {
+) -> Option<(Diagram, Affected)> {
     let before = diagram.get(id)?;
     let after = change(before);
 
-    (after != *before).then(|| (diagram.replace(id, after), id))
+    (after != *before).then(|| (diagram.replace(id, after), Affected::One(id)))
 }

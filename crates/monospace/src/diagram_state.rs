@@ -20,7 +20,7 @@ use monospace_core::{
     OwnerReader, Pos, ShapeId, Size, Stroke, SymbolStyleName, Terminal, Window,
 };
 use monospace_diagram::{Endpoint, Shape};
-use monospace_editing::{Command, Session};
+use monospace_editing::{Affected, Command, Session};
 use rat_widget::event::ScrollOutcome;
 use rat_widget::scrolled::{ScrollAreaState, ScrollState};
 use ratatui_core::layout::{Position, Rect};
@@ -625,14 +625,24 @@ impl DiagramState {
     /// redo of a `Remove` both take the figure the step touched out of the drawing, and a selection
     /// names a figure the diagram holds.
     ///
+    /// **A whole-diagram step clears the selection** (#478 D5): crossing `Whole` leaves nothing
+    /// selected, because nothing in the command distinguishes one figure.
+    ///
     /// **The sub-mode always drops, even when the identity does not change** (D4): `select` would
     /// answer that nothing changed and keep it, and the step may have changed the very attribute the
     /// sub-mode edits — an endpoint, a stroke, a place in the order.
     ///
     /// **Nothing here moves the view** (D5): the origin is the state's, and a walk is not a scroll.
-    fn walked_to(&mut self, affected: ShapeId) {
-        let selection = self.session.diagram().get(affected).map(|_| affected);
-        self.select(selection);
+    fn walked_to(&mut self, affected: Affected) {
+        match affected {
+            Affected::One(id) => {
+                let selection = self.session.diagram().get(id).map(|_| id);
+                self.select(selection);
+            }
+            Affected::Whole => {
+                self.selected.clear();
+            }
+        }
         self.sub_mode = None;
     }
 

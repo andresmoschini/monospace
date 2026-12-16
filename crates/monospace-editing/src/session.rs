@@ -6,7 +6,7 @@ use monospace_diagram::{Diagram, Shape, ShapeId};
 use rpds::VectorSync;
 
 use crate::utilities::kept_first;
-use crate::{Command, Step};
+use crate::{Affected, Command, Step};
 
 /// A diagram being edited, the steps behind and ahead of it, and a position among them.
 ///
@@ -165,7 +165,7 @@ impl Session {
     /// is that `id`, and for `Command::Add` it is the identity the diagram assigned — the one case
     /// the command alone cannot name, which is why the step records it (§5 of the editing model).
     #[must_use]
-    pub fn affected_by_undo(&self) -> Option<ShapeId> {
+    pub fn affected_by_undo(&self) -> Option<Affected> {
         self.position
             .checked_sub(1)
             .and_then(|index| self.steps.get(index))
@@ -177,7 +177,7 @@ impl Session {
     /// **The other direction of [`affected_by_undo`](Session::affected_by_undo)**, asked the same
     /// way and recorded the same way.
     #[must_use]
-    pub fn affected_by_redo(&self) -> Option<ShapeId> {
+    pub fn affected_by_redo(&self) -> Option<Affected> {
         self.steps.get(self.position).map(|step| step.affected)
     }
 
@@ -311,7 +311,7 @@ impl Session {
     pub fn add(&self, shape: Shape) -> (Self, ShapeId) {
         let (made, id) = self.diagram().add(shape.clone());
         let mut steps = kept_first(&self.steps, self.position);
-        steps.push_back_mut(Step::new(Command::Add { shape }, id, made));
+        steps.push_back_mut(Step::new(Command::Add { shape }, Affected::One(id), made));
 
         (
             Self {

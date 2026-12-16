@@ -2,9 +2,9 @@
 //! See the _Vocabulary_ row for `Step` and §5 of
 //! [`docs/editing-model.md`](../../../docs/editing-model.md).
 
-use monospace_diagram::{Diagram, ShapeId};
+use monospace_diagram::Diagram;
 
-use crate::Command;
+use crate::{Affected, Command};
 
 /// What a session pushes after it carries out a command that changed the diagram.
 ///
@@ -51,13 +51,13 @@ pub(crate) struct Step {
     /// hands the identity back beside the diagram for that command as for every other. For the
     /// commands that name a figure this is the `id`; for `Hang` it is the connector, not the target
     /// it hangs from.
-    pub(crate) affected: ShapeId,
+    pub(crate) affected: Affected,
 }
 
 impl Step {
     /// The step `command` leaves behind: `diagram` as that command made it, beside the figure
     /// `affected` it touched.
-    pub(crate) fn new(command: Command, affected: ShapeId, diagram: Diagram) -> Self {
+    pub(crate) fn new(command: Command, affected: Affected, diagram: Diagram) -> Self {
         Self {
             diagram,
             command,

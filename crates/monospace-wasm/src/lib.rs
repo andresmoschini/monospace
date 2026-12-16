@@ -70,7 +70,7 @@ use monospace_diagram::{
     Anchor, Delta, Diagram, End, Endpoint as DiagramEndpoint, Reference, Shape as DiagramShape,
     ShapeId,
 };
-use monospace_editing::{Command as EditingCommand, Session};
+use monospace_editing::{Affected, Command as EditingCommand, Session};
 use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 use wasm_bindgen::prelude::*;
@@ -1097,7 +1097,7 @@ impl MonospaceSession {
         let (session, affected) =
             perform_command(&self.session, command.into()).map_err(|message| thrown(&message))?;
         self.session = session;
-        Ok(id_or_null(affected))
+        Ok(affected_to_js(affected))
     }
 
     /// Adds `shape` to the front of the drawing order, records a step and answers the
@@ -1120,7 +1120,7 @@ impl MonospaceSession {
     pub fn undo(&mut self) -> JsValue {
         let (session, affected) = undo_session(&self.session);
         self.session = session;
-        id_or_null(affected)
+        affected_to_js(affected)
     }
 
     /// Carries the step ahead of the position out again, answering the id it touched,
@@ -1128,7 +1128,7 @@ impl MonospaceSession {
     pub fn redo(&mut self) -> JsValue {
         let (session, affected) = redo_session(&self.session);
         self.session = session;
-        id_or_null(affected)
+        affected_to_js(affected)
     }
 
     /// Whether there is a step behind the position.
@@ -1269,7 +1269,7 @@ fn serialize_session(session: &Session) -> Result<String, String> {
 fn perform_command(
     session: &Session,
     command: EditingCommand,
-) -> Result<(Session, Option<ShapeId>), String> {
+) -> Result<(Session, Option<Affected>), String> {
     let before = serialize_session(session)?;
     let next = session.perform(command);
     let after = serialize_session(&next)?;
@@ -1290,7 +1290,7 @@ fn add_shape(session: &Session, shape: DiagramShape) -> (Session, ShapeId) {
 }
 
 /// Gives the step behind the position back, answering the id it touched.
-fn undo_session(session: &Session) -> (Session, Option<ShapeId>) {
+fn undo_session(session: &Session) -> (Session, Option<Affected>) {
     if session.can_undo() {
         (session.undo(), session.affected_by_undo())
     } else {
@@ -1299,7 +1299,7 @@ fn undo_session(session: &Session) -> (Session, Option<ShapeId>) {
 }
 
 /// Carries the step ahead of the position out again, answering the id it touched.
-fn redo_session(session: &Session) -> (Session, Option<ShapeId>) {
+fn redo_session(session: &Session) -> (Session, Option<Affected>) {
     if session.can_redo() {
         (session.redo(), session.affected_by_redo())
     } else {
@@ -1313,9 +1313,14 @@ fn render_session(session: &Session, window: WindowRect) -> Result<RenderedPictu
     Ok(render_diagram(session.diagram(), window))
 }
 
-/// An affected id as JavaScript's number, or `null` when there is none.
-fn id_or_null(id: Option<ShapeId>) -> JsValue {
-    id.map_or(JsValue::NULL, |id| JsValue::from(ordinal_of(id)))
+/// An affected scope as a number for `One`, `"whole"` for `Whole`, or `null`
+/// when there is no step.
+fn affected_to_js(affected: Option<Affected>) -> JsValue {
+    match affected {
+        None => JsValue::NULL,
+        Some(Affected::One(id)) => JsValue::from(ordinal_of(id)),
+        Some(Affected::Whole) => JsValue::from_str("whole"),
+    }
 }
 
 /// Serializes a value at this boundary with missing fields as `null`, not
@@ -1348,7 +1353,7 @@ mod tests {
 
     use monospace_core::{Direction, Pos, Size, Stroke, Terminal as CoreTerminal, Text};
     use monospace_diagram::{Anchor, Delta, End, Shape as DiagramShape, ShapeId};
-    use monospace_editing::Command as EditingCommand;
+    use monospace_editing::{Affected, Command as EditingCommand};
 
     use super::{
         CommandInput, Description, FootprintDescription, RenderedPicture, ShapeInput, WindowRect,
@@ -2013,7 +2018,7 @@ mod tests {
         assert!(added.can_undo() && !added.can_redo());
 
         let (undone, affected) = undo_session(&added);
-        assert_eq!(affected, Some(id(1)));
+        assert_eq!(affected, Some(Affected::One(id(1))));
         assert_eq!(
             serialize_session(&undone).expect("the undone session serializes"),
             r#"{
@@ -2025,7 +2030,7 @@ mod tests {
         );
 
         let (redone, affected) = super::redo_session(&undone);
-        assert_eq!(affected, Some(id(1)));
+        assert_eq!(affected, Some(Affected::One(id(1))));
         assert_eq!(
             serialize_session(&redone).expect("the redone session serializes"),
             serialize_session(&added).expect("the added session serializes")
@@ -2052,7 +2057,7 @@ mod tests {
             },
         )
         .expect("a move of a figure the diagram holds changes it");
-        assert_eq!(affected, Some(id(1)));
+        assert_eq!(affected, Some(Affected::One(id(1))));
         let moved_text = serialize_session(&moved).expect("the moved drawing serializes");
         assert_ne!(moved_text, opened_text);
 
@@ -2330,7 +2335,7 @@ mod tests {
             },
         )
         .expect("the move is valid");
-        assert_eq!(affected, Some(id(1)));
+        assert_eq!(affected, Some(Affected::One(id(1))));
         let moved_footprint = Some(footprint((2, 3), (4, 4)));
         assert_eq!(footprint_session(&moved), moved_footprint);
 
