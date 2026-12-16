@@ -251,19 +251,26 @@ diagram with a single box explicitly placed under id `1` and `next_id: 1`.
 
 ## What proves it
 
-Planned checks; the building stage supplies the test names and results.
-
-- Diagram tests (1, 5, 10): inspect both input and result for empty and populated diagrams, a
-  caller-supplied identity at the counter and an occupied `u16::MAX` freed by clear.
-- Editing tests (2–7): walk the examples in both directions, compare ordered figures and counters,
-  and query the scope before each walk and at both boundaries. Exercise both ways to add and a
-  removal that freezes a reference. Undo a changing edit on a nonempty diagram, clear, and verify
-  the discarded edit cannot be redone.
-- TUI tests (8): supply a session with a clear in its history. Walk both ways, including redo with a
-  selection and active sub-mode. Contrast `One` and a walk at a boundary.
-- WASM tests and `crates/monospace-wasm/example.ts` (2–7, 9): check the table's exact answers,
-  `canUndo()` and `canRedo()` across a no-op, canonical restoration, and numbering after reopening
-  the cleared description.
+- Diagram tests (rules 1, 5, 10) in `crates/monospace-diagram/src/diagram.rs`:
+  `clear_empties_shapes_and_order_preserving_counter_and_input`,
+  `add_after_clear_issues_preserved_counter_including_freed_ordinal`,
+  `clear_at_u16_max_frees_ceiling_for_one_add`, and `second_add_after_clear_at_u16_max_panics`.
+- Editing tests (rules 2–7) in `crates/monospace-editing/tests/contract.rs`:
+  `each_command_becomes_one_of_the_diagrams_eight_operations`,
+  `clear_on_nonempty_diagram_records_one_whole_step_and_restores_on_undo`,
+  `clear_on_empty_diagram_records_no_step_and_preserves_redo`,
+  `clear_on_nonempty_diagram_from_behind_end_discards_redo`,
+  `clear_add_walk_restores_each_snapshot_when_ordinal_is_reused`, and
+  `affected_scope_distinguishes_one_from_whole_and_boundaries`.
+- TUI tests (rule 8) in `crates/monospace/src/diagram_state.rs`:
+  `walking_a_whole_step_clears_selection_drops_sub_mode_and_preserves_view`.
+- WASM tests (rules 2–7, 9) in `crates/monospace-wasm/src/lib.rs`:
+  `every_command_kind_maps_to_its_command`,
+  `clear_records_whole_restores_canonical_description_and_preserves_counter`,
+  `clear_of_empty_diagram_is_a_no_op_and_clear_of_nonempty_discards_redo`, and
+  `clear_add_walk_table_answers_exact_scopes_and_counters`; plus runtime assertions in
+  `crates/monospace-wasm/example.ts` exercising the boundary table, canonical restoration, reopen
+  numbering, and redo discard.
 
 ## Open questions
 
