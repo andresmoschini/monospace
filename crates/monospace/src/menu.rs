@@ -760,7 +760,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Repaint),
-            "Alt+F did not report a screen change: "
+            "Alt+F did not report a screen change"
         );
         assert_eq!(chrome.leaf(), Focus::Bar, "Alt+F did not focus the bar");
         assert!(chrome.popup_active(), "the drop-down did not open");
@@ -769,7 +769,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Repaint),
-            "escape did not report a screen change: "
+            "escape did not report a screen change"
         );
         assert_eq!(
             chrome.leaf(),
@@ -851,7 +851,7 @@ mod tests {
             Focus::Bar,
             "F10 left the keyboard where it was"
         );
-        assert!(matches!(outcome, Reply::Repaint), "F10 answered ");
+        assert!(matches!(outcome, Reply::Repaint), "F10 did not repaint");
         assert!(chrome.popup_active(), "F10 did not open a drop-down");
 
         let outcome = handle(&key(KeyCode::F(10)), &mut chrome);
@@ -861,7 +861,10 @@ mod tests {
             Focus::Region,
             "second F10 left the keyboard on the bar"
         );
-        assert!(matches!(outcome, Reply::Repaint), "second F10 answered ");
+        assert!(
+            matches!(outcome, Reply::Repaint),
+            "second F10 did not repaint"
+        );
         assert!(!chrome.popup_active(), "second F10 left the drop-down open");
     }
 
@@ -879,7 +882,10 @@ mod tests {
             "the escape left the keyboard on the bar"
         );
         assert!(!chrome.popup_active(), "the escape left the drop-down open");
-        assert!(matches!(outcome, Reply::Repaint), "the escape answered ");
+        assert!(
+            matches!(outcome, Reply::Repaint),
+            "the escape did not repaint"
+        );
     }
 
     /// **`Alt+E` while `File` is open switches to `Edit` directly without triggering `File > Export
@@ -894,7 +900,7 @@ mod tests {
             &mut chrome,
         );
 
-        assert!(matches!(outcome, Reply::Repaint), "Alt+E answered ");
+        assert!(matches!(outcome, Reply::Repaint), "Alt+E did not repaint");
         assert_eq!(chrome.leaf(), Focus::Bar, "Alt+E left the bar");
         assert!(chrome.popup_active(), "Alt+E closed the drop-down");
         assert_eq!(
@@ -916,7 +922,7 @@ mod tests {
             &mut chrome,
         );
 
-        assert!(matches!(outcome, Reply::Repaint), "Alt+F answered ");
+        assert!(matches!(outcome, Reply::Repaint), "Alt+F did not repaint");
         assert_eq!(
             chrome.leaf(),
             Focus::Region,
@@ -937,7 +943,10 @@ mod tests {
 
         let outcome = handle(&key(KeyCode::Char('f')), &mut chrome);
 
-        assert!(matches!(outcome, Reply::Repaint), "bare 'f' answered ");
+        assert!(
+            matches!(outcome, Reply::Repaint),
+            "bare 'f' did not repaint"
+        );
         assert_eq!(
             chrome.leaf(),
             Focus::Region,
@@ -969,7 +978,10 @@ mod tests {
         let _ = handle(&click(column, row), &mut chrome);
         let outcome = handle(&release, &mut chrome);
 
-        assert!(matches!(outcome, Reply::Repaint), "double-click answered ");
+        assert!(
+            matches!(outcome, Reply::Repaint),
+            "double-click did not repaint"
+        );
         assert_eq!(
             chrome.leaf(),
             Focus::Region,
@@ -1012,7 +1024,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Consumed),
-            "a press the drop-down trapped answered "
+            "a press the drop-down trapped was not consumed"
         );
         assert!(chrome.popup_active(), "the press closed the drop-down");
     }
@@ -1027,7 +1039,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::New)),
-            "the entry did not become the action of new: "
+            "the entry did not become the action of new"
         );
         assert!(
             !chrome.popup_active(),
@@ -1045,7 +1057,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::Open)),
-            "the entry did not become the action of the open dialog: "
+            "the entry did not become the action of the open dialog"
         );
         assert!(
             !chrome.popup_active(),
@@ -1063,7 +1075,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::Save)),
-            "the entry did not become the action of the save dialog: "
+            "the entry did not become the action of the save dialog"
         );
         assert!(
             !chrome.popup_active(),
@@ -1081,7 +1093,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::OpenDemo)),
-            "the entry did not become the action of open demo: "
+            "the entry did not become the action of open demo"
         );
         assert!(
             !chrome.popup_active(),
@@ -1118,7 +1130,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::Undo)),
-            "the entry did not become the action of the undo key: "
+            "the entry did not become the action of the undo key"
         );
         assert!(
             !chrome.popup_active(),
@@ -1162,7 +1174,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::About)),
-            "the entry did not become the action of the About dialog: "
+            "the entry did not become the action of the About dialog"
         );
         assert!(
             !chrome.popup_active(),
@@ -1181,7 +1193,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::Redo)),
-            "the entry did not become the action of the redo key: "
+            "the entry did not become the action of the redo key"
         );
         assert!(
             !chrome.popup_active(),
@@ -1254,7 +1266,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Ignored),
-            "the bar answered a shortcut: "
+            "the bar answered a shortcut"
         );
         assert_eq!(chrome.leaf(), Focus::Bar, "the bar gave the keyboard away");
         assert!(
@@ -1286,7 +1298,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Repaint),
-            "the click did not report a screen change: "
+            "the click did not report a screen change"
         );
         assert!(
             chrome.popup_active(),
@@ -1301,7 +1313,10 @@ mod tests {
 
         let outcome = handle(&key(KeyCode::Char('z')), &mut chrome);
 
-        assert!(matches!(outcome, Reply::Ignored), "");
+        assert!(
+            matches!(outcome, Reply::Ignored),
+            "an unused key was not ignored"
+        );
         assert!(chrome.popup_active(), "an unused key closed the drop-down");
     }
 
@@ -1328,7 +1343,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Act(Action::ExportText)),
-            "the entry did not become the action of the export dialog: "
+            "the entry did not become the action of the export dialog"
         );
         assert!(
             !chrome.popup_active(),

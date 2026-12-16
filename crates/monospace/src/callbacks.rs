@@ -4644,10 +4644,13 @@ mod tests {
     /// field, and the session is asked to walk where the action is carried out.
     #[test]
     fn the_undo_shortcut_says_only_that_it_undoes() {
-        assert!(matches!(
-            shortcuts::handle_unclaimed(&undo_key()),
-            Reply::Act(Action::Undo)
-        ));
+        assert!(
+            matches!(
+                shortcuts::handle_unclaimed(&undo_key()),
+                Reply::Act(Action::Undo)
+            ),
+            "the undo key is not a row of the table, or says something else"
+        );
         assert!(
             matches!(shortcuts::handle_always(&undo_key()), Reply::Ignored),
             "the undo key reaches before the chrome"
@@ -4657,10 +4660,13 @@ mod tests {
     /// **The redo key says a meaning too**, and reaches after the chrome as the undo does.
     #[test]
     fn the_redo_shortcut_says_only_that_it_redoes() {
-        assert!(matches!(
-            shortcuts::handle_unclaimed(&redo_key()),
-            Reply::Act(Action::Redo)
-        ));
+        assert!(
+            matches!(
+                shortcuts::handle_unclaimed(&redo_key()),
+                Reply::Act(Action::Redo)
+            ),
+            "the redo key is not a row of the table, or says something else"
+        );
         assert!(
             matches!(shortcuts::handle_always(&redo_key()), Reply::Ignored),
             "the redo key reaches before the chrome"

@@ -1673,13 +1673,14 @@ fn the_moves_that_change_nothing_record_no_step() {
         Command::ToFront { id: id(3) },
         Command::ToBack { id: id(1) },
     ] {
-        let no_op = session.perform(command.clone());
+        let name = command_name(&command);
+        let no_op = session.perform(command);
         assert_eq!(
             picture_in(no_op.diagram(), FIXTURE),
             initial_pic,
-            "command changed the picture"
+            "{name} changed the picture"
         );
-        assert!(!no_op.can_undo(), "command recorded a step");
+        assert!(!no_op.can_undo(), "{name} recorded a step");
     }
 }
 
@@ -1690,16 +1691,17 @@ fn each_absolute_move_is_one_step_that_undo_reverses() {
         Command::ToFront { id: id(1) },
         Command::ToBack { id: id(2) },
     ] {
+        let name = command_name(&command);
         let session = Session::new(the_fixture());
         let before = picture_in(session.diagram(), FIXTURE);
-        let moved = session.perform(command.clone());
+        let moved = session.perform(command);
 
-        assert!(moved.can_undo(), "command recorded no step");
-        assert!(!moved.can_redo(), "command recorded more than one step");
+        assert!(moved.can_undo(), "{name} recorded no step");
+        assert!(!moved.can_redo(), "{name} recorded more than one step");
         assert_eq!(
             picture_in(moved.undo().diagram(), FIXTURE),
             before,
-            "one undo did not reverse command"
+            "one undo did not reverse {name}"
         );
     }
 }
@@ -2488,7 +2490,33 @@ fn commands_that_name_their_figure() -> [(Command, ShapeId); 14] {
 /// **Both directions and the empty ends are asserted**, which is rules 1 and 2 together with rule 3:
 /// a session recording the first command's identity forever would pass the first read and fail the
 /// second, and one recording anything always would fail the empty ones.
+fn command_name(command: &Command) -> &'static str {
+    match command {
+        Command::Move { .. } => "Move",
+        Command::Resize { .. } => "Resize",
+        Command::RotateLine { .. } => "RotateLine",
+        Command::SetStroke { .. } => "SetStroke",
+        Command::SetText { .. } => "SetText",
+        Command::InvertTerminals { .. } => "InvertTerminals",
+        Command::MoveEndpoint { .. } => "MoveEndpoint",
+        Command::ResetEndpoint { .. } => "ResetEndpoint",
+        Command::SetEndpointTerminal { .. } => "SetEndpointTerminal",
+        Command::DetachEndpoint { .. } => "DetachEndpoint",
+        Command::SetEndpointLeaving { .. } => "SetEndpointLeaving",
+        Command::Hang { .. } => "Hang",
+        Command::Forward { .. } => "Forward",
+        Command::Backward { .. } => "Backward",
+        Command::ToFront { .. } => "ToFront",
+        Command::ToBack { .. } => "ToBack",
+        Command::Add { .. } => "Add",
+        Command::Remove { .. } => "Remove",
+        Command::Clear => "Clear",
+        Command::Import { .. } => "Import",
+    }
+}
+
 fn holds_the_figure(diagram: &Diagram, command: &Command, expected: ShapeId) {
+    let name = command_name(command);
     let session = Session::new(diagram.clone());
     assert_eq!(
         session.affected_by_undo(),
@@ -2506,21 +2534,21 @@ fn holds_the_figure(diagram: &Diagram, command: &Command, expected: ShapeId) {
     assert_eq!(
         walked.affected_by_undo(),
         Some(Affected::One(expected)),
-        "command recorded the wrong figure"
+        "{name} recorded the wrong figure"
     );
-    assert_eq!(walked.affected_by_redo(), None, "command left a step ahead");
+    assert_eq!(walked.affected_by_redo(), None, "{name} left a step ahead");
 
     let given_back = walked.undo();
 
     assert_eq!(
         given_back.affected_by_undo(),
         None,
-        "command left a second step behind"
+        "{name} left a second step behind"
     );
     assert_eq!(
         given_back.affected_by_redo(),
         Some(Affected::One(expected)),
-        "command lost its figure when it was walked back"
+        "{name} lost its figure when it was walked back"
     );
 }
 

@@ -998,7 +998,7 @@ mod tests {
                 let reply = handle(&event, &mut s, Focus::Region);
                 assert!(
                     matches!(reply, Reply::Ignored),
-                    "unoffered key answered unexpected reply"
+                    "unoffered key {code:?} with modifiers {modifiers:?} answered unexpected reply in: {bar}"
                 );
             }
         }

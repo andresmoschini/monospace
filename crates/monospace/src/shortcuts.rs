@@ -283,7 +283,11 @@ mod tests {
                     kind,
                 ));
 
-                assert!(matches!(handle_at(&event, shortcut.reach), Reply::Ignored));
+                assert!(
+                    matches!(handle_at(&event, shortcut.reach), Reply::Ignored),
+                    "{:?} ({kind:?}) was not ignored",
+                    shortcut.key
+                );
             }
         }
     }
@@ -298,10 +302,14 @@ mod tests {
     fn a_shortcut_is_the_combination_it_shows_and_not_another_one() {
         for shortcut in SHORTCUTS {
             for modifiers in combinations_but(shortcut.modifiers) {
-                assert!(matches!(
-                    handle_at(&key(shortcut.key, modifiers), shortcut.reach),
-                    Reply::Ignored
-                ));
+                assert!(
+                    matches!(
+                        handle_at(&key(shortcut.key, modifiers), shortcut.reach),
+                        Reply::Ignored
+                    ),
+                    "{:?} with modifiers {modifiers:?} was not ignored",
+                    shortcut.key
+                );
             }
         }
 
