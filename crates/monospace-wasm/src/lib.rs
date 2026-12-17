@@ -344,6 +344,30 @@ where
     deserializer.deserialize_any(DisplacementVisitor)
 }
 
+/// An import's `diagram` must be a plain description object, not text or a
+/// sequence. The derived struct deserializer also accepts sequences, so only
+/// forward maps to it.
+fn import_diagram<'de, D>(deserializer: D) -> Result<Description, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct ImportDiagramVisitor;
+
+    impl<'de> Visitor<'de> for ImportDiagramVisitor {
+        type Value = Description;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a plain description object for `diagram`")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+            Description::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+
+    deserializer.deserialize_any(ImportDiagramVisitor)
+}
+
 /// What an endpoint's `at` is, tagged by `kind`: a point, or a reference to a side of
 /// another figure. The tag is the rule: a file cannot say both, cannot say neither,
 /// and cannot say one by mistake.
@@ -663,6 +687,10 @@ enum CommandInput {
         id: NonZeroU16,
     },
     Clear,
+    Import {
+        #[serde(deserialize_with = "import_diagram")]
+        diagram: Description,
+    },
 }
 
 impl From<CommandInput> for EditingCommand {
@@ -744,6 +772,9 @@ impl From<CommandInput> for EditingCommand {
                 id: ShapeId::new(id),
             },
             CommandInput::Clear => Self::Clear,
+            CommandInput::Import { diagram } => Self::Import {
+                diagram: diagram.into(),
+            },
         }
     }
 }
@@ -1095,6 +1126,15 @@ impl MonospaceSession {
     /// Throws when the command is malformed, carrying the deserialization message, and
     /// leaves the session and its history exactly as they were.
     pub fn perform(&mut self, command: JsValue) -> Result<JsValue, JsValue> {
+        if command.is_object()
+            && !command.is_array()
+            && get_property(&command, "kind")?.as_string().as_deref() == Some("import")
+        {
+            let diagram = get_property(&command, "diagram")?;
+            if !is_plain_object(&diagram)? {
+                return Err(thrown("`diagram` must be a plain description object"));
+            }
+        }
         let command: CommandInput =
             serde_wasm_bindgen::from_value(command).map_err(|error| thrown(&error.to_string()))?;
         let (session, affected) =
@@ -1391,6 +1431,147 @@ mod tests {
             stroke: light(),
             fill: None,
             text: None,
+        }
+    }
+
+    #[allow(clippy::too_many_lines, clippy::match_same_arms)]
+    /// Compares two editing commands without relying on `Debug` or `PartialEq` on `Command`.
+    fn same_editing_command(a: &EditingCommand, b: &EditingCommand) -> bool {
+        match (a, b) {
+            (
+                EditingCommand::Move { id: a_id, by: a_by },
+                EditingCommand::Move { id: b_id, by: b_by },
+            ) => a_id == b_id && a_by == b_by,
+            (
+                EditingCommand::Resize { id: a_id, by: a_by },
+                EditingCommand::Resize { id: b_id, by: b_by },
+            ) => a_id == b_id && a_by == b_by,
+            (EditingCommand::RotateLine { id: a_id }, EditingCommand::RotateLine { id: b_id }) => {
+                a_id == b_id
+            }
+            (
+                EditingCommand::SetStroke {
+                    id: a_id,
+                    stroke: a_stroke,
+                },
+                EditingCommand::SetStroke {
+                    id: b_id,
+                    stroke: b_stroke,
+                },
+            ) => a_id == b_id && a_stroke == b_stroke,
+            (
+                EditingCommand::SetText {
+                    id: a_id,
+                    text: a_text,
+                },
+                EditingCommand::SetText {
+                    id: b_id,
+                    text: b_text,
+                },
+            ) => a_id == b_id && a_text == b_text,
+            (
+                EditingCommand::InvertTerminals { id: a_id },
+                EditingCommand::InvertTerminals { id: b_id },
+            ) => a_id == b_id,
+            (
+                EditingCommand::MoveEndpoint {
+                    id: a_id,
+                    end: a_end,
+                    by: a_by,
+                    out: a_out,
+                },
+                EditingCommand::MoveEndpoint {
+                    id: b_id,
+                    end: b_end,
+                    by: b_by,
+                    out: b_out,
+                },
+            ) => a_id == b_id && a_end == b_end && a_by == b_by && a_out == b_out,
+            (
+                EditingCommand::ResetEndpoint {
+                    id: a_id,
+                    end: a_end,
+                },
+                EditingCommand::ResetEndpoint {
+                    id: b_id,
+                    end: b_end,
+                },
+            ) => a_id == b_id && a_end == b_end,
+            (
+                EditingCommand::SetEndpointTerminal {
+                    id: a_id,
+                    end: a_end,
+                    terminal: a_terminal,
+                },
+                EditingCommand::SetEndpointTerminal {
+                    id: b_id,
+                    end: b_end,
+                    terminal: b_terminal,
+                },
+            ) => a_id == b_id && a_end == b_end && a_terminal == b_terminal,
+            (
+                EditingCommand::DetachEndpoint {
+                    id: a_id,
+                    end: a_end,
+                },
+                EditingCommand::DetachEndpoint {
+                    id: b_id,
+                    end: b_end,
+                },
+            ) => a_id == b_id && a_end == b_end,
+            (
+                EditingCommand::SetEndpointLeaving {
+                    id: a_id,
+                    end: a_end,
+                    leaving: a_leaving,
+                },
+                EditingCommand::SetEndpointLeaving {
+                    id: b_id,
+                    end: b_end,
+                    leaving: b_leaving,
+                },
+            ) => a_id == b_id && a_end == b_end && a_leaving == b_leaving,
+            (
+                EditingCommand::Hang {
+                    id: a_id,
+                    end: a_end,
+                    target: a_target,
+                    anchor: a_anchor,
+                },
+                EditingCommand::Hang {
+                    id: b_id,
+                    end: b_end,
+                    target: b_target,
+                    anchor: b_anchor,
+                },
+            ) => a_id == b_id && a_end == b_end && a_target == b_target && a_anchor == b_anchor,
+            (EditingCommand::Forward { id: a_id }, EditingCommand::Forward { id: b_id }) => {
+                a_id == b_id
+            }
+            (EditingCommand::Backward { id: a_id }, EditingCommand::Backward { id: b_id }) => {
+                a_id == b_id
+            }
+            (EditingCommand::ToFront { id: a_id }, EditingCommand::ToFront { id: b_id }) => {
+                a_id == b_id
+            }
+            (EditingCommand::ToBack { id: a_id }, EditingCommand::ToBack { id: b_id }) => {
+                a_id == b_id
+            }
+            (EditingCommand::Add { shape: a_shape }, EditingCommand::Add { shape: b_shape }) => {
+                a_shape == b_shape
+            }
+            (EditingCommand::Remove { id: a_id }, EditingCommand::Remove { id: b_id }) => {
+                a_id == b_id
+            }
+            (EditingCommand::Clear, EditingCommand::Clear) => true,
+            (
+                EditingCommand::Import { diagram: a_diagram },
+                EditingCommand::Import { diagram: b_diagram },
+            ) => {
+                a_diagram.next_id() == b_diagram.next_id()
+                    && a_diagram.shapes().eq(b_diagram.shapes())
+            }
+            _ => false,
         }
     }
 
@@ -2506,87 +2687,114 @@ mod tests {
             { "kind": "add", "shape": { "kind": "box", "at": { "x": 0, "y": 0 },
               "size": { "width": 3, "height": 2 }, "stroke": "light" } },
             { "kind": "remove", "id": 17 },
-            { "kind": "clear" }
+            { "kind": "clear" },
+            { "kind": "import", "diagram": { "next_id": 2, "shapes": [
+              { "kind": "box", "id": 1, "at": { "x": 0, "y": 0 },
+                "size": { "width": 3, "height": 2 }, "stroke": "light" }
+            ] } }
         ]"#;
         let commands: Vec<CommandInput> =
             serde_json::from_str(wire).expect("every arm is well formed");
 
         let mapped: Vec<EditingCommand> = commands.into_iter().map(Into::into).collect();
 
-        assert_eq!(
-            mapped,
-            vec![
-                EditingCommand::Move {
-                    id: id(1),
-                    by: delta(1, -2),
+        let expected_import = monospace_diagram::Diagram::numbered_from(
+            std::num::NonZeroU16::new(2).expect("nonzero"),
+        )
+        .add_under(
+            id(1),
+            DiagramShape::Box {
+                at: Pos { x: 0, y: 0 },
+                size: Size {
+                    width: 3,
+                    height: 2,
                 },
-                EditingCommand::Resize {
-                    id: id(2),
-                    by: delta(3, 4),
-                },
-                EditingCommand::RotateLine { id: id(3) },
-                EditingCommand::SetStroke {
-                    id: id(4),
-                    stroke: Stroke::from("double"),
-                },
-                EditingCommand::SetText {
-                    id: id(5),
-                    text: Some(Text::new("Hi").expect("one line of glyphs")),
-                },
-                EditingCommand::InvertTerminals { id: id(6) },
-                EditingCommand::MoveEndpoint {
-                    id: id(7),
-                    end: End::From,
-                    by: delta(1, -2),
-                    out: 3,
-                },
-                EditingCommand::ResetEndpoint {
-                    id: id(8),
-                    end: End::To,
-                },
-                EditingCommand::SetEndpointTerminal {
-                    id: id(9),
-                    end: End::From,
-                    terminal: CoreTerminal::Symbol {
-                        style: monospace_core::SymbolStyleName::from("solid"),
-                    },
-                },
-                EditingCommand::DetachEndpoint {
-                    id: id(10),
-                    end: End::To,
-                },
-                EditingCommand::SetEndpointLeaving {
-                    id: id(11),
-                    end: End::From,
-                    leaving: Direction::Left,
-                },
-                EditingCommand::Hang {
-                    id: id(12),
-                    end: End::To,
-                    target: id(2),
-                    anchor: Anchor::Bottom,
-                },
-                EditingCommand::Forward { id: id(13) },
-                EditingCommand::Backward { id: id(14) },
-                EditingCommand::ToFront { id: id(15) },
-                EditingCommand::ToBack { id: id(16) },
-                EditingCommand::Add {
-                    shape: DiagramShape::Box {
-                        at: Pos { x: 0, y: 0 },
-                        size: Size {
-                            width: 3,
-                            height: 2,
-                        },
-                        stroke: light(),
-                        fill: None,
-                        text: None,
-                    },
-                },
-                EditingCommand::Remove { id: id(17) },
-                EditingCommand::Clear,
-            ]
+                stroke: light(),
+                fill: None,
+                text: None,
+            },
         );
-        assert_eq!(mapped.len(), 19, "one case per editing command");
+        let expected = vec![
+            EditingCommand::Move {
+                id: id(1),
+                by: delta(1, -2),
+            },
+            EditingCommand::Resize {
+                id: id(2),
+                by: delta(3, 4),
+            },
+            EditingCommand::RotateLine { id: id(3) },
+            EditingCommand::SetStroke {
+                id: id(4),
+                stroke: Stroke::from("double"),
+            },
+            EditingCommand::SetText {
+                id: id(5),
+                text: Some(Text::new("Hi").expect("one line of glyphs")),
+            },
+            EditingCommand::InvertTerminals { id: id(6) },
+            EditingCommand::MoveEndpoint {
+                id: id(7),
+                end: End::From,
+                by: delta(1, -2),
+                out: 3,
+            },
+            EditingCommand::ResetEndpoint {
+                id: id(8),
+                end: End::To,
+            },
+            EditingCommand::SetEndpointTerminal {
+                id: id(9),
+                end: End::From,
+                terminal: CoreTerminal::Symbol {
+                    style: monospace_core::SymbolStyleName::from("solid"),
+                },
+            },
+            EditingCommand::DetachEndpoint {
+                id: id(10),
+                end: End::To,
+            },
+            EditingCommand::SetEndpointLeaving {
+                id: id(11),
+                end: End::From,
+                leaving: Direction::Left,
+            },
+            EditingCommand::Hang {
+                id: id(12),
+                end: End::To,
+                target: id(2),
+                anchor: Anchor::Bottom,
+            },
+            EditingCommand::Forward { id: id(13) },
+            EditingCommand::Backward { id: id(14) },
+            EditingCommand::ToFront { id: id(15) },
+            EditingCommand::ToBack { id: id(16) },
+            EditingCommand::Add {
+                shape: DiagramShape::Box {
+                    at: Pos { x: 0, y: 0 },
+                    size: Size {
+                        width: 3,
+                        height: 2,
+                    },
+                    stroke: light(),
+                    fill: None,
+                    text: None,
+                },
+            },
+            EditingCommand::Remove { id: id(17) },
+            EditingCommand::Clear,
+            EditingCommand::Import {
+                diagram: expected_import,
+            },
+        ];
+        assert_eq!(mapped.len(), expected.len(), "one case per editing command");
+        for (index, (left, right)) in mapped.iter().zip(expected.iter()).enumerate() {
+            assert!(
+                same_editing_command(left, right),
+                "mismatch at editing command case {index}"
+            );
+        }
+        assert_eq!(mapped.len(), 20, "one case per editing command");
     }
 
     /// Rules 2, 7 and 9 of #478: clearing a diagram with a connector hanging from a box
@@ -2730,5 +2938,177 @@ mod tests {
         assert_eq!(a7, Some(Affected::One(id(1))));
         assert_eq!(s7.diagram().shape_count(), 1);
         assert_eq!(s7.diagram().next_id().get(), 2);
+    }
+
+    /// Rules 5–8 and 10 of #473: importing through the wire DTO merges retained figures,
+    /// answers `Whole`, derives the appended tail, restores on undo/redo, and resolves repeated
+    /// source identities before rule 3 omission.
+    #[test]
+    fn import_merges_retained_figures_answers_whole_and_derives_appended_tail() {
+        let dest = object_session(
+            r#"{
+                "next_id": 3,
+                "shapes": [
+                    { "kind": "box", "id": 1, "at": { "x": 0, "y": 0 }, "size": { "width": 8, "height": 3 }, "stroke": "light", "text": "Client" },
+                    { "kind": "box", "id": 2, "at": { "x": 10, "y": 0 }, "size": { "width": 8, "height": 3 }, "stroke": "light", "text": "Server" }
+                ]
+            }"#,
+        );
+        let before_count = describe_session(&dest).shapes.len();
+        let before_json = serialize_session(&dest).expect("before serializes");
+
+        let import_cmd: CommandInput = serde_json::from_str(
+            r#"{
+                "kind": "import",
+                "diagram": {
+                    "next_id": 9,
+                    "shapes": [
+                        { "kind": "box", "id": 1, "at": { "x": 0, "y": 0 }, "size": { "width": 9, "height": 3 }, "stroke": "light", "text": "Database" },
+                        {
+                            "kind": "connector", "id": 2,
+                            "from": { "at": { "kind": "reference", "shape": 7, "anchor": "right" }, "terminal": { "kind": "arm" } },
+                            "to": { "at": { "kind": "point", "x": 20, "y": 1 }, "leaving": "right", "terminal": { "kind": "arm" } },
+                            "stroke": "light"
+                        },
+                        { "kind": "box", "id": 3, "at": { "x": 12, "y": 0 }, "size": { "width": 7, "height": 3 }, "stroke": "light", "text": "Cache" },
+                        {
+                            "kind": "connector", "id": 4,
+                            "from": { "at": { "kind": "reference", "shape": 1, "anchor": "right" }, "terminal": { "kind": "arm" } },
+                            "to": { "at": { "kind": "reference", "shape": 3, "anchor": "left" }, "terminal": { "kind": "arm" } },
+                            "stroke": "light"
+                        }
+                    ]
+                }
+            }"#,
+        )
+        .expect("import wire command parses");
+
+        let (imported, affected) =
+            perform_command(&dest, import_cmd.into()).expect("import succeeds");
+        assert_eq!(affected, Some(Affected::Whole));
+
+        let described = describe_session(&imported);
+        assert_eq!(described.next_id.get(), 6);
+        let tail_ids: Vec<u16> = described.shapes[before_count..]
+            .iter()
+            .map(|shape| shape.id.get())
+            .collect();
+        assert_eq!(tail_ids, vec![3, 4, 5]);
+
+        let after_json = serialize_session(&imported).expect("after serializes");
+        let (undone, undo_affected) = undo_session(&imported);
+        assert_eq!(undo_affected, Some(Affected::Whole));
+        assert_eq!(
+            serialize_session(&undone).expect("undone serializes"),
+            before_json
+        );
+        let (redone, redo_affected) = super::redo_session(&undone);
+        assert_eq!(redo_affected, Some(Affected::Whole));
+        assert_eq!(
+            serialize_session(&redone).expect("redone serializes"),
+            after_json
+        );
+
+        // Rule 8: repeated source id whose last entry replaces a broken connector survives rule 3.
+        let repeated_cmd: CommandInput = serde_json::from_str(
+            r#"{
+                "kind": "import",
+                "diagram": {
+                    "next_id": 3,
+                    "shapes": [
+                        {
+                            "kind": "connector", "id": 1,
+                            "from": { "at": { "kind": "reference", "shape": 99, "anchor": "right" }, "terminal": { "kind": "arm" } },
+                            "to": { "at": { "kind": "point", "x": 8, "y": 1 }, "leaving": "right", "terminal": { "kind": "arm" } },
+                            "stroke": "light"
+                        },
+                        { "kind": "box", "id": 2, "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 }, "stroke": "light" },
+                        {
+                            "kind": "connector", "id": 1,
+                            "from": { "at": { "kind": "reference", "shape": 2, "anchor": "right" }, "terminal": { "kind": "arm" } },
+                            "to": { "at": { "kind": "point", "x": 8, "y": 1 }, "leaving": "right", "terminal": { "kind": "arm" } },
+                            "stroke": "light"
+                        }
+                    ]
+                }
+            }"#,
+        )
+        .expect("repeated-id import command parses");
+        let empty = object_session(r#"{ "next_id": 1, "shapes": [] }"#);
+        let (after_repeated, repeated_affected) =
+            perform_command(&empty, repeated_cmd.into()).expect("repeated import succeeds");
+        assert_eq!(repeated_affected, Some(Affected::Whole));
+        assert_eq!(describe_session(&after_repeated).shapes.len(), 2);
+    }
+
+    /// Rules 5 and 10 of #473: empty and all-omitted imports answer `None` even immediately
+    /// after a `Whole` step and leave pending redo intact.
+    #[test]
+    fn empty_or_all_omitted_import_answers_null_and_preserves_redo_even_after_whole() {
+        let initial = object_session(
+            r#"{ "next_id": 2, "shapes": [{ "kind": "box", "id": 1, "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 }, "stroke": "light" }] }"#,
+        );
+        let (cleared, _) = perform_command(&initial, EditingCommand::Clear).expect("clear");
+        let (added, _) = add_shape(&cleared, box_at(0));
+        let (at_empty_after_clear, _) = undo_session(&added);
+        assert_eq!(
+            at_empty_after_clear.affected_by_undo(),
+            Some(Affected::Whole)
+        );
+        assert!(at_empty_after_clear.can_redo());
+
+        for wire in [
+            r#"{ "kind": "import", "diagram": { "next_id": 2, "shapes": [] } }"#,
+            r#"{
+                "kind": "import",
+                "diagram": {
+                    "next_id": 3,
+                    "shapes": [{
+                        "kind": "connector", "id": 2,
+                        "from": { "at": { "kind": "reference", "shape": 7, "anchor": "right" }, "terminal": { "kind": "arm" } },
+                        "to": { "at": { "kind": "point", "x": 20, "y": 1 }, "leaving": "right", "terminal": { "kind": "arm" } },
+                        "stroke": "light"
+                    }]
+                }
+            }"#,
+        ] {
+            let cmd: CommandInput = serde_json::from_str(wire).expect("valid no-op import");
+            let (after, affected) =
+                perform_command(&at_empty_after_clear, cmd.into()).expect("perform succeeds");
+            assert_eq!(affected, None);
+            assert!(after.can_redo());
+            let (redone, _) = super::redo_session(&after);
+            assert_eq!(
+                serialize_session(&redone).expect("redone"),
+                serialize_session(&added).expect("added")
+            );
+        }
+    }
+
+    /// Rule 10 of #473: non-object, array (including 2-element sequence), null, and zero
+    /// `next_id` import payloads are rejected naming the offending field before any edit.
+    #[test]
+    fn malformed_import_diagram_is_refused_naming_field() {
+        for (wire, expected_field) in [
+            (
+                r#"{ "kind": "import", "diagram": "{\"next_id\":1,\"shapes\":[]}" }"#,
+                "`diagram`",
+            ),
+            (r#"{ "kind": "import", "diagram": [] }"#, "`diagram`"),
+            (r#"{ "kind": "import", "diagram": [1, []] }"#, "`diagram`"),
+            (r#"{ "kind": "import", "diagram": null }"#, "`diagram`"),
+            (
+                r#"{ "kind": "import", "diagram": { "next_id": 0, "shapes": [] } }"#,
+                "`next_id`",
+            ),
+        ] {
+            let error =
+                serde_json::from_str::<CommandInput>(wire).expect_err("malformed import must fail");
+            let message = error.to_string();
+            assert!(
+                message.contains(expected_field),
+                "error for {wire} did not name {expected_field}: {message}"
+            );
+        }
     }
 }

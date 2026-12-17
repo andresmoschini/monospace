@@ -436,7 +436,7 @@ mod tests {
 
         assert!(
             matches!(outcome, Reply::Repaint),
-            "({column}, {line}) selected nothing: {outcome:?}"
+            "({column}, {line}) selected nothing"
         );
     }
 

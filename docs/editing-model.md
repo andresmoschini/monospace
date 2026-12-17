@@ -36,8 +36,9 @@ what a session is, and this layer knows nothing of it — the two hang off
 
 **A command is not one of the diagram's eight changes, and the two words are kept apart on
 purpose.** A change is an operation the diagram answers to; a command is a meaning a caller means.
-Several commands become one change, and one change answers to meanings that are not the same — which
-is the whole of §2.
+Several commands become one change, one change answers to meanings that are not the same, and a
+command such as `Import` can compose several of the diagram's operations into one step — which is
+the whole of §2.
 
 ## 2. A command means something the diagram does not name
 
@@ -61,12 +62,13 @@ third keep the delta, which is the thing a person reading a list of them would r
 thing a script would have to write either way, since a line of a script is made of meanings and not
 of a blob handed to a method.
 
-**Each command says which operation it becomes.** That mapping is the layer's work and it is not
-free: a command that re-strokes knows how to rebuild the figure at another stroke (`replace` with
-`Shape::with_stroke`), a command that resizes knows how to rebuild a figure at another size
-(`replace` with `Shape::resized_by`), and resizing a connector leaves the figure unchanged. The
-diagram never has to answer either question, because it is handed the finished figure and never asks
-what became of it.
+**Each command says which operation or sequence of operations it becomes.** That mapping is the
+layer's work and it is not free: a command that re-strokes knows how to rebuild the figure at
+another stroke (`replace` with `Shape::with_stroke`), a command that resizes knows how to rebuild a
+figure at another size (`replace` with `Shape::resized_by`), resizing a connector leaves the figure
+unchanged, and `Import` composes `add` and `replace` (with `Shape::with_renamed_references`) so a
+merged drawing lands as one step. The diagram never has to answer those questions, because it is
+handed the finished figures and never asks what became of them.
 
 ### The initial set
 
@@ -93,6 +95,7 @@ command says, and one more meaning is one more arm.
 | `ToBack { id }`                             | to the back of the order                                                 | `to_back`                                        |
 | `Add { shape }`                             | a shape is added to the diagram                                          | `add`                                            |
 | `Clear`                                     | the diagram is emptied, preserving the counter                           | `clear`                                          |
+| `Import { diagram }`                        | retained figures appended in one step                                    | `add`, then `replace`                            |
 | `Remove { id }`                             | the figure is taken out                                                  | `remove`                                         |
 
 The commands above are what [`docs/model.md`](model.md) calls _The initial set_ for shapes: enough
@@ -114,6 +117,12 @@ records the step, and returns the assigned identity alongside the advanced sessi
 `Clear` empties the diagram via `Diagram::clear`, preserving the counter, and records one step with
 `Affected::Whole` when the diagram held figures. Clearing an already empty diagram changes nothing
 and records no step, leaving what was ahead of the position ahead (#285).
+
+`Import` parses nothing: the caller hands over a `Diagram`, and the retained figures are appended in
+their source drawing order under fresh identities from the destination's counter, with references
+among them renamed to the new identities. Connectors naming a figure outside the retained set are
+omitted, and an empty retained set changes nothing and records no step. A successful import records
+one step with `Affected::Whole`.
 
 `InvertTerminals` asks the shape to swap `from.terminal` and `to.terminal` while preserving
 attachments and coordinates, and records no step when both endpoints carry identical terminals or
@@ -177,8 +186,9 @@ it, so the question is asked of something that knows the answer. What the sessio
 answer is §5, and what it does today is also §5.
 
 **A command still changes nothing the caller did not ask for.** Deciding what to record is not
-deciding what to do: the operation a command becomes is the diagram's, unchanged, and the fact that
-this layer can group two commands into one step is not a license for it to change one on the way.
+deciding what to do: every operation a command becomes or composes is the diagram's, unchanged, and
+the fact that this layer can compose operations or group commands into one step is not a license for
+it to change one on the way.
 
 ## 4. The session owns the diagram
 
@@ -229,12 +239,13 @@ and it is why the command is stored rather than derived.
 say.** Every command that carries an `id` names it there; `Add` carries no identity, because the
 diagram assigns one, so `apply_to` hands the identity back beside the diagram and the step records
 it. **`Hang` names the connector whose end moved**, not the `target` it hangs from: what the step
-changed is the figure a walk over the history has to find. Whole-diagram commands such as `Clear`
-record `Affected::Whole` (even when only one figure was removed), which keeps a whole-diagram step
-distinct from `None` — no step in the requested direction — on `affected_by_undo` and
-`affected_by_redo`. **Recorded rather than derived**, because the one command that cannot name what
-it made leaves nothing to read it off, and comparing the two diagrams would not tell a figure moved
-one cell from the same figure teleported.
+changed is the figure a walk over the history has to find. Whole-diagram commands (`Clear` and
+`Import`) record `Affected::Whole` when they actually change the diagram — even when only one figure
+was removed or retained — and record no step when nothing changes (an already empty diagram or an
+empty retained set), which keeps a whole-diagram step distinct from `None` — no step in the
+requested direction — on `affected_by_undo` and `affected_by_redo`. **Recorded rather than
+derived**, because the one command that cannot name what it made leaves nothing to read it off, and
+comparing the two diagrams would not tell a figure moved one cell from the same figure teleported.
 
 **The state a command found is the step before it.** A step therefore says what a command produced
 rather than what it started from, and what it started from is one place further back — which is what
@@ -322,6 +333,12 @@ says which.** The one a session owns is live and has a history; a copy is a valu
 ambiguity is worth one sentence rather than two names, because both are diagrams in every sense
 `monospace-diagram` gives the word.
 
+**Callers recover the identities `Import` assigned from the diagram before and after `perform`.**
+Keep the destination's figure count before `perform(Command::Import { diagram })`; the trailing
+entries of `shapes()` afterwards give the newly assigned identities in drawing order. To recover the
+full old-to-new mapping, pair that tail one-to-one with the retained source identities in parsed
+drawing order (after dropping connectors naming figures outside the remaining set).
+
 ## 8. Deliberately unresolved
 
 - **When one command is a step rather than several.** §3 settles where the answer lives — the
@@ -357,9 +374,10 @@ ambiguity is worth one sentence rather than two names, because both are diagrams
   diagram equal, records no step, and leaves what was ahead of the position ahead.
 - A command that changed the diagram, carried out after a step was given back, leaves nothing ahead
   of the position to give.
-- Each command is what one of the diagram's eight operations becomes, and no command reaches the
-  diagram by any other way. All eight diagram operations are reached by commands (`add`, `clear`,
-  `replace`, `forward`, `backward`, `to_front`, `to_back`, and `remove`).
+- Each command becomes one of the diagram's eight operations or composes them (as `Import` composes
+  `add` and `replace`), and no command reaches the diagram by any other way. All eight diagram
+  operations are reached by commands (`add`, `clear`, `replace`, `forward`, `backward`, `to_front`,
+  `to_back`, and `remove`).
 - Drawing what a session holds and drawing the diagram it was created over produce equal buffers
   when no command has been carried out.
 - A copy a session handed out does not change when the session's diagram does.

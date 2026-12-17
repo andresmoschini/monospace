@@ -239,7 +239,6 @@ impl TerminalChoice {
 }
 
 /// What a contextual keypress means.
-#[derive(Debug)]
 pub(crate) enum ContextMeaning {
     /// Dispatches a direct application action.
     Act(Action),
@@ -313,7 +312,6 @@ pub(crate) enum ContextMeaning {
 }
 
 /// One contextual action offered by a block.
-#[derive(Debug)]
 pub(crate) struct ContextAction {
     pub(crate) trigger: Trigger,
     /// The words after the notation, or `""` when the notation is the whole label.
@@ -333,7 +331,6 @@ impl ContextAction {
 }
 
 /// A group of related contextual actions sharing a category prefix and condition.
-#[derive(Debug)]
 pub(crate) struct ContextBlock {
     pub(crate) category: Option<&'static str>,
     pub(crate) condition: Condition,
@@ -1813,7 +1810,7 @@ mod tests {
         assert_eq!(format_command_line(&state), "");
 
         let arrow = KeyEvent::new(KeyCode::Up, KeyModifiers::NONE);
-        assert_eq!(dispatch_key(&mut state, &arrow), Reply::Ignored);
+        assert!(matches!(dispatch_key(&mut state, &arrow), Reply::Ignored));
     }
 
     #[test]
@@ -1837,9 +1834,8 @@ mod tests {
             assert_eq!(format_command_line(&state), "");
 
             let key = KeyEvent::new(KeyCode::Up, KeyModifiers::NONE);
-            assert_eq!(
-                dispatch_key(&mut state, &key),
-                Reply::Ignored,
+            assert!(
+                matches!(dispatch_key(&mut state, &key), Reply::Ignored),
                 "expected Ignored for {sub_mode:?} without selection"
             );
         }
@@ -1858,9 +1854,8 @@ mod tests {
             state.set_sub_mode(Some(sub_mode));
 
             let key = KeyEvent::new(KeyCode::Up, KeyModifiers::NONE);
-            assert_eq!(
-                dispatch_key(&mut state, &key),
-                Reply::Ignored,
+            assert!(
+                matches!(dispatch_key(&mut state, &key), Reply::Ignored),
                 "expected Ignored for {sub_mode:?} on a box"
             );
         }
@@ -1879,32 +1874,32 @@ mod tests {
         let key_t = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE);
         let key_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE);
 
-        assert_eq!(dispatch_key(&mut state, &key_1), Reply::Ignored);
+        assert!(matches!(dispatch_key(&mut state, &key_1), Reply::Ignored));
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
 
-        assert_eq!(dispatch_key(&mut state, &key_t), Reply::Repaint);
+        assert!(matches!(dispatch_key(&mut state, &key_t), Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::TerminalSelect(End::From)));
 
         state.set_sub_mode(Some(SubMode::Endpoint(End::From)));
-        assert_eq!(dispatch_key(&mut state, &key_d), Reply::Repaint);
+        assert!(matches!(dispatch_key(&mut state, &key_d), Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::LeavingSelect(End::From)));
 
         state.set_sub_mode(Some(SubMode::Endpoint(End::From)));
-        assert_eq!(dispatch_key(&mut state, &key_2), Reply::Repaint);
+        assert!(matches!(dispatch_key(&mut state, &key_2), Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::To)));
 
-        assert_eq!(dispatch_key(&mut state, &key_2), Reply::Ignored);
+        assert!(matches!(dispatch_key(&mut state, &key_2), Reply::Ignored));
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::To)));
 
-        assert_eq!(dispatch_key(&mut state, &key_t), Reply::Repaint);
+        assert!(matches!(dispatch_key(&mut state, &key_t), Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::TerminalSelect(End::To)));
 
         state.set_sub_mode(Some(SubMode::Endpoint(End::To)));
-        assert_eq!(dispatch_key(&mut state, &key_d), Reply::Repaint);
+        assert!(matches!(dispatch_key(&mut state, &key_d), Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::LeavingSelect(End::To)));
 
         state.set_sub_mode(Some(SubMode::Endpoint(End::To)));
-        assert_eq!(dispatch_key(&mut state, &key_1), Reply::Repaint);
+        assert!(matches!(dispatch_key(&mut state, &key_1), Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
     }
 
@@ -2280,7 +2275,7 @@ mod tests {
 
         // Enter attach select with 'a'
         let key_a = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE);
-        assert_eq!(dispatch_key(&mut state, &key_a), Reply::Repaint);
+        assert!(matches!(dispatch_key(&mut state, &key_a), Reply::Repaint));
         assert_eq!(
             state.sub_mode(),
             Some(SubMode::AttachSelect {
@@ -2291,7 +2286,7 @@ mod tests {
 
         // Tab focuses next candidate (id3)
         let key_tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
-        assert_eq!(dispatch_key(&mut state, &key_tab), Reply::Repaint);
+        assert!(matches!(dispatch_key(&mut state, &key_tab), Reply::Repaint));
         assert_eq!(
             state.sub_mode(),
             Some(SubMode::AttachSelect {
@@ -2302,7 +2297,10 @@ mod tests {
 
         // BackTab focuses previous candidate (id2)
         let key_back_tab = KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT);
-        assert_eq!(dispatch_key(&mut state, &key_back_tab), Reply::Repaint);
+        assert!(matches!(
+            dispatch_key(&mut state, &key_back_tab),
+            Reply::Repaint
+        ));
         assert_eq!(
             state.sub_mode(),
             Some(SubMode::AttachSelect {
@@ -2314,15 +2312,20 @@ mod tests {
         // Key '1' attaches to Top
         let key_1 = KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE);
         let reply = dispatch_key(&mut state, &key_1);
-        assert_eq!(
-            reply,
+        match reply {
             Reply::Act(Action::Command(Command::Hang {
-                id: id1,
-                end: End::From,
-                target: id2,
-                anchor: Anchor::Top,
-            }))
-        );
+                id,
+                end,
+                target,
+                anchor,
+            })) => {
+                assert_eq!(id, id1);
+                assert_eq!(end, End::From);
+                assert_eq!(target, id2);
+                assert_eq!(anchor, Anchor::Top);
+            }
+            _ => panic!("expected Command::Hang for attach selection"),
+        }
         // SubMode is returned to Endpoint
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
     }
@@ -2341,7 +2344,7 @@ mod tests {
 
         let can_undo = state.session().can_undo();
         let key_esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
-        assert_eq!(dispatch_key(&mut state, &key_esc), Reply::Repaint);
+        assert!(matches!(dispatch_key(&mut state, &key_esc), Reply::Repaint));
         assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
         assert_eq!(state.session().can_undo(), can_undo);
     }

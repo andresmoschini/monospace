@@ -1,6 +1,7 @@
 ---
-status: agreed
+status: implemented
 decided: "#486"
+implemented: "#488"
 date: 2026-12-16
 ---
 
@@ -276,19 +277,25 @@ Two cases distinguish the source from the destination:
 
 ## What proves it
 
-Planned checks; the building stage supplies the test names and results.
-
-- Diagram tests (2): overlapping pairs as above, repeated keys, unlisted targets, a fixed end,
-  nonzero `offset` and `out`, and unchanged boxes and lines.
-- Editing tests (1–4, 8–9): the examples, a forward reference, an occupied counter, a last free
-  ordinal and a two-figure import with only one ordinal left. Compare the prior and restored figures
-  in order and inspect the counter, including after a caught panic.
-- History and TUI tests (4–7): undo and redo a clear followed by an import, then try both empty and
-  changing imports with redo available. Check the recorded scope and selection on each walk.
-- WASM command tests and `crates/monospace-wasm/example.ts` (5–10): check the DTO fields, returned
-  scopes and derived tail, including a repeated id whose last entry replaces a broken connector.
-  Reject a non-object, an array, a class instance and `next_id: 0` with redo pending; verify the
-  same snapshot and redo result afterwards.
+- Diagram tests (rule 2) in `crates/monospace-diagram/src/shape.rs`:
+  `with_renamed_references_applies_simultaneous_first_match_and_preserves_other_fields`.
+- Editing and history tests (rules 1–9) in `crates/monospace-editing/tests/contract.rs`:
+  `import_merges_retained_figures_renames_references_and_undoes_as_one_step`,
+  `import_drops_transitive_missing_chains_but_keeps_mutual_connector_cycles`,
+  `import_can_resolve_existing_destination_reference_until_undone`,
+  `import_handles_forward_references_occupied_counter_and_repeated_source_ids`,
+  `import_history_with_clear_noop_and_redo_discard`, and
+  `import_at_u16_max_issues_ceiling_and_mid_import_panic_preserves_session`.
+- TUI tests (rule 7) in `crates/monospace/src/diagram_state.rs`:
+  `walking_an_import_step_clears_selection_drops_sub_mode_and_preserves_view`.
+- WASM tests (rules 5–10) in `crates/monospace-wasm/src/lib.rs`:
+  `every_command_kind_maps_to_its_command`,
+  `import_merges_retained_figures_answers_whole_and_derives_appended_tail`,
+  `empty_or_all_omitted_import_answers_null_and_preserves_redo_even_after_whole`, and
+  `malformed_import_diagram_is_refused_naming_field`; plus runtime assertions in
+  `crates/monospace-wasm/example.ts` checking the DTO fields, `"whole"` and `null` answers, derived
+  tail, repeated-id replacement before rule 3, and refusal of text, arrays, class instances, and
+  `next_id: 0` while preserving snapshot and redo.
 
 ## Open questions
 
