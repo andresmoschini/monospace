@@ -6,10 +6,19 @@ use monospace_diagram::{
     Anchor, Delta, Diagram, Direction, End, Reference, Shape, ShapeId, Stroke, Terminal, Text,
 };
 
+/// The scope a command recorded as its step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Affected {
+    /// A command with one target figure.
+    One(ShapeId),
+    /// A command that changed the whole diagram.
+    Whole,
+}
+
 /// One thing a caller means to do to a diagram.
 ///
 /// **It carries the meaning and not the finished figure, and each one says which of the diagram's
-/// seven operations it becomes.** `Replace(ShapeId, Shape)` would restate the diagram's own
+/// eight operations it becomes.** `Replace(ShapeId, Shape)` would restate the diagram's own
 /// operation and throw away what the caller knew — a delta is what a person reading a list of
 /// these recognizes, and what a line of a script has to be written in either way — and the
 /// decision of which operation a meaning becomes is the work of this layer rather than of every
@@ -21,10 +30,10 @@ use monospace_diagram::{
 ///
 /// The identities are compared by value, so one issued by another diagram is a well-formed value
 /// matching nothing here — the same answer the diagram gives everything that names a figure it
-/// does not hold. **A command that changes nothing is not a step** (#285): the session records one only for
-/// the diagram a command leaves, so one naming a figure the diagram does not hold, and one
-/// whose change gives the figure back, leave the history where it was. See
-/// [`Session`](crate::Session) and §5 of the model.
+/// does not hold. **A command that changes nothing is not a step** (#285): the session records one
+/// only for the diagram a command leaves, so one naming a figure the diagram does not hold, one
+/// whose change gives the figure back, and a clear on an already empty diagram leave the history
+/// where it was. See [`Session`](crate::Session) and §5 of the model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// The figure goes `by`, along each axis.
@@ -154,10 +163,12 @@ pub enum Command {
         /// The figure to take out.
         id: ShapeId,
     },
+    /// The diagram is emptied, preserving its counter.
+    Clear,
 }
 
 impl Command {
-    /// The one of the diagram's seven operations this command is, carried out on `diagram`.
+    /// The one of the diagram's eight operations this command is, carried out on `diagram`.
     ///
     /// **The whole of this method is the layer's mapping**, and it is why a caller does not have to
     /// write it: reading the figure, rebuilding the one end that changes and keeping everything
@@ -179,21 +190,23 @@ impl Command {
     /// rather than a request from outside it.
     ///
     /// **`None` is the diagram the command found, and it is not a failure.** A figure the diagram does
-    /// not hold, a change that gives the figure back as it was, and a figure brought forward or to
+    /// not hold, a change that gives the figure back as it was, a figure brought forward or to
     /// the front when it is already at the front, or backward or to the back when it is already at
-    /// the back are one answer: nothing changed. What `Some` holds is the whole diagram the command
-    /// left beside the identity it touched, and the session records both as the step.
+    /// the back, and a clear on an already empty diagram are one answer: nothing changed. What
+    /// `Some` holds is the whole diagram the command left beside the scope it touched, and the
+    /// session records both as the step.
     ///
-    /// **The identity is handed back rather than read off the command at walk time**, because
-    /// `Add` is the one command that cannot name the figure it creates: the diagram assigns it, and
-    /// this is the call that learns which one it was. Every other command names its figure, and
-    /// `Hang` names the connector rather than the target it hangs from — the figure the command
-    /// changed is the one a walk has to select.
-    pub(crate) fn apply_to(&self, diagram: &Diagram) -> Option<(Diagram, ShapeId)> {
+    /// **The scope is handed back rather than read off the command at walk time**, because
+    /// `Add` is the one single-target command that cannot name the figure it creates: the diagram
+    /// assigns it, and this is the call that learns which one it was. Every other single-target
+    /// command names its figure — with `Hang` naming the connector rather than the target it hangs
+    /// from — and records `Affected::One(id)`. Whole-diagram commands (`Clear`) record
+    /// `Affected::Whole`.
+    pub(crate) fn apply_to(&self, diagram: &Diagram) -> Option<(Diagram, Affected)> {
         match *self {
             Self::Add { ref shape } => {
                 let (made, id) = diagram.add(shape.clone());
-                Some((made, id))
+                Some((made, Affected::One(id)))
             }
             Self::Move { id, by } => touched(diagram, id, |shape| shape.displaced_by(by)),
             Self::Resize { id, by } => touched(diagram, id, |shape| shape.resized_by(by)),
@@ -241,11 +254,22 @@ impl Command {
                     diagram,
                 )
             }),
-            Self::Forward { id } => diagram.can_forward(id).then(|| (diagram.forward(id), id)),
-            Self::Backward { id } => diagram.can_backward(id).then(|| (diagram.backward(id), id)),
-            Self::ToFront { id } => diagram.can_forward(id).then(|| (diagram.to_front(id), id)),
-            Self::ToBack { id } => diagram.can_backward(id).then(|| (diagram.to_back(id), id)),
-            Self::Remove { id } => diagram.get(id).map(|_| (diagram.remove(id), id)),
+            Self::Forward { id } => diagram
+                .can_forward(id)
+                .then(|| (diagram.forward(id), Affected::One(id))),
+            Self::Backward { id } => diagram
+                .can_backward(id)
+                .then(|| (diagram.backward(id), Affected::One(id))),
+            Self::ToFront { id } => diagram
+                .can_forward(id)
+                .then(|| (diagram.to_front(id), Affected::One(id))),
+            Self::ToBack { id } => diagram
+                .can_backward(id)
+                .then(|| (diagram.to_back(id), Affected::One(id))),
+            Self::Remove { id } => diagram
+                .get(id)
+                .map(|_| (diagram.remove(id), Affected::One(id))),
+            Self::Clear => (diagram.shape_count() > 0).then(|| (diagram.clear(), Affected::Whole)),
         }
     }
 }
@@ -261,9 +285,9 @@ fn touched(
     diagram: &Diagram,
     id: ShapeId,
     change: impl FnOnce(&Shape) -> Shape,
-) -> Option<(Diagram, ShapeId)> {
+) -> Option<(Diagram, Affected)> {
     let before = diagram.get(id)?;
     let after = change(before);
 
-    (after != *before).then(|| (diagram.replace(id, after), id))
+    (after != *before).then(|| (diagram.replace(id, after), Affected::One(id)))
 }

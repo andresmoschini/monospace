@@ -109,7 +109,10 @@ Every shape in a diagram has an identity, and it is an ordinal — a number, `1`
 never `0`. A caller may choose the identity a shape is added under, or let the diagram issue one.
 The identities **the diagram issues** are unique within that diagram, and an ordinal it issues is
 **one no figure is already under**: a diagram that handed out an ordinal a figure already sits under
-has not kept its own numbering unique, so the counter steps over what is taken.
+has not kept its own numbering unique, so the counter steps over what is taken. Uniqueness holds
+within the diagram as it stands: `clear` preserves the counter and may reissue an ordinal a cleared
+figure held, and the counter stops at `u16::MAX`, where `add` refuses only when every ordinal from
+the counter up is occupied.
 
 An identity a caller supplies **names one figure**. A second shape put under an identity the diagram
 already holds **replaces** the figure there and leaves its place in the order alone, so the identity
@@ -429,14 +432,15 @@ again produces a new one.
 
 ## 9. Changing a diagram
 
-Seven changes, each naming a shape by its identity except the first. **Each is a function that takes
-a diagram and produces a diagram**: none of them changes the one it was given, so a caller that
-drops what it was handed has changed nothing at all, and the diagram a caller holds across two
-changes is the one the second was given.
+Eight changes, each naming a shape by its identity except `add` and `clear`. **Each is a function
+that takes a diagram and produces a diagram**: none of them changes the one it was given, so a
+caller that drops what it was handed has changed nothing at all, and the diagram a caller holds
+across two changes is the one the second was given.
 
 | Change   | What it does                                                                               |
 | -------- | ------------------------------------------------------------------------------------------ |
 | add      | Puts a shape at the front of the order and gives it an identity no figure is already under |
+| clear    | Empties the shapes and the order, preserving the counter                                   |
 | remove   | Takes a shape out of the diagram, and its identity out of the order                        |
 | replace  | Puts a different shape under an identity, in the same place in the order                   |
 | forward  | Moves a shape one place toward the front of the order                                      |
@@ -457,12 +461,18 @@ not hold is the same `None` every other operation gives it.
 needs the name, and deriving it from the counter would publish a number this model keeps to itself;
 looking it up afterwards would be asking a question the diagram has just answered by construction.
 
-**The identity `add` gives is one the diagram has not handed out before**, which is what makes it
-worth taking rather than a number that happens to be free, and **the counter steps over what is
-already taken** rather than naming it twice — see _Identity_. A caller who wants a name of their own
-puts a shape under one instead, and that is a different change: it hands back only the diagram, and
-it does not move the counter, so what it is called and what the diagram issues next are two separate
-questions.
+**The identity `add` gives is one no figure currently stands under**, with **the counter stepping
+over what is already taken** rather than naming two figures alike — see _Identity_. Uniqueness holds
+within the diagram as it stands: `clear` empties the shapes and the order while keeping the counter
+where it was, so an `add` afterwards issues that counter (even if a cleared figure previously held
+it), and the counter saturates at `u16::MAX`, where `add` refuses only when every ordinal from the
+counter up is occupied. A caller who wants a name of their own puts a shape under one instead, and
+that is a different change: it hands back only the diagram, and it does not move the counter, so
+what it is called and what the diagram issues next are two separate questions.
+
+**`clear` empties the shapes and the order and leaves the counter untouched.** Unlike looping
+`remove`, it freezes no references because no figures remain; clearing an already empty diagram
+hands back an empty diagram with the same counter, and the input diagram is unchanged.
 
 **A shape is a value, and changing one is replacing it.** Shapes are immutable. A diagram does not
 reach into a box and widen it; it takes a box that is wider and puts it where the old one was. What
@@ -588,6 +598,10 @@ not loop `forward` and record a step per place crossed.
   thing: the shape that held the reference is absent from the output and the rest of the diagram is
   unchanged.
 - A shape's identity survives a replacement and a reorder.
+- Clearing a diagram empties its shapes and order, leaves the input diagram unchanged, and preserves
+  `next_id`, so the next `add` issues that counter even if a caller-supplied figure held it before
+  the clear — and clearing at `u16::MAX` frees `u16::MAX` for one `add` before a second `add` while
+  it is occupied refuses.
 - Taking a figure out leaves every figure that referenced it drawn exactly where it was, and the
   rest of the diagram unchanged.
 - In an overlap, every position resolves to the front-most shape that decided it, and changing the

@@ -20,7 +20,7 @@ use monospace_core::{
     OwnerReader, Pos, ShapeId, Size, Stroke, SymbolStyleName, Terminal, Window,
 };
 use monospace_diagram::{Endpoint, Shape};
-use monospace_editing::{Command, Session};
+use monospace_editing::{Affected, Command, Session};
 use rat_widget::event::ScrollOutcome;
 use rat_widget::scrolled::{ScrollAreaState, ScrollState};
 use ratatui_core::layout::{Position, Rect};
@@ -587,10 +587,10 @@ impl DiagramState {
     /// session holds then. At the oldest position nothing comes back, and the caller still owes the
     /// frame because its action was carried out.
     ///
-    /// **The walk selects the figure the step touched** (#299): the question is asked before the
-    /// position moves, and the answer is what the frame after it inverts. When the restored diagram
-    /// does not hold that figure — an undo of an `Add` — nothing is selected. Any active sub-mode
-    /// drops either way.
+    /// **The walk updates the selection from the step's scope** (#299, #478): the question is asked
+    /// before the position moves. For `Affected::One(id)`, the frame after it inverts that figure —
+    /// or leaves nothing selected when the restored diagram does not hold it (an undo of an `Add`).
+    /// For `Affected::Whole`, the selection is cleared. Any active sub-mode drops either way.
     pub(crate) fn undo(&mut self) {
         let Some(affected) = self.session.affected_by_undo() else {
             return;
@@ -606,9 +606,10 @@ impl DiagramState {
     /// application keeps no copy of where the walk stands. At the newest position nothing comes
     /// back, and the caller still owes the frame.
     ///
-    /// **The walk selects the figure the step touched, here too** (#299): the answer is asked before
-    /// the position moves, and a figure the resulting diagram does not hold — a redo of a `Remove` —
-    /// leaves nothing selected. Any active sub-mode drops either way.
+    /// **The walk updates the selection from the step's scope, here too** (#299, #478): the answer
+    /// is asked before the position moves. For `Affected::One(id)`, a figure the resulting diagram
+    /// does not hold — a redo of a `Remove` — leaves nothing selected; for `Affected::Whole`, the
+    /// selection is cleared. Any active sub-mode drops either way.
     pub(crate) fn redo(&mut self) {
         let Some(affected) = self.session.affected_by_redo() else {
             return;
@@ -618,21 +619,31 @@ impl DiagramState {
         self.walked_to(affected);
     }
 
-    /// Selects `affected` when the diagram the walk produced holds it, and ends any active sub-mode
-    /// whether it does or not.
+    /// Updates selection from `affected` (`One(id)` if present, empty for `Whole`) and ends any
+    /// active sub-mode either way.
     ///
     /// **A figure the walk did not leave behind selects nothing** (D3 of #299): undo of an `Add` and
     /// redo of a `Remove` both take the figure the step touched out of the drawing, and a selection
     /// names a figure the diagram holds.
+    ///
+    /// **A whole-diagram step clears the selection** (#478 D5): crossing `Whole` leaves nothing
+    /// selected, because nothing in the command distinguishes one figure.
     ///
     /// **The sub-mode always drops, even when the identity does not change** (D4): `select` would
     /// answer that nothing changed and keep it, and the step may have changed the very attribute the
     /// sub-mode edits — an endpoint, a stroke, a place in the order.
     ///
     /// **Nothing here moves the view** (D5): the origin is the state's, and a walk is not a scroll.
-    fn walked_to(&mut self, affected: ShapeId) {
-        let selection = self.session.diagram().get(affected).map(|_| affected);
-        self.select(selection);
+    fn walked_to(&mut self, affected: Affected) {
+        match affected {
+            Affected::One(id) => {
+                let selection = self.session.diagram().get(id).map(|_| id);
+                self.select(selection);
+            }
+            Affected::Whole => {
+                self.selected.clear();
+            }
+        }
         self.sub_mode = None;
     }
 
@@ -2459,5 +2470,69 @@ mod tests {
         state.toggle_selected(shape_id(2));
         assert!(state.select_previous());
         assert_eq!(state.selected_ids(), vec![shape_id(3)]);
+    }
+
+    /// **Rule 8 of #478**: walking across an `Affected::Whole` step clears selection, drops any
+    /// active sub-mode, and preserves the view; `Affected::One` selects its figure if present and
+    /// nothing otherwise; walking at a boundary leaves selection and sub-mode alone.
+    #[test]
+    fn walking_a_whole_step_clears_selection_drops_sub_mode_and_preserves_view() {
+        let mut state = a_diagram_over(THE_EXAMPLE);
+        let scrolled = Pos { x: 3, y: 2 };
+        state.origin = scrolled;
+
+        // Record a single-target move, then an add, then a clear so we can walk across One and
+        // Whole in both directions.
+        state.perform(Command::Move {
+            id: shape_id(1),
+            by: (1, 0).into(),
+        });
+        let added = state.create_box();
+        state.perform(Command::Clear);
+
+        // At newest boundary: redo does nothing and leaves state untouched.
+        state.redo();
+        assert_eq!(state.origin(), scrolled);
+        assert_eq!(state.selected_ids(), Vec::new());
+
+        // Undo across Clear (Whole): restores figures, leaves selection empty, preserves view.
+        state.undo();
+        assert_eq!(state.selected_ids(), Vec::new());
+        assert_eq!(state.sub_mode(), None);
+        assert_eq!(state.origin(), scrolled);
+
+        // Select a figure and enter a sub-mode, then redo across Clear (Whole):
+        // selection clears, sub-mode drops, view is preserved.
+        state.select(Some(shape_id(1)));
+        state.set_sub_mode(Some(SubMode::StrokeSelect));
+        state.redo();
+        assert_eq!(state.selected_ids(), Vec::new());
+        assert_eq!(state.sub_mode(), None);
+        assert_eq!(state.origin(), scrolled);
+
+        // Walk back across Clear, then across Add (One, absent afterwards): selects nothing,
+        // drops sub-mode, preserves view.
+        state.undo();
+        state.select(Some(added));
+        state.set_sub_mode(Some(SubMode::StrokeSelect));
+        state.undo();
+        assert_eq!(state.selected_ids(), Vec::new());
+        assert_eq!(state.sub_mode(), None);
+        assert_eq!(state.origin(), scrolled);
+
+        // Walk back across Move (One, present): selects figure 1, drops sub-mode, preserves view.
+        state.select(Some(shape_id(2)));
+        state.set_sub_mode(Some(SubMode::StrokeSelect));
+        state.undo();
+        assert_eq!(state.selected_ids(), vec![shape_id(1)]);
+        assert_eq!(state.sub_mode(), None);
+        assert_eq!(state.origin(), scrolled);
+
+        // At oldest boundary: undo does nothing, leaving selection and active sub-mode intact.
+        state.set_sub_mode(Some(SubMode::StrokeSelect));
+        state.undo();
+        assert_eq!(state.selected_ids(), vec![shape_id(1)]);
+        assert_eq!(state.sub_mode(), Some(SubMode::StrokeSelect));
+        assert_eq!(state.origin(), scrolled);
     }
 }

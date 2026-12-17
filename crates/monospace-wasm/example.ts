@@ -278,6 +278,146 @@ assertNull(emptySession.footprint(), "an empty session footprint");
 assertNull(footprintDescription({ next_id: 1, shapes: [] }), "an empty stateless footprint");
 emptySession.free();
 
+// #478 rules 2–7 and 9: clear preserves the counter, reissues a freed ordinal,
+// answers "whole" or null, restores canonical descriptions, and keeps numbering on reopen.
+const clearSession = MonospaceSession.open({
+  next_id: 1,
+  shapes: [
+    {
+      kind: "box",
+      id: 1,
+      at: { x: 0, y: 0 },
+      size: { width: 4, height: 3 },
+      stroke: "light",
+    },
+  ],
+});
+if (clearSession.perform({ kind: "clear" }) !== "whole") {
+  throw new Error('clear of a nonempty diagram must answer "whole"');
+}
+if (clearSession.describe().next_id !== 1 || clearSession.describe().shapes.length !== 0) {
+  throw new Error("clear must empty the diagram and preserve next_id");
+}
+if (
+  clearSession.add({
+    kind: "line",
+    at: { x: 0, y: 0 },
+    len: 5,
+    orientation: "vertical",
+    stroke: "light",
+  }) !== 1
+) {
+  throw new Error("the first add after clear must issue the freed ordinal");
+}
+if (clearSession.undo() !== 1) {
+  throw new Error("undo after the add must cross the add step");
+}
+if (clearSession.describe().next_id !== 1 || clearSession.describe().shapes.length !== 0) {
+  throw new Error("undo must restore the cleared diagram");
+}
+const canUndoBeforeNoOp = clearSession.canUndo();
+if (clearSession.perform({ kind: "clear" }) !== null) {
+  throw new Error("clear of an empty diagram must be a no-op");
+}
+if (clearSession.canUndo() !== canUndoBeforeNoOp || !clearSession.canRedo()) {
+  throw new Error("a no-op clear must leave canUndo and canRedo untouched");
+}
+if (clearSession.undo() !== "whole") {
+  throw new Error("undo must cross the clear step");
+}
+if (
+  clearSession.describe().shapes.length !== 1 ||
+  clearSession.describe().shapes[0].kind !== "box"
+) {
+  throw new Error("undo must restore the original box");
+}
+if (clearSession.redo() !== "whole") {
+  throw new Error("redo must cross the clear step");
+}
+if (clearSession.describe().shapes.length !== 0) {
+  throw new Error("redo must empty the diagram again");
+}
+if (clearSession.redo() !== 1) {
+  throw new Error("redo must restore the added line");
+}
+if (clearSession.describe().next_id !== 2 || clearSession.describe().shapes[0].kind !== "line") {
+  throw new Error("redo must restore the added line and advanced counter");
+}
+clearSession.free();
+
+// #478 rules 2, 4 and 9: canonical restoration with a hanging connector, reopening the
+// cleared description, and discarding redo on a changing clear from behind the end.
+const attachedSession = MonospaceSession.open({
+  next_id: 3,
+  shapes: [
+    {
+      kind: "box",
+      id: 1,
+      at: { x: 0, y: 0 },
+      size: { width: 4, height: 3 },
+      stroke: "light",
+    },
+    {
+      kind: "connector",
+      id: 2,
+      from: {
+        at: { kind: "reference", shape: 1, anchor: "right" },
+        terminal: { kind: "arm" },
+      },
+      to: {
+        at: { kind: "point", x: 9, y: 1 },
+        leaving: "right",
+        terminal: { kind: "arm" },
+      },
+      stroke: "light",
+    },
+  ],
+});
+const beforeClear = attachedSession.serialize();
+if (attachedSession.perform({ kind: "clear" }) !== "whole") {
+  throw new Error('clear of the attached example must answer "whole"');
+}
+const clearedJson = attachedSession.serialize();
+if (attachedSession.undo() !== "whole") {
+  throw new Error('undo of clear must answer "whole"');
+}
+if (attachedSession.serialize() !== beforeClear) {
+  throw new Error("undo of clear must restore the canonical description byte for byte");
+}
+if (attachedSession.redo() !== "whole") {
+  throw new Error('redo of clear must answer "whole"');
+}
+if (attachedSession.perform({ kind: "clear" }) !== null) {
+  throw new Error("a second clear on an empty diagram must answer null");
+}
+// Reopen the cleared description and confirm numbering continues from 3.
+const reopenedCleared = MonospaceSession.open(clearedJson);
+if (reopenedCleared.perform({ kind: "clear" }) !== null || reopenedCleared.canUndo()) {
+  throw new Error("clearing a fresh empty session must answer null and keep canUndo false");
+}
+if (
+  reopenedCleared.add({
+    kind: "box",
+    at: { x: 0, y: 0 },
+    size: { width: 4, height: 3 },
+    stroke: "light",
+  }) !== 3
+) {
+  throw new Error("reopening a cleared description must resume numbering at next_id");
+}
+reopenedCleared.free();
+// Undo back to populated, make a move, undo it, then clear: redo must be discarded.
+attachedSession.undo();
+attachedSession.perform({ kind: "move", id: 1, by: { dx: 1, dy: 0 } });
+attachedSession.undo();
+if (!attachedSession.canRedo()) {
+  throw new Error("undoing a move must leave redo available");
+}
+if (attachedSession.perform({ kind: "clear" }) !== "whole" || attachedSession.canRedo()) {
+  throw new Error("a changing clear from behind the end must discard redo");
+}
+attachedSession.free();
+
 const negativeBox: Description = {
   next_id: 2,
   shapes: [

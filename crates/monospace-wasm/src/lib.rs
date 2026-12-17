@@ -70,7 +70,7 @@ use monospace_diagram::{
     Anchor, Delta, Diagram, End, Endpoint as DiagramEndpoint, Reference, Shape as DiagramShape,
     ShapeId,
 };
-use monospace_editing::{Command as EditingCommand, Session};
+use monospace_editing::{Affected, Command as EditingCommand, Session};
 use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 use wasm_bindgen::prelude::*;
@@ -662,6 +662,7 @@ enum CommandInput {
         #[serde(deserialize_with = "id")]
         id: NonZeroU16,
     },
+    Clear,
 }
 
 impl From<CommandInput> for EditingCommand {
@@ -742,6 +743,7 @@ impl From<CommandInput> for EditingCommand {
             CommandInput::Remove { id } => Self::Remove {
                 id: ShapeId::new(id),
             },
+            CommandInput::Clear => Self::Clear,
         }
     }
 }
@@ -1085,7 +1087,8 @@ impl MonospaceSession {
     }
 
     /// Carries `command` out and answers the id of the figure the recorded step
-    /// touched, or `null` when the command changed nothing and recorded no step.
+    /// touched, `"whole"` for a whole-diagram command, or `null` when the command
+    /// changed nothing and recorded no step.
     ///
     /// # Errors
     ///
@@ -1097,7 +1100,7 @@ impl MonospaceSession {
         let (session, affected) =
             perform_command(&self.session, command.into()).map_err(|message| thrown(&message))?;
         self.session = session;
-        Ok(id_or_null(affected))
+        Ok(affected_to_js(affected))
     }
 
     /// Adds `shape` to the front of the drawing order, records a step and answers the
@@ -1115,20 +1118,20 @@ impl MonospaceSession {
         Ok(JsValue::from(ordinal_of(id)))
     }
 
-    /// Gives the step behind the position back, answering the id it touched, or
-    /// `null` at the oldest position.
+    /// Gives the step behind the position back, answering the id it touched,
+    /// `"whole"` for a whole-diagram step, or `null` at the oldest position.
     pub fn undo(&mut self) -> JsValue {
         let (session, affected) = undo_session(&self.session);
         self.session = session;
-        id_or_null(affected)
+        affected_to_js(affected)
     }
 
     /// Carries the step ahead of the position out again, answering the id it touched,
-    /// or `null` at the newest position.
+    /// `"whole"` for a whole-diagram step, or `null` at the newest position.
     pub fn redo(&mut self) -> JsValue {
         let (session, affected) = redo_session(&self.session);
         self.session = session;
-        id_or_null(affected)
+        affected_to_js(affected)
     }
 
     /// Whether there is a step behind the position.
@@ -1258,18 +1261,18 @@ fn serialize_session(session: &Session) -> Result<String, String> {
     serialize_description(session.diagram()).map_err(|error| error.to_string())
 }
 
-/// Carries `command` out, answering the session it leaves and the id of the figure the
-/// recorded step touched, or `None` when it changed nothing.
+/// Carries `command` out, answering the session it leaves and the scope the recorded
+/// step touched, or `None` when it changed nothing.
 ///
 /// **A command changed nothing exactly when the serialized diagram is identical before
 /// and after the call.** The editing layer records no step for a no-op, but it has no
 /// position or step count to ask, so the boundary compares the canonical text it can
 /// already serialize. That comparison also tells a new step apart from a second step
-/// that touched the same id.
+/// that touched the same scope.
 fn perform_command(
     session: &Session,
     command: EditingCommand,
-) -> Result<(Session, Option<ShapeId>), String> {
+) -> Result<(Session, Option<Affected>), String> {
     let before = serialize_session(session)?;
     let next = session.perform(command);
     let after = serialize_session(&next)?;
@@ -1280,7 +1283,7 @@ fn perform_command(
 
     let affected = next
         .affected_by_undo()
-        .expect("a recorded step answers the figure it touched");
+        .expect("a recorded step answers the scope it touched");
     Ok((next, Some(affected)))
 }
 
@@ -1289,8 +1292,8 @@ fn add_shape(session: &Session, shape: DiagramShape) -> (Session, ShapeId) {
     session.add(shape)
 }
 
-/// Gives the step behind the position back, answering the id it touched.
-fn undo_session(session: &Session) -> (Session, Option<ShapeId>) {
+/// Gives the step behind the position back, answering the scope it touched.
+fn undo_session(session: &Session) -> (Session, Option<Affected>) {
     if session.can_undo() {
         (session.undo(), session.affected_by_undo())
     } else {
@@ -1298,8 +1301,8 @@ fn undo_session(session: &Session) -> (Session, Option<ShapeId>) {
     }
 }
 
-/// Carries the step ahead of the position out again, answering the id it touched.
-fn redo_session(session: &Session) -> (Session, Option<ShapeId>) {
+/// Carries the step ahead of the position out again, answering the scope it touched.
+fn redo_session(session: &Session) -> (Session, Option<Affected>) {
     if session.can_redo() {
         (session.redo(), session.affected_by_redo())
     } else {
@@ -1313,9 +1316,14 @@ fn render_session(session: &Session, window: WindowRect) -> Result<RenderedPictu
     Ok(render_diagram(session.diagram(), window))
 }
 
-/// An affected id as JavaScript's number, or `null` when there is none.
-fn id_or_null(id: Option<ShapeId>) -> JsValue {
-    id.map_or(JsValue::NULL, |id| JsValue::from(ordinal_of(id)))
+/// An affected scope as a number for `One`, `"whole"` for `Whole`, or `null`
+/// when there is no step.
+fn affected_to_js(affected: Option<Affected>) -> JsValue {
+    match affected {
+        None => JsValue::NULL,
+        Some(Affected::One(id)) => JsValue::from(ordinal_of(id)),
+        Some(Affected::Whole) => JsValue::from_str("whole"),
+    }
 }
 
 /// Serializes a value at this boundary with missing fields as `null`, not
@@ -1348,7 +1356,7 @@ mod tests {
 
     use monospace_core::{Direction, Pos, Size, Stroke, Terminal as CoreTerminal, Text};
     use monospace_diagram::{Anchor, Delta, End, Shape as DiagramShape, ShapeId};
-    use monospace_editing::Command as EditingCommand;
+    use monospace_editing::{Affected, Command as EditingCommand};
 
     use super::{
         CommandInput, Description, FootprintDescription, RenderedPicture, ShapeInput, WindowRect,
@@ -2013,7 +2021,7 @@ mod tests {
         assert!(added.can_undo() && !added.can_redo());
 
         let (undone, affected) = undo_session(&added);
-        assert_eq!(affected, Some(id(1)));
+        assert_eq!(affected, Some(Affected::One(id(1))));
         assert_eq!(
             serialize_session(&undone).expect("the undone session serializes"),
             r#"{
@@ -2025,7 +2033,7 @@ mod tests {
         );
 
         let (redone, affected) = super::redo_session(&undone);
-        assert_eq!(affected, Some(id(1)));
+        assert_eq!(affected, Some(Affected::One(id(1))));
         assert_eq!(
             serialize_session(&redone).expect("the redone session serializes"),
             serialize_session(&added).expect("the added session serializes")
@@ -2052,7 +2060,7 @@ mod tests {
             },
         )
         .expect("a move of a figure the diagram holds changes it");
-        assert_eq!(affected, Some(id(1)));
+        assert_eq!(affected, Some(Affected::One(id(1))));
         let moved_text = serialize_session(&moved).expect("the moved drawing serializes");
         assert_ne!(moved_text, opened_text);
 
@@ -2330,7 +2338,7 @@ mod tests {
             },
         )
         .expect("the move is valid");
-        assert_eq!(affected, Some(id(1)));
+        assert_eq!(affected, Some(Affected::One(id(1))));
         let moved_footprint = Some(footprint((2, 3), (4, 4)));
         assert_eq!(footprint_session(&moved), moved_footprint);
 
@@ -2471,6 +2479,10 @@ mod tests {
     /// D3 — every arm of the wire `Command` maps to exactly one editing command, with
     /// its ids, displacements, endpoint and anchor spellings carried through.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the mapping test covers every wire command arm in one place"
+    )]
     fn every_command_kind_maps_to_its_command() {
         let wire = r#"[
             { "kind": "move", "id": 1, "by": { "dx": 1, "dy": -2 } },
@@ -2493,7 +2505,8 @@ mod tests {
             { "kind": "toBack", "id": 16 },
             { "kind": "add", "shape": { "kind": "box", "at": { "x": 0, "y": 0 },
               "size": { "width": 3, "height": 2 }, "stroke": "light" } },
-            { "kind": "remove", "id": 17 }
+            { "kind": "remove", "id": 17 },
+            { "kind": "clear" }
         ]"#;
         let commands: Vec<CommandInput> =
             serde_json::from_str(wire).expect("every arm is well formed");
@@ -2570,8 +2583,152 @@ mod tests {
                     },
                 },
                 EditingCommand::Remove { id: id(17) },
+                EditingCommand::Clear,
             ]
         );
-        assert_eq!(mapped.len(), 18, "one case per editing command");
+        assert_eq!(mapped.len(), 19, "one case per editing command");
+    }
+
+    /// Rules 2, 7 and 9 of #478: clearing a diagram with a connector hanging from a box
+    /// records `Whole`, restores canonical JSON byte-for-byte on undo, and reopening the
+    /// cleared description continues numbering from the preserved counter.
+    #[test]
+    fn clear_records_whole_restores_canonical_description_and_preserves_counter() {
+        let initial = r#"{
+            "next_id": 3,
+            "shapes": [
+                {
+                    "kind": "box",
+                    "id": 1,
+                    "at": { "x": 0, "y": 0 },
+                    "size": { "width": 4, "height": 3 },
+                    "stroke": "light"
+                },
+                {
+                    "kind": "connector",
+                    "id": 2,
+                    "from": {
+                        "at": { "kind": "reference", "shape": 1, "anchor": "right" },
+                        "terminal": { "kind": "arm" }
+                    },
+                    "to": {
+                        "at": { "kind": "point", "x": 9, "y": 1 },
+                        "leaving": "right",
+                        "terminal": { "kind": "arm" }
+                    },
+                    "stroke": "light"
+                }
+            ]
+        }"#;
+        let session = object_session(initial);
+        let saved = serialize_session(&session).expect("canonical before clear");
+
+        let (cleared, affected) =
+            perform_command(&session, EditingCommand::Clear).expect("clear succeeds");
+        assert_eq!(affected, Some(Affected::Whole));
+        let cleared_text = serialize_session(&cleared).expect("cleared serializes");
+        assert_eq!(cleared_text, "{\n  \"next_id\": 3,\n  \"shapes\": []\n}\n");
+
+        let (undone, undo_affected) = undo_session(&cleared);
+        assert_eq!(undo_affected, Some(Affected::Whole));
+        assert_eq!(
+            serialize_session(&undone).expect("undone serializes"),
+            saved
+        );
+
+        let (redone, redo_affected) = super::redo_session(&undone);
+        assert_eq!(redo_affected, Some(Affected::Whole));
+        assert_eq!(
+            serialize_session(&redone).expect("redone serializes"),
+            cleared_text
+        );
+
+        let reopened = open_description(&cleared_text).expect("cleared description reopens");
+        let (_, assigned) = add_shape(&reopened, box_at(0));
+        assert_eq!(assigned, id(3));
+    }
+
+    /// Rules 3, 4 and 7 of #478: clearing an already empty diagram answers `None` and leaves
+    /// `can_undo` / `can_redo` untouched, while a changing clear from behind the end discards redo.
+    #[test]
+    fn clear_of_empty_diagram_is_a_no_op_and_clear_of_nonempty_discards_redo() {
+        let empty = object_session(r#"{ "next_id": 3, "shapes": [] }"#);
+        let (after_noop, affected) =
+            perform_command(&empty, EditingCommand::Clear).expect("empty clear succeeds");
+        assert_eq!(affected, None);
+        assert!(!after_noop.can_undo());
+        assert!(!after_noop.can_redo());
+
+        let populated = object_session(
+            r#"{ "next_id": 2, "shapes": [{ "kind": "box", "id": 1, "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 }, "stroke": "light" }] }"#,
+        );
+        let (moved, _) = perform_command(
+            &populated,
+            EditingCommand::Move {
+                id: id(1),
+                by: delta(2, 0),
+            },
+        )
+        .expect("move succeeds");
+        let (undone, _) = undo_session(&moved);
+        assert!(undone.can_redo());
+
+        let (cleared, affected) =
+            perform_command(&undone, EditingCommand::Clear).expect("clear succeeds");
+        assert_eq!(affected, Some(Affected::Whole));
+        assert!(!cleared.can_redo());
+        assert!(cleared.can_undo());
+    }
+
+    /// Rules 2–7 of #478: the boundary table starting with box 1 under `next_id: 1`.
+    #[test]
+    fn clear_add_walk_table_answers_exact_scopes_and_counters() {
+        let initial = r#"{
+            "next_id": 1,
+            "shapes": [
+                { "kind": "box", "id": 1, "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 }, "stroke": "light" }
+            ]
+        }"#;
+        let line = DiagramShape::Line {
+            at: Pos { x: 0, y: 0 },
+            len: 5,
+            orientation: monospace_core::Orientation::Vertical,
+            stroke: light(),
+        };
+
+        let s0 = object_session(initial);
+        let (s1, a1) = perform_command(&s0, EditingCommand::Clear).expect("clear");
+        assert_eq!(a1, Some(Affected::Whole));
+        assert_eq!(s1.diagram().shape_count(), 0);
+        assert_eq!(s1.diagram().next_id().get(), 1);
+
+        let (s2, added_id) = add_shape(&s1, line);
+        assert_eq!(added_id, id(1));
+        assert_eq!(s2.diagram().next_id().get(), 2);
+
+        let (s3, a3) = undo_session(&s2);
+        assert_eq!(a3, Some(Affected::One(id(1))));
+        assert_eq!(s3.diagram().shape_count(), 0);
+        assert_eq!(s3.diagram().next_id().get(), 1);
+
+        let (s4, a4) = perform_command(&s3, EditingCommand::Clear).expect("no-op clear");
+        assert_eq!(a4, None);
+        assert!(s4.can_undo());
+        assert!(s4.can_redo());
+
+        let (s5, a5) = undo_session(&s4);
+        assert_eq!(a5, Some(Affected::Whole));
+        assert_eq!(s5.diagram().shape_count(), 1);
+        assert_eq!(s5.diagram().next_id().get(), 1);
+
+        let (s6, a6) = super::redo_session(&s5);
+        assert_eq!(a6, Some(Affected::Whole));
+        assert_eq!(s6.diagram().shape_count(), 0);
+        assert_eq!(s6.diagram().next_id().get(), 1);
+
+        let (s7, a7) = super::redo_session(&s6);
+        assert_eq!(a7, Some(Affected::One(id(1))));
+        assert_eq!(s7.diagram().shape_count(), 1);
+        assert_eq!(s7.diagram().next_id().get(), 2);
     }
 }

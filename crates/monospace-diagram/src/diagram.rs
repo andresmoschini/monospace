@@ -424,6 +424,17 @@ impl Diagram {
         }
     }
 
+    /// Empties the shapes and the order, handing back the empty diagram with the
+    /// counter unchanged. The diagram given is not changed.
+    #[must_use]
+    pub fn clear(&self) -> Self {
+        Self {
+            shapes: HashTrieMapSync::new_sync(),
+            order: VectorSync::new_sync(),
+            next_id: self.next_id,
+        }
+    }
+
     /// Puts `shape` where the shape named by `id` stands, in the same place in the order.
     ///
     /// The identity and the place in the order survive, and everything the previous figure owned
@@ -5709,5 +5720,98 @@ mod tests {
     fn next_id_reports_the_resuming_ordinal() {
         let diagram = Diagram::numbered_from(NonZeroU16::new(42).expect("nonzero"));
         assert_eq!(diagram.next_id(), NonZeroU16::new(42).expect("nonzero"));
+    }
+
+    /// Rule 1 of #478: `clear` empties shapes and order while preserving `next_id`
+    /// on both populated and empty diagrams, leaving the input diagram untouched.
+    #[test]
+    fn clear_empties_shapes_and_order_preserving_counter_and_input() {
+        let (populated, back, front) = two_overlapping_boxes();
+        let before_next = populated.next_id();
+        let cleared = populated.clear();
+
+        assert_eq!(cleared.shape_count(), 0);
+        assert!(cleared.shapes().next().is_none());
+        assert_eq!(cleared.next_id(), before_next);
+        assert_eq!(populated.shape_count(), 2);
+        assert!(populated.get(back).is_some());
+        assert!(populated.get(front).is_some());
+
+        let empty_seeded = Diagram::numbered_from(nz(7));
+        let cleared_empty = empty_seeded.clear();
+        assert_eq!(cleared_empty.shape_count(), 0);
+        assert_eq!(cleared_empty.next_id(), nz(7));
+        assert_eq!(empty_seeded.next_id(), nz(7));
+    }
+
+    /// Rule 5 of #478: after clearing at `next_id` `N`, the first `add` issues `N`,
+    /// even when `N` is 1 or was occupied by a caller-supplied figure before the clear.
+    #[test]
+    fn add_after_clear_issues_preserved_counter_including_freed_ordinal() {
+        let a_box = || Shape::Box {
+            at: Pos { x: 0, y: 0 },
+            size: Size {
+                width: 4,
+                height: 3,
+            },
+            stroke: light(),
+            fill: None,
+            text: None,
+        };
+
+        let diagram = Diagram::numbered_from(nz(5)).add_under(identity(5), a_box());
+        let cleared = diagram.clear();
+        assert_eq!(cleared.next_id(), nz(5));
+        let (after_add, assigned) = cleared.add(a_box());
+        assert_eq!(assigned, identity(5));
+        assert_eq!(after_add.next_id(), nz(6));
+
+        let at_one = Diagram::new().add_under(identity(1), a_box());
+        let cleared_one = at_one.clear();
+        assert_eq!(cleared_one.next_id(), nz(1));
+        let (after_one, assigned_one) = cleared_one.add(a_box());
+        assert_eq!(assigned_one, identity(1));
+        assert_eq!(after_one.next_id(), nz(2));
+    }
+
+    /// Rule 10 of #478: clearing at `u16::MAX` leaves that counter in place so the
+    /// first `add` issues `u16::MAX` and saturates there.
+    #[test]
+    fn clear_at_u16_max_frees_ceiling_for_one_add() {
+        let a_line = || Shape::Line {
+            at: Pos { x: 0, y: 0 },
+            len: 3,
+            orientation: Orientation::Horizontal,
+            stroke: light(),
+        };
+        let max_id = identity(u16::MAX);
+        let max_nz = nz(u16::MAX);
+
+        let diagram = Diagram::numbered_from(max_nz).add_under(max_id, a_line());
+        let cleared = diagram.clear();
+        assert_eq!(cleared.shape_count(), 0);
+        assert_eq!(cleared.next_id(), max_nz);
+
+        let (after_first, assigned) = cleared.add(a_line());
+        assert_eq!(assigned, max_id);
+        assert_eq!(after_first.next_id(), max_nz);
+    }
+
+    /// Rule 10 of #478: a second `add` after `u16::MAX` is re-occupied panics.
+    #[test]
+    #[should_panic(expected = "a diagram has no ordinal left to issue")]
+    fn second_add_after_clear_at_u16_max_panics() {
+        let a_line = || Shape::Line {
+            at: Pos { x: 0, y: 0 },
+            len: 3,
+            orientation: Orientation::Horizontal,
+            stroke: light(),
+        };
+        let max_id = identity(u16::MAX);
+        let max_nz = nz(u16::MAX);
+
+        let diagram = Diagram::numbered_from(max_nz).add_under(max_id, a_line());
+        let (after_first, _) = diagram.clear().add(a_line());
+        let _ = after_first.add(a_line());
     }
 }

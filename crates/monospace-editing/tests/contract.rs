@@ -21,7 +21,7 @@ use monospace_core::{
 use monospace_diagram::{
     Anchor, Delta, Diagram, End, Endpoint, EndpointAt, Reference, Shape, ShapeId,
 };
-use monospace_editing::{Command, Session};
+use monospace_editing::{Affected, Command, Session};
 
 /// The specification's window: `window(8, 3)`, wide enough for a four-cell box at the origin and
 /// for the same box four cells to the right, which is the largest displacement the worked example
@@ -265,18 +265,18 @@ fn no_session_method_changes_the_session_it_was_given() {
     let _: fn(&Session, Shape) -> (Session, ShapeId) = Session::add;
 }
 
-/// Rule 4 — every command becomes one of the diagram's seven operations.
+/// Rule 4 — every command becomes one of the diagram's eight operations.
 ///
 /// **Each command against the operation it names, over the same fixture and in the same window.**
 /// What makes it the mapping and not the command is that the right-hand side is written in the
-/// diagram's own vocabulary — `forward`, `replace` with a figure read and rebuilt, `remove` — and
-/// so a command that did something else, or something more, disagrees with it.
+/// diagram's own vocabulary — `forward`, `replace` with a figure read and rebuilt, `clear`,
+/// `remove` — and so a command that did something else, or something more, disagrees with it.
 #[test]
 #[expect(
     clippy::too_many_lines,
     reason = "the contract test covers each command in the set against its operation"
 )]
-fn each_command_becomes_one_of_the_diagrams_seven_operations() {
+fn each_command_becomes_one_of_the_diagrams_eight_operations() {
     let two_down = Delta { dx: 0, dy: 2 };
 
     assert_eq!(
@@ -534,6 +534,12 @@ fn each_command_becomes_one_of_the_diagrams_seven_operations() {
         after(&Command::Remove { id: id(2) }),
         after_operating(|diagram| diagram.remove(id(2))),
         "`Remove` is `remove`"
+    );
+
+    assert_eq!(
+        after(&Command::Clear),
+        after_operating(Diagram::clear),
+        "`Clear` is `clear`"
     );
 }
 
@@ -2360,7 +2366,7 @@ fn affected_by_undo_and_redo_name_the_figure_each_step_touched() {
     let rotated = Session::new(line).perform(Command::RotateLine { id: id(1) });
     assert_eq!(
         rotated.affected_by_undo(),
-        Some(id(1)),
+        Some(Affected::One(id(1))),
         "`RotateLine` named another figure"
     );
 
@@ -2376,7 +2382,7 @@ fn affected_by_undo_and_redo_name_the_figure_each_step_touched() {
     });
     assert_eq!(
         detached.affected_by_undo(),
-        Some(id(3)),
+        Some(Affected::One(id(3))),
         "`DetachEndpoint` named another figure"
     );
 
@@ -2392,7 +2398,7 @@ fn affected_by_undo_and_redo_name_the_figure_each_step_touched() {
     });
     assert_eq!(
         reset.affected_by_undo(),
-        Some(id(3)),
+        Some(Affected::One(id(3))),
         "`ResetEndpoint` named another figure"
     );
 }
@@ -2499,7 +2505,7 @@ fn holds_the_figure(diagram: &Diagram, command: &Command, expected: ShapeId) {
 
     assert_eq!(
         walked.affected_by_undo(),
-        Some(expected),
+        Some(Affected::One(expected)),
         "{command:?} recorded the wrong figure"
     );
     assert_eq!(
@@ -2517,7 +2523,7 @@ fn holds_the_figure(diagram: &Diagram, command: &Command, expected: ShapeId) {
     );
     assert_eq!(
         given_back.affected_by_redo(),
-        Some(expected),
+        Some(Affected::One(expected)),
         "{command:?} lost its figure when it was walked back"
     );
 }
@@ -2536,7 +2542,7 @@ fn the_affected_figure_of_an_add_is_the_one_the_diagram_assigned() {
     assert_eq!(assigned, id(1), "the diagram assigned another identity");
     assert_eq!(
         added.affected_by_undo(),
-        Some(assigned),
+        Some(Affected::One(assigned)),
         "`add` recorded another figure"
     );
 
@@ -2545,19 +2551,217 @@ fn the_affected_figure_of_an_add_is_the_one_the_diagram_assigned() {
     });
     assert_eq!(
         performed.affected_by_undo(),
-        Some(assigned),
+        Some(Affected::One(assigned)),
         "`perform(Add)` recorded another figure than `add`"
     );
 
     let second = added.add(small_box(Pos { x: 2, y: 0 })).0;
     assert_eq!(
         second.affected_by_undo(),
-        Some(id(2)),
+        Some(Affected::One(id(2))),
         "the second add recorded the first identity"
     );
     assert_eq!(
         second.undo().affected_by_redo(),
-        Some(id(2)),
+        Some(Affected::One(id(2))),
         "walking the second add back lost its figure"
     );
+}
+
+fn snapshot(diagram: &Diagram) -> (NonZeroU16, Vec<(ShapeId, Shape)>) {
+    (
+        diagram.next_id(),
+        diagram
+            .shapes()
+            .map(|(shape_id, shape)| (shape_id, shape.clone()))
+            .collect(),
+    )
+}
+
+fn box_with_hanging_connector() -> Diagram {
+    let (diagram, box_id) = Diagram::new().add(small_box(ORIGIN));
+    let connector = Shape::Connector {
+        from: Endpoint {
+            at: EndpointAt::Reference(Reference::new(box_id, Anchor::Right, Delta::ZERO, 0)),
+            terminal: Terminal::Arm,
+        },
+        to: Endpoint {
+            at: EndpointAt::Absolute {
+                at: Pos { x: 9, y: 1 },
+                leaving: Direction::Right,
+            },
+            terminal: Terminal::Arm,
+        },
+        stroke: Stroke::from("light"),
+    };
+    diagram.add(connector).0
+}
+
+/// Rules 2 and 7 of #478: clearing a nonempty diagram records one step with `Affected::Whole`,
+/// undo restores exact figures, identities, order, references and counter, and redo empties again.
+#[test]
+fn clear_on_nonempty_diagram_records_one_whole_step_and_restores_on_undo() {
+    let before = box_with_hanging_connector();
+    let expected_before = snapshot(&before);
+    let session = Session::new(before);
+
+    assert_eq!(session.affected_by_undo(), None);
+    assert_eq!(session.affected_by_redo(), None);
+
+    let cleared = session.perform(Command::Clear);
+    assert!(cleared.can_undo());
+    assert!(!cleared.can_redo());
+    assert_eq!(cleared.affected_by_undo(), Some(Affected::Whole));
+    assert_eq!(cleared.affected_by_redo(), None);
+    assert_eq!(
+        snapshot(cleared.diagram()),
+        (NonZeroU16::new(3).expect("nonzero"), Vec::new())
+    );
+
+    let undone = cleared.undo();
+    assert!(!undone.can_undo());
+    assert!(undone.can_redo());
+    assert_eq!(undone.affected_by_undo(), None);
+    assert_eq!(undone.affected_by_redo(), Some(Affected::Whole));
+    assert_eq!(snapshot(undone.diagram()), expected_before);
+
+    let redone = undone.redo();
+    assert!(redone.can_undo());
+    assert!(!redone.can_redo());
+    assert_eq!(redone.affected_by_undo(), Some(Affected::Whole));
+    assert_eq!(
+        snapshot(redone.diagram()),
+        (NonZeroU16::new(3).expect("nonzero"), Vec::new())
+    );
+
+    // Even a single-figure diagram records `Affected::Whole` when cleared.
+    let one = Session::new(one_box(ORIGIN)).perform(Command::Clear);
+    assert_eq!(one.affected_by_undo(), Some(Affected::Whole));
+    assert_eq!(one.undo().affected_by_redo(), Some(Affected::Whole));
+}
+
+/// Rule 3 of #478: clearing an already empty diagram records no step and preserves redo ahead,
+/// including right after a prior `Clear`.
+#[test]
+fn clear_on_empty_diagram_records_no_step_and_preserves_redo() {
+    let fresh = Session::new(Diagram::numbered_from(NonZeroU16::new(4).expect("nonzero")));
+    let after_noop = fresh.perform(Command::Clear);
+    assert!(!after_noop.can_undo());
+    assert!(!after_noop.can_redo());
+    assert_eq!(after_noop.affected_by_undo(), None);
+    assert_eq!(
+        after_noop.diagram().next_id(),
+        NonZeroU16::new(4).expect("nonzero")
+    );
+
+    let cleared = Session::new(one_box(ORIGIN)).perform(Command::Clear);
+    let (with_added, added_id) = cleared.add(small_box(Pos { x: 2, y: 0 }));
+    let back_to_empty = with_added.undo();
+    assert_eq!(back_to_empty.affected_by_undo(), Some(Affected::Whole));
+    assert_eq!(
+        back_to_empty.affected_by_redo(),
+        Some(Affected::One(added_id))
+    );
+
+    let after_second_clear = back_to_empty.perform(Command::Clear);
+    assert!(after_second_clear.can_redo());
+    assert_eq!(after_second_clear.affected_by_undo(), Some(Affected::Whole));
+    assert_eq!(
+        after_second_clear.affected_by_redo(),
+        Some(Affected::One(added_id))
+    );
+    assert_eq!(
+        snapshot(after_second_clear.undo().diagram()),
+        snapshot(&one_box(ORIGIN))
+    );
+    assert_eq!(
+        snapshot(after_second_clear.redo().diagram()),
+        snapshot(with_added.diagram())
+    );
+}
+
+/// Rule 4 of #478: a changing clear performed from behind the end discards what was ahead.
+#[test]
+fn clear_on_nonempty_diagram_from_behind_end_discards_redo() {
+    let session = Session::new(one_box(ORIGIN));
+    let moved = session.perform(Command::Move {
+        id: id(1),
+        by: Delta { dx: 2, dy: 0 },
+    });
+    let undone = moved.undo();
+    assert!(undone.can_redo());
+
+    let cleared = undone.perform(Command::Clear);
+    assert!(!cleared.can_redo());
+    assert_eq!(cleared.affected_by_redo(), None);
+    assert_eq!(cleared.affected_by_undo(), Some(Affected::Whole));
+    assert_eq!(cleared.diagram().shape_count(), 0);
+}
+
+/// Rules 5 and 6 of #478: clear, add reusing an ordinal, undo, undo, redo, redo restores each
+/// exact snapshot without mixing old and new figures sharing ordinal 1.
+#[test]
+fn clear_add_walk_restores_each_snapshot_when_ordinal_is_reused() {
+    let box_shape = small_box(ORIGIN);
+    let line_shape = Shape::Line {
+        at: ORIGIN,
+        len: 5,
+        orientation: Orientation::Vertical,
+        stroke: Stroke::from("light"),
+    };
+    let initial = Diagram::new().add_under(id(1), box_shape.clone());
+    let s0 = Session::new(initial);
+    let s1 = s0.perform(Command::Clear);
+    let (s2, added_id) = s1.add(line_shape.clone());
+    assert_eq!(added_id, id(1));
+
+    let u1 = s2.undo();
+    assert_eq!(
+        snapshot(u1.diagram()),
+        (NonZeroU16::new(1).expect("nonzero"), Vec::new())
+    );
+
+    let u2 = u1.undo();
+    assert_eq!(
+        snapshot(u2.diagram()),
+        (
+            NonZeroU16::new(1).expect("nonzero"),
+            vec![(id(1), box_shape)]
+        )
+    );
+
+    let r1 = u2.redo();
+    assert_eq!(
+        snapshot(r1.diagram()),
+        (NonZeroU16::new(1).expect("nonzero"), Vec::new())
+    );
+
+    let r2 = r1.redo();
+    assert_eq!(
+        snapshot(r2.diagram()),
+        (
+            NonZeroU16::new(2).expect("nonzero"),
+            vec![(id(1), line_shape)]
+        )
+    );
+}
+
+/// Rule 7 of #478: `Remove` freezing a hanging reference still records `Affected::One(box_id)`,
+/// both `add` doors record `Affected::One(id)`, `Clear` records `Affected::Whole`, and boundaries
+/// report `None`.
+#[test]
+fn affected_scope_distinguishes_one_from_whole_and_boundaries() {
+    let session = Session::new(box_with_hanging_connector());
+    let removed = session.perform(Command::Remove { id: id(1) });
+    assert_eq!(removed.affected_by_undo(), Some(Affected::One(id(1))));
+    assert_eq!(
+        removed.undo().affected_by_redo(),
+        Some(Affected::One(id(1)))
+    );
+
+    let cleared = removed.perform(Command::Clear);
+    assert_eq!(cleared.affected_by_undo(), Some(Affected::Whole));
+    assert_eq!(cleared.undo().affected_by_redo(), Some(Affected::Whole));
+    assert_eq!(cleared.affected_by_redo(), None);
+    assert_eq!(cleared.undo().undo().affected_by_undo(), None);
 }
