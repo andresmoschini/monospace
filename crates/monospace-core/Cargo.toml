@@ -12,7 +12,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-unicode-segmentation = "=1.13.3"
+unicode-segmentation = "=1.14.0"
 
 [dev-dependencies]
 insta = "=1.49.0"
