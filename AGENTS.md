@@ -5,14 +5,14 @@ rule written in another file is not a rule; if the two disagree, flag it in the 
 ask while `CONTRIBUTING.md` governs meanwhile). `docs/` and `.agents/skills/` hold technical
 reference and task-routed procedures — read them only when your task touches their area:
 
-| When working on                                                       | Read                                     |
-| --------------------------------------------------------------------- | ---------------------------------------- |
-| Gate steps, `xtask`, formatters, dependencies, `.githooks/`, or rules | `CONTRIBUTING.md`                        |
-| Domain vocabulary, rendering rules, and diagram model                 | `docs/model.md`, `docs/diagram-model.md` |
-| End-to-end change walkthrough                                         | `docs/workflow.md`                       |
-| Specification format (for `-deciding` stages)                         | `specs/README.md`                        |
-| Pull request body                                                     | `.github/pull_request_template.md`       |
-| Task procedures (`decide-spec`, `build-change`, `release-version`)    | `.agents/skills/`                        |
+| When working on                                                                     | Read                                     |
+| ----------------------------------------------------------------------------------- | ---------------------------------------- |
+| Gate steps, `xtask`, formatters, dependencies, `.githooks/`, or rules               | `CONTRIBUTING.md`                        |
+| Domain vocabulary, rendering rules, and diagram model                               | `docs/model.md`, `docs/diagram-model.md` |
+| End-to-end change walkthrough                                                       | `docs/workflow.md`                       |
+| Specification format (for `-deciding` stages)                                       | `specs/README.md`                        |
+| Pull request body                                                                   | `.github/pull_request_template.md`       |
+| Task procedures (`decide-spec`, `build-change`, `release-version`, `stacked-block`) | `.agents/skills/`                        |
 
 ## Gate and commands
 
