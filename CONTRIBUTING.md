@@ -3,9 +3,10 @@
 Everything here assumes a clean machine. If a step needs something this document does not mention,
 that is a defect in the document.
 
-`AGENTS.md` is the other entry point and is read as well: this file is the process and the commands,
-that one is what a change is here and which of the usual habits are wrong in this repository. Where
-the two disagree, this one is right.
+`AGENTS.md` and this file are the only places where repository rules live (a rule written in another
+file is not a rule; `docs/` and `.agents/skills/` hold technical reference and task-routed
+procedures). Where `AGENTS.md` and `CONTRIBUTING.md` disagree, flag it in the first paragraph and
+ask; this file governs meanwhile.
 
 ## What you need first
 
@@ -390,7 +391,19 @@ stops and renegotiates again.
 
 **A crate is portable because the gate's `wasm` step names it, not because nothing excludes it.**
 That list is the whole of it, so a crate added later that it does not name is outside on the same
-terms as `xtask` and `monospace-cli` already are.
+terms as `xtask` and `monospace-cli` already are. **What the `wasm` step catches is narrow and
+measured:** `std::os::unix` and anything else `wasm32-unknown-unknown` has no module for fails to
+compile, whereas `std::fs`, `std::process`, `std::io`, `std::net`, `std::thread`, and `std::time`
+all compile (they exist in the wasm `std` and fail at runtime instead). So the step keeps portable
+crates free of OS-specific APIs and non-wasm dependencies; it does not stop code from calling the
+filesystem.
+
+**`monospace` is reserved for the interactive TUI** and no other binary may take it.
+**`monospace-cli` has three modes, and `cargo xtask render` depends on the split:** bare, it prints
+the demonstration (eight pictures as it changes the diagram, then one per step as it walks the
+session back); given a path, it prints one picture and nothing else because a rendering written into
+a Markdown fence cannot arrive wrapped in prose; `--symbols` prints one row per style the catalog
+holds and takes no path and no window. **Do not add output to the path form.**
 
 **A plan proposing any of these is stopped and renegotiated rather than quietly widened:**
 WebAssembly bindings beyond `monospace-wasm`, a web front-end, non-terminal GUIs, persistence,
@@ -481,6 +494,22 @@ staged is still read as though it were there.
 the log then claims a green history that was never checked. When the hook fails, fix the cause or
 stop and report. There is no exception: a checkout where the hooks are not installed runs none, and
 CI is what catches what the missing hook did not.
+
+### Harness integration notes
+
+`.opencode/plugins/` holds the two OpenCode plugins nothing in the gate can execute;
+`.claude/settings.json` configures Claude Code; `.agents/hooks.json` configures Antigravity.
+
+- **OpenCode plugins log to the TUI, not the log file.** Measured:
+  `~/.local/share/opencode/log/opencode.log` has never held a `[monospace]` line whether the plugin
+  loaded or died. Its own `loading plugin` and `failed to load plugin` entries are the readable
+  signal, and the second carries the cause.
+- **A missing log line is usually module resolution, not an API change.** A local plugin's bare
+  imports resolve from this project's `node_modules`, so any import must be an installed dependency
+  here. What the plugin must export is a default object carrying `id` and `setup`.
+- **A reload unloads plugins without warning.** Checking out or rebasing these files drops both
+  plugins until they load again, and a session that loses `session-trailer.js` loses
+  `MONOSPACE_SESSION_ID` with it.
 
 ### Commits
 
