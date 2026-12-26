@@ -538,6 +538,13 @@ It is a convenience, not a record. Transcripts live outside the repository and d
 machine, so the reasoning that matters belongs in the commit body or in the pull request. **If a
 commit body only makes sense with the transcript open, the body is wrong.**
 
+## Pull requests and reviews
+
+Fill every section of [`.github/pull_request_template.md`](.github/pull_request_template.md); write
+`None.` rather than deleting a section (`cargo xtask pr open` refuses any empty section). Any GitHub
+review or review reply published by an agent begins with `_Review by: <tool> (<model>)_` on its
+first line so human reviewers can tell which tool and model authored each pass.
+
 ## Cross-references
 
 Cite a section of another document by its name rather than by a number that could drift.

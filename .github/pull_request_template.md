@@ -30,14 +30,20 @@
 
 ## The decision
 
-<!-- One paragraph per decision: the question, the answer, and why not the alternative. The
-     alternative is the part that matters — a decision with none was not taken, it was typed. In a
-     `-deciding` pull request this section is what the reviewer is approving, so it is the one to
-     spend the words on. An unanswered one reads `**Answer:** _pending_`. -->
+<!-- One paragraph per decision: the question, the answer, and why not the alternative, or the link
+     to `specs/NNN-slug.md` when a spec governs the change. The alternative is the part that matters
+     — a decision with none was not taken, it was typed. In a `-deciding` pull request this section
+     is what the reviewer is approving, so it is the one to spend the words on. Say `None.` only
+     when no decision beyond the obvious fix was made. -->
 
 **D1 — which question, asked as one.**
 
 **Answer:**
+
+## Commit map
+
+<!-- Each commit, marked preparatory (refactor, no behavior change) or behavior, in Kent Beck
+     order. A single behavior commit is expected when no refactor is needed. -->
 
 ## What proves it
 
