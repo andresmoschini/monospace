@@ -34,7 +34,7 @@ installations. The second takes about half a minute the first time.
 There is no third step for the hooks: a session installs them, whichever harness it is — a Claude
 Code session through the `SessionStart` entry in `.claude/settings.json`, an Antigravity session
 through `.agents/hooks.json`, an OpenCode session through `.opencode/plugins/install-git-hooks.js`.
-Working another way, run `git config core.hooksPath .claude/git-hooks` yourself — and read _The
+Working another way, run `git config --local core.hooksPath .githooks` yourself — and read _The
 hooks_ first, because without it nothing checks your commits until CI does.
 
 ## Everyday commands
@@ -449,7 +449,7 @@ change that touches no product code.
 ## The hooks
 
 `pre-commit` runs the gate. `commit-msg` checks the message with commitlint and stamps which agent
-session produced the commit. Both live in `.claude/git-hooks/`.
+session produced the commit. Both live in `.githooks/`.
 
 **They only run if they were installed, and a session is what installs them.** A commit made from a
 plain terminal in a clone where no session has opened runs no hooks at all, and nothing says so —

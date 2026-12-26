@@ -146,7 +146,7 @@ are what install the git hooks and what allow commits to carry session trailers.
   among them, drops both until they load again, and a session that loses `session-trailer.js` loses
   the variable with it.
 - **Antigravity configures hooks in `.agents/hooks.json`**, which executes at `SessionStart` to set
-  `core.hooksPath .claude/git-hooks`.
+  `core.hooksPath .githooks`.
 - **The trailer key differs by client and the hook reads all three.** `commit-msg` reads
   `MONOSPACE_SESSION_ID`, `CLAUDE_CODE_SESSION_ID` and `ANTIGRAVITY_CONVERSATION_ID`; a commit made
   outside an agent shell correctly carries none.
