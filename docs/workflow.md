@@ -16,15 +16,16 @@ the first stage collapsed**, and the delta is five lines.
 
 ## The one question
 
-> **Does this change force a choice between more than one defensible answer?**
+> **Is this change a One-Way Door — a hard-to-reverse contract or choice between defensible answers
+> that requires upfront consensus before writing code?**
 
-**Human.** It is a judgement about what counts as defensible, so it is not the agent's to make, and
-it has to be answered before anything else happens. It is a sentence, not a form.
-
-No means one branch and one pull request. Yes means two branches and two pull requests, and the
-first one's whole job is to settle the choice before the second one writes a line of it. An agent
-that has read the model will often be able to say which one it is, and saying so with the section
-that settles it is worth more than the question alone.
+**Human.** **One stage (`NNN-slug`, `Closes #NNN`) is the default** for _Two-Way Doors_ — reversible
+fixes, refactors, incremental features, and tooling or documentation changes — where any design
+trade-offs are recorded directly in the pull request body. Two stages (`-deciding` then `-building`)
+apply by exception for _One-Way Doors_, where the first pull request settles the specification
+before the second writes code. An agent that has read the model will often be able to say which
+applies, and citing the section that already decides it is worth more than asking the question
+alone.
 
 ## Two forms of change
 
@@ -256,9 +257,9 @@ cargo xtask check                                     # the whole gate, which th
 
 `render`, `numbering` and `specs` all read `git ls-files`, so a spec that has not been staged is
 invisible to all three — stage a new spec before running `cargo xtask check specs`, or it passes
-without seeing the file. The `pre-commit` hook runs the whole thirteen-step gate (with no arguments)
-on the commit itself and `commit-msg` checks the message and stamps which session wrote it, so
-neither needs doing by hand.
+without seeing the file. The `pre-commit` hook runs the whole quality gate (`cargo xtask check`,
+with no arguments) on the commit itself and `commit-msg` checks the message and stamps which session
+wrote it, so neither needs doing by hand.
 
 **How.** The commit is one command, and the message carries what the diff cannot:
 

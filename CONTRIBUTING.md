@@ -198,7 +198,7 @@ but cannot rewrite.
   in `project-words.txt`, which carries the rule for adding to it.
 - **The gate refuses to start**, saying the Node tooling is missing or out of date. Run
   `cargo xtask setup`. It refuses rather than running the Rust half, because a summary reading "all
-  6 checks passed" when fourteen are configured is worse than an error. It compares by **content**,
+  6 checks passed" when only half the gate ran is worse than an error. It compares by **content**,
   not by timestamp, so editing `package.json` or the lockfile means running `setup` again even
   though the files on disk are the same bytes.
 
@@ -222,10 +222,10 @@ And **a document collecting per-figure procedures must not be created.** Two fig
 points differently, so a shared file invites the second to conform to the first — the same premature
 generalization, one floor lower.
 
-The question that decides whether a change takes one branch or two is in `AGENTS.md`: _does this
-change force a choice between more than one defensible answer?_ Read the model before answering it,
-because the model frequently makes the answer obvious, and a change that only writes code does not
-need a spec at all.
+One stage (`NNN-slug`) is the default for reversible _Two-Way Door_ changes; two stages
+(`-deciding`, then `-building`) apply by exception for _One-Way Doors_ that need upfront consensus
+(see `AGENTS.md`). Read the model before choosing, because the model frequently settles the design
+already, and a change that only writes code does not need a spec at all.
 
 ### Six passes over what you wrote
 
