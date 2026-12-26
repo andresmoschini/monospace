@@ -457,11 +457,11 @@ change that touches no product code.
 `pre-commit` rejects in-progress merge commits on working branches (Git skips `pre-merge-commit`
 when a merge stops for conflict resolution or uses `--no-commit`) and runs the gate.
 `pre-merge-commit` refuses merge commits on any branch other than `main` so working branches stay
-linear via rebase. `commit-msg` checks the message with commitlint and stamps which agent session
-produced the commit. All three live in `.githooks/`. The gate's `hooks` step verifies from Git's
-index that every tracked file under `.githooks/` carries mode `100755` and begins with `#!/bin/sh`
-(on Windows `git add` otherwise records `100644` and Git silently skips the hook); `cargo xtask fix`
-sets a missing executable bit.
+linear via rebase, backed up in CI by `.github/workflows/linear-history.yml`. `commit-msg` checks
+the message with commitlint and stamps which agent session produced the commit. All three live in
+`.githooks/`. The gate's `hooks` step verifies from Git's index that every tracked file under
+`.githooks/` carries mode `100755` and begins with `#!/bin/sh` (on Windows `git add` otherwise
+records `100644` and Git silently skips the hook); `cargo xtask fix` sets a missing executable bit.
 
 **They only run if they were installed, and a session is what installs them.** A commit made from a
 plain terminal in a clone where no session has opened runs no hooks at all, and nothing says so —
