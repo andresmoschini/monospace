@@ -1026,9 +1026,9 @@ dependencies = [
 
 [[package]]
 name = "rat-widget"
-version = "3.5.2"
+version = "3.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a3443ff36dcb2d66cd6c9be53228e02446b153d3fa92eca7d752e8760664063d"
+checksum = "bc8294328875296596e849266293b7847215a8c28fe62523a56ebbbd057d1ca9"
 dependencies = [
  "chrono",
  "log",
