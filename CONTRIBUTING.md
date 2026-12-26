@@ -165,11 +165,12 @@ formatters follow; `editorconfig` runs after them because it owns files none of 
 `eol` settles line endings after every file-writing step; and `hooks` runs last because it updates
 the Git index executable bit on `.githooks/*` after the hook bytes are settled.
 
-`eol` is the only step that is not a tool from `package.json`. It rewrites the CRLF of any file Git
-would stage — tracked or new, ignored files excepted — and it asks `git ls-files --eol` which files
-those are, whether their bytes are text at all, and which ones `.gitattributes` wants in CRLF. That
-last question is why it exists rather than a `sed` line: a batch file and a PNG are the two answers
-that a rule of the form "CRLF becomes LF" gets wrong, and Git already holds both.
+`eol` (like `render` and `hooks`) is implemented directly in `xtask` rather than as a tool from
+`package.json`. It rewrites the CRLF of any file Git would stage — tracked or new, ignored files
+excepted — and it asks `git ls-files --eol` which files those are, whether their bytes are text at
+all, and which ones `.gitattributes` wants in CRLF. That last question is why it exists rather than
+a `sed` line: a batch file and a PNG are the two answers that a rule of the form "CRLF becomes LF"
+gets wrong, and Git already holds both.
 
 `clippy` and `cspell` have no fix step. `cspell` cannot fix a spelling on its own, and
 `clippy --fix` is deliberately left out of the automatic command:

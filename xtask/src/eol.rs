@@ -43,10 +43,10 @@ struct Reported<'a> {
 /// `cargo xtask fix`'s step: rewrites every file Git would stage that carries CRLF the repository
 /// does not ask for.
 ///
-/// It sits beside `editorconfig` rather than inside it, and last rather than first:
-/// `editorconfig-checker` reads the same rule and now covers every tracked file, so this is
-/// belt-and-braces rather than the only reach; and every step before this one writes, so the ending
-/// of a line is the last thing a byte should be decided on.
+/// It sits beside `editorconfig` rather than inside it, after every file-writing formatter and
+/// ahead of `hooks`: `editorconfig-checker` reads the same rule and now covers every tracked file,
+/// so this is belt-and-braces rather than the only reach, and every step before this one writes
+/// file bytes, so line endings are settled before `hooks` updates index modes.
 pub fn fix(root: &Path) -> bool {
     crate::report_failure(rewrite(root))
 }

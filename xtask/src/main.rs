@@ -258,9 +258,9 @@ const GATE: &[Step] = &[
 /// Unlike `GATE`, order here is not presentation: these steps mutate the same files, so a later
 /// step can undo or redo what an earlier one wrote. Content formatters run first, `editorconfig`
 /// after them because it owns files none of the others touch (`LICENSE`, the TOML files, the
-/// dotfiles) and otherwise only confirms what the earlier steps already left clean, and `eol` last
-/// because it owns the one concern every step above writes into: the ending of a line is the last
-/// thing a byte should be decided on.
+/// dotfiles) and otherwise only confirms what the earlier steps already left clean, `eol` after
+/// every file-writing formatter because the ending of a line is the last thing a byte should be
+/// decided on, and `hooks` last because it updates the Git index mode once hook bytes are settled.
 ///
 /// `clippy` and `cspell` have no entry: `cspell` cannot fix a spelling at all, and `clippy --fix`
 /// can rewrite code in ways that need a human to read the diff, which does not fit a command meant
@@ -303,11 +303,11 @@ const FIX: &[Step] = &[
     },
     Step {
         name: "eol",
-        // It sits beside `editorconfig` rather than inside it, and last rather than first.
-        // `editorconfig-checker` reads the same rule, so this is belt-and-braces rather than the only
-        // reach, and it is asked which files Git would stage in CRLF and which of those are text at
-        // all; and every step above this one writes, so the ending of a line is the last thing a
-        // byte should be decided on.
+        // It sits beside `editorconfig` rather than inside it, after every file-writing formatter
+        // and ahead of `hooks`. `editorconfig-checker` reads the same rule, so this is
+        // belt-and-braces rather than the only reach, and it is asked which files Git would stage
+        // in CRLF and which of those are text at all; every step above this one writes file bytes,
+        // so the ending of a line is settled before `hooks` updates index modes.
         action: Action::Here(eol::fix),
     },
     Step {
