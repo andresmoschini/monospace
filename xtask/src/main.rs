@@ -324,7 +324,8 @@ fn main() -> ExitCode {
     match args.next().as_deref() {
         Some("check") => run_gate(args),
         Some("fix") => run_fix(args),
-        Some("setup") => run_setup(),
+        Some("verify") => run_verify(args),
+        Some("setup") => run_setup(args),
         Some("render") => render::run(args),
         Some("change") => change::run(args),
         Some("pr") => pr::run(args),
@@ -362,38 +363,44 @@ fn run_gate(args: impl Iterator<Item = String>) -> ExitCode {
     if needs_node_tooling(&selected)
         && let Err(problem) = node_tooling_state(&root)
     {
-        eprintln!("{problem}");
-        eprintln!();
-        eprintln!("    Run `cargo xtask setup` and try again.");
-        eprintln!();
-        eprintln!(
+        report_stale_tooling(
+            &problem,
             "Nothing was checked. Running only the Rust steps would print a passing summary for \
-             half a gate, which is worse than refusing to start."
+             half a gate, which is worse than refusing to start.",
         );
         return ExitCode::FAILURE;
     }
 
+    if run_gate_steps(&root, &selected) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// Runs the selected gate steps and prints their summary, returning whether all passed.
+fn run_gate_steps(root: &Path, selected: &[&Step]) -> bool {
     if selected.len() < GATE.len() {
-        println!("{}", partial_opening(&selected));
+        println!("{}", partial_opening(selected));
     }
 
     let mut failed = Vec::new();
 
-    for step in &selected {
+    for step in selected {
         println!("\n--- {} ---", step.name);
-        if !run(&root, step) {
+        if !run(root, step) {
             failed.push(step.name);
         }
     }
 
-    match gate_summary(&selected, &failed) {
+    match gate_summary(selected, &failed) {
         Ok(summary) => {
             println!("\n{summary}");
-            ExitCode::SUCCESS
+            true
         }
         Err(summary) => {
             eprintln!("\n{summary}");
-            ExitCode::FAILURE
+            false
         }
     }
 }
@@ -417,29 +424,35 @@ fn run_fix(args: impl Iterator<Item = String>) -> ExitCode {
     let root = workspace_root();
 
     if let Err(problem) = node_tooling_state(&root) {
-        eprintln!("{problem}");
-        eprintln!();
-        eprintln!("    Run `cargo xtask setup` and try again.");
-        eprintln!();
-        eprintln!(
+        report_stale_tooling(
+            &problem,
             "Nothing was fixed. Running only the Rust steps would leave the Node-owned files \
-             untouched without saying so."
+             untouched without saying so.",
         );
         return ExitCode::FAILURE;
     }
 
+    if run_fix_steps(&root) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// Runs every fixer in `FIX` and prints the summary, returning whether every fixer ran clean.
+fn run_fix_steps(root: &Path) -> bool {
     let mut remaining = Vec::new();
 
     for step in FIX {
         println!("\n--- {} ---", step.name);
-        if !run(&root, step) {
+        if !run(root, step) {
             remaining.push(step.name);
         }
     }
 
     if remaining.is_empty() {
         println!("\nall {} fixers ran clean", FIX.len());
-        return ExitCode::SUCCESS;
+        return true;
     }
 
     eprintln!(
@@ -448,7 +461,63 @@ fn run_fix(args: impl Iterator<Item = String>) -> ExitCode {
         FIX.len(),
         remaining.join(", ")
     );
-    ExitCode::FAILURE
+    false
+}
+
+/// Runs `fix` followed by the full `check` gate, checking Node tooling state once upfront.
+///
+/// Only missing or stale Node tooling short-circuits `verify` so the setup notice is not printed
+/// twice. If a fixer leaves errors it cannot repair automatically, `check` still runs afterward so
+/// every remaining failure is surfaced in one pass, and `verify` exits non-zero if either phase
+/// failed.
+fn run_verify(args: impl Iterator<Item = String>) -> ExitCode {
+    let names: Vec<String> = args.collect();
+    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    if let Err(problem) = validate_verify_args(&name_refs) {
+        eprintln!("{problem}");
+        return ExitCode::FAILURE;
+    }
+
+    let root = workspace_root();
+    let all_steps: Vec<&Step> = GATE.iter().collect();
+
+    if verify_with(
+        node_tooling_state(&root),
+        || run_fix_steps(&root),
+        || run_gate_steps(&root, &all_steps),
+    ) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// Coordinates the `verify` phases around a single Node tooling freshness check.
+fn verify_with(
+    tooling: Result<(), String>,
+    run_fix: impl FnOnce() -> bool,
+    run_check: impl FnOnce() -> bool,
+) -> bool {
+    if let Err(problem) = tooling {
+        report_stale_tooling(
+            &problem,
+            "Nothing was fixed or checked. Install the pinned Node tooling before running verify.",
+        );
+        return false;
+    }
+
+    let fix_ok = run_fix();
+    let check_ok = run_check();
+    fix_ok && check_ok
+}
+
+/// Prints the standard refusal when `node_modules` is missing or out of date.
+fn report_stale_tooling(problem: &str, consequence: &str) {
+    eprintln!("{problem}");
+    eprintln!();
+    eprintln!("    Run `cargo xtask setup` and try again.");
+    eprintln!();
+    eprintln!("{consequence}");
 }
 
 /// Runs one step from the workspace root, returning whether it succeeded.
@@ -522,7 +591,14 @@ fn program_path(root: &Path, program: &str) -> PathBuf {
 }
 
 /// Installs the Node tooling exactly as `package-lock.json` describes it.
-fn run_setup() -> ExitCode {
+fn run_setup(args: impl Iterator<Item = String>) -> ExitCode {
+    let names: Vec<String> = args.collect();
+    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    if let Err(problem) = validate_setup_args(&name_refs) {
+        eprintln!("{problem}");
+        return ExitCode::FAILURE;
+    }
+
     let root = workspace_root();
     let step = Step {
         name: "setup",
@@ -620,6 +696,22 @@ fn validate_fix_args(args: &[&str]) -> Result<(), String> {
     ))
 }
 
+/// Rejects any argument passed to `cargo xtask verify`.
+fn validate_verify_args(args: &[&str]) -> Result<(), String> {
+    if args.is_empty() {
+        return Ok(());
+    }
+    Err("xtask: `verify` takes no arguments. It runs `fix`, then `check`.".to_string())
+}
+
+/// Rejects any argument passed to `cargo xtask setup`.
+fn validate_setup_args(args: &[&str]) -> Result<(), String> {
+    if args.is_empty() {
+        return Ok(());
+    }
+    Err("xtask: `setup` takes no arguments.".to_string())
+}
+
 /// Command overview printed by `cargo xtask help` and on unknown commands.
 fn usage_text() -> String {
     format!(
@@ -631,6 +723,7 @@ fn usage_text() -> String {
          check [step...]  Run the quality gate, or only the named steps\n                   \
          steps: {}\n  \
          fix              Run every step of the gate that can fix what it finds\n  \
+         verify           Run `fix`, then the full `check` gate\n  \
          setup            Install the Node tooling the gate needs, from package-lock.json\n  \
          render           Regenerate the pictures tracked Markdown files carry\n  \
          change           Open, switch to, or report on a change's branch; `cargo xtask change help` lists its verbs\n  \
@@ -868,10 +961,14 @@ mod tests {
             )),
             "{usage}"
         );
+        assert!(
+            usage.contains("  verify           Run `fix`, then the full `check` gate\n"),
+            "{usage}"
+        );
     }
 
     #[test]
-    fn fix_takes_no_arguments() {
+    fn fix_verify_and_setup_take_no_arguments() {
         assert!(validate_fix_args(&[]).is_ok());
         assert_eq!(
             validate_fix_args(&["eol"]).unwrap_err(),
@@ -880,5 +977,82 @@ mod tests {
                 FIX.len()
             )
         );
+
+        assert!(validate_verify_args(&[]).is_ok());
+        assert_eq!(
+            validate_verify_args(&["prettier"]).unwrap_err(),
+            "xtask: `verify` takes no arguments. It runs `fix`, then `check`."
+        );
+
+        assert!(validate_setup_args(&[]).is_ok());
+        assert_eq!(
+            validate_setup_args(&["extra"]).unwrap_err(),
+            "xtask: `setup` takes no arguments."
+        );
+    }
+
+    #[test]
+    fn verify_short_circuits_only_when_node_tooling_is_stale() {
+        let mut ran_fix = false;
+        let mut ran_check = false;
+
+        let ok = verify_with(
+            Err("stale".to_string()),
+            || {
+                ran_fix = true;
+                true
+            },
+            || {
+                ran_check = true;
+                true
+            },
+        );
+
+        assert!(!ok);
+        assert!(!ran_fix);
+        assert!(!ran_check);
+    }
+
+    #[test]
+    fn verify_runs_check_even_when_fix_leaves_unfixable_errors() {
+        let mut ran_fix = false;
+        let mut ran_check = false;
+
+        let ok = verify_with(
+            Ok(()),
+            || {
+                ran_fix = true;
+                false
+            },
+            || {
+                ran_check = true;
+                true
+            },
+        );
+
+        assert!(!ok, "verify must fail when fix failed");
+        assert!(ran_fix);
+        assert!(ran_check, "check must still run after a fix failure");
+    }
+
+    #[test]
+    fn verify_reports_check_failure_and_full_success() {
+        assert!(!verify_with(Ok(()), || true, || false));
+        assert!(verify_with(Ok(()), || true, || true));
+    }
+
+    #[test]
+    fn gate_and_fix_step_names_are_unique() {
+        let gate_names: Vec<&str> = GATE.iter().map(|step| step.name).collect();
+        let mut unique_gate = gate_names.clone();
+        unique_gate.sort_unstable();
+        unique_gate.dedup();
+        assert_eq!(gate_names.len(), unique_gate.len());
+
+        let fix_names: Vec<&str> = FIX.iter().map(|step| step.name).collect();
+        let mut unique_fix = fix_names.clone();
+        unique_fix.sort_unstable();
+        unique_fix.dedup();
+        assert_eq!(fix_names.len(), unique_fix.len());
     }
 }

@@ -64,6 +64,7 @@ does not rename anything.
 ## Commands
 
 ```sh
+cargo xtask verify                  # run `fix`, then the full `check` gate (local/agent shortcut)
 cargo xtask check                   # the whole quality gate; the hook and CI run this and nothing else
 cargo xtask check [step...]         # targeted gate steps while iterating; not a replacement for the gate
 cargo xtask fix                     # every automatic fix the gate knows about; run before check to save turns

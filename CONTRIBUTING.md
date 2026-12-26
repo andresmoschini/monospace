@@ -40,6 +40,7 @@ hooks_ first, because without it nothing checks your commits until CI does.
 ## Everyday commands
 
 ```sh
+cargo xtask verify                  # run `fix`, then `check` (local/agent shortcut; CI and pre-commit run `check`)
 cargo xtask check                   # the whole quality gate, about 3.5 seconds
 cargo xtask check [step...]         # only the named steps of the gate while iterating
 cargo xtask fix                     # apply every automatic fix the gate knows about
@@ -74,7 +75,10 @@ changes nothing about the change, which still starts from the issue.
 `cargo xtask check` is the whole gate, and it is the **only** definition of green: the `pre-commit`
 hook runs it with no arguments, CI runs it with no arguments, and a new check is added to that
 entrypoint rather than to either of them. Two definitions of green is the failure this arrangement
-exists to prevent — passing locally and passing in CI have to mean the same thing.
+exists to prevent — passing locally and passing in CI have to mean the same thing. Locally,
+`cargo xtask verify` runs `fix` followed by `check` (short-circuiting only when Node tooling is
+missing or stale, so `check` still reports every remaining failure after an unfixable error) and
+exits non-zero if either phase fails.
 
 A partial run (`cargo xtask check [step...]`) is a development loop, not a replacement for the gate:
 for example, `cargo xtask check prettier markdownlint specs cspell` checks prose without compiling
