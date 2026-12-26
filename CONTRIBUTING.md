@@ -135,10 +135,11 @@ owner.
 - **Rust files** belong to `rustfmt` for layout and `clippy` for everything else. The lints live in
   `[workspace.lints]` in the root `Cargo.toml`, not on a command line, so your editor shows the same
   ones the gate enforces.
-- **Markdown** is split. Prettier owns anything it can rewrite, line width included, which is why
-  markdownlint's `MD013` is off: prettier guarantees the width by reflowing, while markdownlint
-  could only report it and leave you to re-cut paragraphs by hand. markdownlint owns what prettier
-  cannot express, like a heading level that skips or a code fence with no language.
+- **Markdown** is split. Prettier owns anything it can rewrite, line width and table alignment
+  included, which is why markdownlint's `MD013` and `MD060` are off: prettier guarantees the width
+  and table layout by reflowing, while markdownlint could only report them and leave you to re-cut
+  paragraphs by hand. markdownlint owns what prettier cannot express, like a heading level that
+  skips or a code fence with no language.
 - **Everything else tracked** — `LICENSE`, the TOML files, the dotfiles — belongs to
   `editorconfig-checker`. Prettier cannot even infer a parser for those, so without it they would go
   unchecked. It reads every tracked file, with no exclusions: an exclusion for a tree that does not

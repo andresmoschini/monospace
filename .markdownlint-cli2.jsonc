@@ -19,11 +19,18 @@
     // link fragment ambiguous.
     "MD024": { "siblings_only": true },
 
+    // Frontmatter `title` metadata is not an H1 heading, so documents with YAML frontmatter can
+    // carry a top-level `#` heading without tripping MD025.
+    "MD025": { "front_matter_title": "" },
+
     // Off because prettier's printWidth of 100 already guarantees the limit by construction.
     // This is not a relaxation: markdownlint cannot rewrap prose, so keeping it would mean
     // re-cutting paragraphs by hand while prettier did the same job automatically. Running both
     // was measured at 357 violations, every one of them a line between 80 and 100 columns.
     "MD013": false,
+
+    // Off because prettier owns table column formatting and alignment.
+    "MD060": false,
   },
   "globs": ["**/*.md"],
   "gitignore": true,
