@@ -517,6 +517,7 @@ mod tests {
     }
 
     struct JsonParser<'a> {
+        input: &'a str,
         bytes: &'a [u8],
         pos: usize,
     }
@@ -524,6 +525,7 @@ mod tests {
     impl<'a> JsonParser<'a> {
         fn parse(input: &'a str) -> Result<JsonValue, String> {
             let mut parser = Self {
+                input,
                 bytes: input.as_bytes(),
                 pos: 0,
             };
@@ -603,11 +605,17 @@ mod tests {
         fn parse_string(&mut self) -> Result<String, String> {
             self.expect(b'"')?;
             let mut out = String::new();
+            let mut chunk_start = self.pos;
             while let Some(&byte) = self.bytes.get(self.pos) {
-                self.pos += 1;
                 match byte {
-                    b'"' => return Ok(out),
+                    b'"' => {
+                        out.push_str(&self.input[chunk_start..self.pos]);
+                        self.pos += 1;
+                        return Ok(out);
+                    }
                     b'\\' => {
+                        out.push_str(&self.input[chunk_start..self.pos]);
+                        self.pos += 1;
                         let escaped = self
                             .bytes
                             .get(self.pos)
@@ -630,8 +638,11 @@ mod tests {
                                 ));
                             }
                         }
+                        chunk_start = self.pos;
                     }
-                    other => out.push(other as char),
+                    _ => {
+                        self.pos += 1;
+                    }
                 }
             }
             Err("unterminated JSON string".to_string())
@@ -901,6 +912,16 @@ mod tests {
             opencode_source_installs_githooks(&source),
             "install-git-hooks.js must define `const HOOKS_PATH = \".githooks\";` and pass \
              `--local core.hooksPath HOOKS_PATH` to Bun.spawn"
+        );
+    }
+
+    #[test]
+    fn json_parser_preserves_multi_byte_utf8_strings() {
+        let parsed = JsonParser::parse(r#"{"statusMessage": "Installing hooks — wait… \"ok\""}"#)
+            .expect("UTF-8 JSON string should parse cleanly");
+        assert_eq!(
+            parsed.get("statusMessage").and_then(JsonValue::as_str),
+            Some("Installing hooks — wait… \"ok\"")
         );
     }
 
