@@ -11,8 +11,9 @@ without jumping into code prematurely.
    research or audit, cap concurrency at **3–5 simultaneous subagents**.
 2. Collect **verified facts** before forming opinions:
    - Current repository state (`main`, open PR stack, relevant open GitHub issues/trackers).
-   - Existing architecture docs, contracts, specs, and acceptance criteria (`NNNN-A<n>`) that
-     overlap with or constrain the requested features.
+   - Existing model docs (`docs/model.md`, `docs/diagram-model.md`), contracts, and specs
+     (`specs/NNN-<slug>.md`, `## Behavior` / `## What proves it`) that overlap with or constrain the
+     requested features.
    - Available platform/API/runtime primitives (what already exists vs. what would require upstream
      changes or new dependencies).
    - Test suites, shared fixtures, and repo-specific invariants declared in `AGENTS.md` and
@@ -67,19 +68,20 @@ with:
 ### `02-dudas-abiertas.md`
 
 - Remaining risks, subtle edge cases, and interactions with existing tests and contracts (explicitly
-  listing any existing `NNNN-A<n>` citations that must remain intact).
+  listing any existing spec rules or contract tests in `## What proves it` that must remain intact).
 - Concrete technical mitigations per branch.
 - Any unresolved items to confirm right before starting execution (each with a recommended default).
 
-### `specs/NNNN-<slug>.md` (only when the block adds new specs)
+### `specs/NNN-<slug>.md` (only when the block adds new specs)
 
-Follow the repository's spec format strictly (see `CONTRIBUTING.md` and the repo's template if one
-exists):
+Follow Monospace's spec format strictly (`specs/README.md`, with `NNN` = GitHub issue number and the
+exact 9 headings: `Why now`, `Scope`, `The decision`, `Model slice`, `Public surface`, `Behavior`,
+`Examples`, `What proves it`, `Open questions`):
 
-- Keep acceptance criteria concrete, testable, and free of ambiguous wording so unattended tests can
-  cite every `NNNN-A<n>` cleanly.
-- Do **not** plan amendments to historical specs as living documentation; record consolidated system
-  state in the repository's architecture doc instead.
+- Keep every rule in `## Behavior` concrete, testable, and free of ambiguous wording so
+  `## What proves it` can name the test holding each rule cleanly.
+- Do **not** plan amendments to historical specs as living documentation; record consolidated domain
+  rules in `docs/model.md` / `docs/diagram-model.md` instead.
 
 ### `04-plan-de-commits.md`
 
@@ -89,8 +91,12 @@ exists):
   representing small, independently green commits.
   - Put test fixture/isolation migrations in their own `prep:` commit(s).
   - Never mix unrelated layers (e.g., UI + backend + docs) in one commit.
-  - When a branch serves a draft spec, put `status: draft` → `status: implemented` in the final
-    `docs:` commit of that branch.
+  - When a branch creates or serves a spec (`specs/NNN-<slug>.md`), stage new specs with
+    `git add specs/...` before running `cargo xtask verify` (`specs`, `numbering`, and `render` read
+    `git ls-files`), keep `status: draft` through `gh pr create --base <previous-branch>`, and
+    schedule a closing `docs(spec): mark NNN implemented in #<PR>` commit setting
+    `status: implemented`, `decided`, and `implemented` with real `#<PR>` numbers once GitHub
+    returns `#<PR>`.
   - Keep coupled doc-and-test invariants declared by the repo in a single commit when tests assert
     parity between them.
 - Closing `## Al cerrar cada rama` gate checklist (`cargo xtask verify` / `cargo xtask check`) and

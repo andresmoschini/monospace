@@ -48,7 +48,7 @@ loops in the coordinator thread.
      dumping raw logs into the coordinator.
 4. **Self-contained per-branch brief:** pass only what that branch needs:
    - Exact branch name and base branch (`git checkout -b <branch> <base>`).
-   - Spec path (`specs/NNNN-*.md`), if any.
+   - Spec path (`specs/NNN-<slug>.md`), if any.
    - That branch's exact checklist items from `04-plan-de-commits.md`.
    - Applicable risk/gotcha notes from `02-dudas-abiertas.md`.
    - Exact issue links (`Closes #N`, `Refs #T` — never invent numbers).
@@ -61,22 +61,31 @@ loops in the coordinator thread.
 
 Every branch follows this exact discipline:
 
-1. **Branch 0 (`docs/specs-XXXX-YYYY`, when the block introduces new specs):**
-   - Copy `specs/NNNN-*.md` from `<drafts-root>/.../specs/` into `specs/` with `status: draft` (only
-     mechanical `verify` / formatter adjustments allowed).
-   - Run `cargo xtask verify` (and confirm `cargo xtask check` is green), commit, push, open PR
-     targeting `main` (or agreed base) with `Refs #<tracker>` and note that it is a draft base PR
-     (do not merge standalone).
+1. **Branch 0 (`docs/specs-XXX-YYY`, optional — only when the block needs upfront combined review of
+   new specs):**
+   - When upfront combined review is not needed, skip Branch 0 and place each spec directly on its
+     implementing branch so temporary `draft` specs are not left on `main`.
+   - Copy `specs/NNN-<slug>.md` (using `specs/README.md`'s 9 exact headings) from
+     `<drafts-root>/.../specs/` into `specs/` with `status: draft` (only mechanical `verify` /
+     formatter adjustments allowed).
+   - Stage the new specs with `git add specs/...` **before** running `cargo xtask verify` (because
+     `specs`, `numbering`, and `render` read `git ls-files` — untracked specs are skipped until
+     `pre-commit`), confirm `cargo xtask check` is green, commit, push, and open a draft base PR
+     with `gh pr create --base main` (do **not** merge standalone).
 2. **Feature branches (`1..N-1`):**
    - Follow Kent Beck commit separation (Conventional Commits in the repository's language):
      - `prep:` refactor, pure helpers, or shared test fixtures with **no behavior change**. Split
        bulk test migrations cleanly by suite group.
-     - `beh:` one small cohesive behavior + its tests (citing `NNNN-A<n>` when serving a spec).
-       Never bundle multiple independent changes, separate layers, or bulk test migrations with new
-       behavior.
-     - `docs:` final commit flips `status: draft` → `status: implemented` when serving a spec. Do
-       not amend historical specs as living documentation; update consolidated architecture docs in
-       the appropriate branch instead.
+     - `beh:` one small cohesive behavior + its tests (mapping every rule in `## Behavior` to its
+       proving test in `## What proves it` when serving a spec). Never bundle multiple independent
+       changes, separate layers, or bulk test migrations with new behavior.
+     - `docs:` update `## What proves it` and resolve `_pending_` while keeping the spec in
+       `status: draft` until the PR number exists (see below). Do not amend historical specs as
+       living documentation; update `docs/model.md` / `docs/diagram-model.md` in the same increment
+       when domain rules change.
+   - **Stage new specs before running `verify`:** on any branch creating `specs/NNN-<slug>.md`, run
+     `git add specs/...` before `cargo xtask verify` so `specs`, `numbering`, and `render` see the
+     new file via `git ls-files`.
    - **Iterate fast, gate at every boundary:** use focused checks (such as
      `cargo xtask check [step...]`, `cargo check -p <crate>`, or `cargo test -p <crate>`) while
      iterating; run `cargo xtask verify` (runs `fix`, then `check`) at **every commit** and PR
@@ -84,9 +93,18 @@ Every branch follows this exact discipline:
    - Update `04-plan-de-commits.md` checkboxes `[x]` locally (never `git add` it). If reality
      requires splitting or adjusting a planned commit, update the line and add a brief note under
      `## Notas de ejecución`.
-   - Push (`git push -u origin <branch>`) and open PR targeting the **previous branch**, filling
-     every section of `.github/pull_request_template.md` verbatim (mirroring `04-plan-de-commits.md`
-     in `## Commit map`).
+   - **Open stacked PRs with `gh pr create --base <previous-branch>`:** push
+     (`git push -u origin <branch>`) and open the PR targeting `<previous-branch>`, filling all 9
+     sections of `.github/pull_request_template.md` verbatim (including `## Before / after` and
+     `## The sweep`, mirroring `04-plan-de-commits.md` in `## Commit map`). Do **not** use
+     `cargo xtask pr open`, which hardcodes `--base main` (`xtask/src/pr.rs`).
+   - **Close the spec after `#<PR>` is assigned:** when serving a spec, keep it in `status: draft`
+     through `gh pr create --base <previous-branch>` (`xtask/src/spec.rs` rejects
+     `status: implemented` without real `#<digits>` PR numbers in both `decided` and `implemented`).
+     Once `#<PR>` is returned, add a closing `docs(spec): mark NNN implemented in #<PR>` commit
+     setting `status: implemented`, `decided: "#<PR>"` (or the merged `-deciding` PR number — never
+     an unmerged Branch 0 draft PR), and `implemented: "#<PR>"`, run `cargo xtask verify`, and push
+     before cutting the next branch.
 3. **Final docs branch (`docs/<wave>-catchup`, when planned):**
    - Sync consolidated architecture, README, and plan docs.
    - Keep any repo-specific coupled doc/test invariants in one atomic commit.

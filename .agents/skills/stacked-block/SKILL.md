@@ -12,7 +12,7 @@ description: >-
 
 > **Synced from:** `monospace-studio` commit `1daa4a8` (`monospace-studio` owns the canonical copy
 > of this skill; adapted here to Monospace's `cargo xtask verify` / `cargo xtask check` gate
-> commands).
+> commands and native `specs/NNN-<slug>.md` / stacked-PR contracts).
 
 Run multi-feature increments as clean, bisectable PR stacks with an external planning dossier
 (`<drafts-root>/YYYY-MM-DD-<project>-<wave-slug>/`). This skill supports **any** kind of feature
@@ -80,7 +80,7 @@ ask the maintainer before creating files.
 ├── 03-prompt-agente-desatendido.md # Self-contained execution (or post-merge resume) prompt
 ├── 04-plan-de-commits.md           # Living commit checklist (never committed to repo)
 └── specs/
-    └── NNNN-<slug>.md              # Optional repo-ready draft specs to copy verbatim on branch 0
+    └── NNN-<slug>.md               # Optional repo-ready draft specs (NNN = GitHub issue number)
 ```
 
 Optional files added only when needed: `05-prompt-continuacion.md` (mid-stack resume) and
@@ -88,12 +88,23 @@ Optional files added only when needed: `05-prompt-continuacion.md` (mid-stack re
 
 ## Canonical Stack Topology
 
-1. **Branch 0 (`docs/specs-XXXX-YYYY`, base `main` or agreed base — only when the block writes new
-   specs):** copies `specs/NNNN-*.md` in `status: draft` (only mechanical formatter fixes allowed).
-   Opened as a PR, **not merged standalone**.
-2. **Branches `1..N-1` (`feat/NNNN-<slug>` or `chore/...`, base = previous branch):** implements one
-   slice per branch using Kent Beck commit order (`prep` → `beh` → `docs`). When serving a spec,
-   cite every `NNNN-A<n>` in tests and flip `status: draft` → `status: implemented` in the final
-   `docs` commit; do not amend existing historical specs as living documentation.
+1. **Branch 0 (`docs/specs-XXX-YYY`, base `main` or agreed base — optional, only when the block
+   needs upfront combined review of new specs):** copies `specs/NNN-<slug>.md` (`NNN` = GitHub issue
+   number, using the 9 exact headings from `specs/README.md`) in `status: draft`, stages them with
+   `git add specs/...` before running `cargo xtask verify` (`specs`, `numbering`, and `render` read
+   `git ls-files`), and opens a draft PR via `gh pr create --base main` (**not merged standalone**).
+   When upfront combined review is not needed, placing each spec directly on its implementing branch
+   avoids leaving temporary `draft` specs on `main`.
+2. **Branches `1..N-1` (`feat/NNN-<slug>` or `chore/...`, base = previous branch):** implements one
+   slice per branch using Kent Beck commit order (`prep` → `beh` → `docs`). When serving a spec
+   (`specs/NNN-<slug>.md`), resolve `_pending_` and populate `## What proves it` with the tests
+   proving each rule in `## Behavior`, keeping the spec in `status: draft` through
+   `gh pr create --base <previous-branch>` (do **not** use `cargo xtask pr open`, which hardcodes
+   `--base main`). Once GitHub assigns `#<PR>`, add a closing
+   `docs(spec): mark NNN implemented in #<PR>` commit setting `status: implemented`,
+   `decided: "#<PR>"` (or `"#<deciding-PR>"` if an earlier `-deciding` PR merged — never point
+   `decided` at an unmerged Branch 0 draft PR), and `implemented: "#<PR>"` (required by
+   `xtask/src/spec.rs`), run `cargo xtask verify`, and push before cutting the next branch. Do not
+   amend existing historical specs as living documentation.
 3. **Branch `N` (`docs/<wave>-catchup`, base = branch `N-1`):** syncs consolidated architecture,
    README, and plan docs when the block's decisions call for a catch-up branch.
