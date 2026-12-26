@@ -1055,4 +1055,18 @@ mod tests {
         unique_fix.dedup();
         assert_eq!(fix_names.len(), unique_fix.len());
     }
+
+    #[test]
+    fn every_fixer_except_eol_is_a_gate_step() {
+        for step in FIX {
+            if step.name == "eol" {
+                continue;
+            }
+            assert!(
+                GATE.iter().any(|gate_step| gate_step.name == step.name),
+                "fixer `{}` has no matching step in GATE",
+                step.name
+            );
+        }
+    }
 }
