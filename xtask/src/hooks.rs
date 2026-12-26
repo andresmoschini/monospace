@@ -221,11 +221,18 @@ fn parse(record: &str) -> Result<HookEntry, String> {
     };
 
     let mut parts = meta.split_whitespace();
-    let (Some(mode), Some(object)) = (parts.next(), parts.next()) else {
+    let (Some(mode), Some(object), Some(stage)) = (parts.next(), parts.next(), parts.next()) else {
         return Err(format!(
             "xtask: `git ls-files --stage` printed an incomplete record: {record}"
         ));
     };
+
+    if stage != "0" {
+        return Err(format!(
+            "xtask: {relative} has unmerged index stage {stage} (conflict in progress); resolve \
+             the conflict before checking or fixing hooks."
+        ));
+    }
 
     Ok(HookEntry {
         relative: relative.to_string(),
@@ -361,6 +368,16 @@ mod tests {
     }
 
     #[test]
+    fn rejects_conflicted_index_stages() {
+        for stage in ["1", "2", "3"] {
+            let record = format!("100644 abcdef01 {stage}\t.githooks/pre-commit");
+            let error = parse(&record).expect_err("conflicted stage record must fail");
+            assert!(error.contains("unmerged index stage"), "{error}");
+            assert!(error.contains(stage), "{error}");
+        }
+    }
+
+    #[test]
     fn fails_when_no_hooks_are_tracked() {
         let repo = Scratch::new();
         let error = verify(&repo.path).expect_err("empty hooks directory must fail");
@@ -404,6 +421,64 @@ mod tests {
 
         let check_error = verify(&repo.path).expect_err("missing shebang must still fail check");
         assert!(check_error.contains("#!/bin/sh"), "{check_error}");
+    }
+
+    #[test]
+    fn repair_preserves_unstaged_working_tree_edits() {
+        let repo = Scratch::new();
+        let staged_body = "#!/bin/sh\necho staged\n";
+        let unstaged_body = "#!/bin/sh\necho unstaged\n";
+        repo.write_hook("pre-commit", staged_body, false);
+
+        let full = repo.path.join(".githooks/pre-commit");
+        fs::write(&full, unstaged_body).expect("unstaged edit can be written");
+
+        repair(&repo.path).expect("repair should mark hook 100755 without restaging");
+
+        let index_blob = capture_untrimmed(
+            &repo.path,
+            "git",
+            &["cat-file", "-p", ":.githooks/pre-commit"],
+        )
+        .expect("staged blob should be readable");
+        assert_eq!(index_blob, staged_body);
+        assert_eq!(
+            fs::read_to_string(&full).expect("working tree file should be readable"),
+            unstaged_body
+        );
+    }
+
+    #[test]
+    fn repaired_executable_bit_survives_subsequent_git_add() {
+        let repo = Scratch::new();
+        repo.write_hook("pre-commit", "#!/bin/sh\necho one\n", false);
+
+        repair(&repo.path).expect("repair should set 100755");
+
+        let full = repo.path.join(".githooks/pre-commit");
+        fs::write(&full, "#!/bin/sh\necho two\n").expect("edited hook can be written");
+        run_git(&repo.path, &["add", ".githooks/pre-commit"]);
+
+        assert!(verify(&repo.path).is_ok());
+        let entries = ask_git(&repo.path).expect("git ls-files succeeds");
+        assert_eq!(entries[0].mode, EXECUTABLE_MODE);
+    }
+
+    #[test]
+    fn accepts_crlf_shebang_line() {
+        let repo = Scratch::new();
+        repo.write_hook("pre-commit", "#!/bin/sh\r\nexit 0\r\n", true);
+        assert!(verify(&repo.path).is_ok());
+    }
+
+    #[test]
+    fn reports_tracked_hook_missing_from_working_tree() {
+        let repo = Scratch::new();
+        repo.write_hook("pre-commit", "#!/bin/sh\nexit 0\n", true);
+        fs::remove_file(repo.path.join(".githooks/pre-commit")).expect("hook file can be removed");
+
+        let error = verify(&repo.path).expect_err("missing worktree hook must fail");
+        assert!(error.contains("could not be read"), "{error}");
     }
 
     #[derive(Debug, PartialEq)]
