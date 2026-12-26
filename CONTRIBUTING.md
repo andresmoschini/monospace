@@ -92,6 +92,7 @@ you fix problems one at a time.
 | `prettier`     | Formatting of Markdown, JSON and JSONC, including prose width                               |
 | `markdownlint` | Markdown structure: heading levels, duplicate headings, bare URLs, code fences              |
 | `editorconfig` | Line endings, final newlines and trailing whitespace on every tracked file                  |
+| `hooks`        | Every tracked file under `.githooks/` is mode `100755` in the index and starts `#!/bin/sh`  |
 | `numbering`    | No two entries under `specs/` claim the same number                                         |
 | `specs`        | Every spec carries its nine sections, and its frontmatter answers to its `status`           |
 | `cspell`       | Spelling, in code and prose alike                                                           |
@@ -149,14 +150,14 @@ owner.
 
 ### Automatic fixes
 
-`cargo xtask fix` runs `fmt`, `render`, `prettier`, `markdownlint`, `editorconfig` and `eol` in that
-order, each in its writing mode instead of its checking mode. Order is not incidental here the way
-it is for `check`: these steps rewrite the same files `check` only reads, so a formatter that ran
-last would win regardless of which one was "right". `render` writes before the Markdown formatters
-so that what it puts in a fence is theirs to normalize; the other content formatters follow;
-`editorconfig` runs after them because it owns files none of the others touch; and `eol` runs last,
-because every step above it writes and the ending of a line is the last thing a byte should be
-decided on.
+`cargo xtask fix` runs `fmt`, `render`, `prettier`, `markdownlint`, `editorconfig`, `eol` and
+`hooks` in that order, each in its writing mode instead of its checking mode. Order is not
+incidental here the way it is for `check`: these steps rewrite the same files `check` only reads, so
+a formatter that ran last would win regardless of which one was "right". `render` writes before the
+Markdown formatters so that what it puts in a fence is theirs to normalize; the other content
+formatters follow; `editorconfig` runs after them because it owns files none of the others touch;
+`eol` settles line endings after every file-writing step; and `hooks` runs last because it updates
+the Git index executable bit on `.githooks/*` after the hook bytes are settled.
 
 `eol` is the only step that is not a tool from `package.json`. It rewrites the CRLF of any file Git
 would stage — tracked or new, ignored files excepted — and it asks `git ls-files --eol` which files
@@ -452,7 +453,10 @@ change that touches no product code.
 when a merge stops for conflict resolution or uses `--no-commit`) and runs the gate.
 `pre-merge-commit` refuses merge commits on any branch other than `main` so working branches stay
 linear via rebase. `commit-msg` checks the message with commitlint and stamps which agent session
-produced the commit. All three live in `.githooks/`.
+produced the commit. All three live in `.githooks/`. The gate's `hooks` step verifies from Git's
+index that every tracked file under `.githooks/` carries mode `100755` and begins with `#!/bin/sh`
+(on Windows `git add` otherwise records `100644` and Git silently skips the hook); `cargo xtask fix`
+sets a missing executable bit.
 
 **They only run if they were installed, and a session is what installs them.** A commit made from a
 plain terminal in a clone where no session has opened runs no hooks at all, and nothing says so —

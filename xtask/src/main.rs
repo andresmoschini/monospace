@@ -22,6 +22,7 @@ use std::process::{Command, ExitCode};
 
 mod change;
 mod eol;
+mod hooks;
 mod numbering;
 mod pr;
 mod process;
@@ -126,6 +127,12 @@ const GATE: &[Step] = &[
             program: "node_modules/.bin/editorconfig-checker",
             args: &[],
         },
+    },
+    Step {
+        name: "hooks",
+        // Asks Git's index directly so a hook added on Windows as 100644, or a hook that lost its
+        // `#!/bin/sh` line, fails the gate instead of being silently skipped at commit time.
+        action: Action::Here(hooks::check),
     },
     Step {
         name: "numbering",
@@ -302,6 +309,12 @@ const FIX: &[Step] = &[
         // all; and every step above this one writes, so the ending of a line is the last thing a
         // byte should be decided on.
         action: Action::Here(eol::fix),
+    },
+    Step {
+        name: "hooks",
+        // Runs last because it repairs the Git index mode after every file-writing fixer (including
+        // `eol`) has settled the hook bytes on disk.
+        action: Action::Here(hooks::fix),
     },
 ];
 
@@ -601,7 +614,10 @@ fn validate_fix_args(args: &[&str]) -> Result<(), String> {
     if args.is_empty() {
         return Ok(());
     }
-    Err("xtask: `fix` takes no arguments. It runs all six fixers in order.".to_string())
+    Err(format!(
+        "xtask: `fix` takes no arguments. It runs all {} fixers in order.",
+        FIX.len()
+    ))
 }
 
 /// Command overview printed by `cargo xtask help` and on unknown commands.
@@ -804,13 +820,21 @@ mod tests {
         let selected = select_steps(&["specs", "prettier", "markdownlint", "cspell"]).unwrap();
         assert_eq!(
             partial_opening(&selected),
-            "running 4 of 14 steps: prettier, markdownlint, specs, cspell"
+            format!(
+                "running 4 of {} steps: prettier, markdownlint, specs, cspell",
+                GATE.len()
+            )
         );
         assert_eq!(
             gate_summary(&selected, &[]).unwrap(),
-            "4 of 14 checks passed; 10 not run: fmt, editorconfig, numbering, clippy, build, \
-             wasm, types, test, doc, render\n\
-             This was not the gate. Run `cargo xtask check` with no arguments before committing."
+            format!(
+                "4 of {} checks passed; {} not run: fmt, editorconfig, hooks, numbering, clippy, \
+                 build, wasm, types, test, doc, render\n\
+                 This was not the gate. Run `cargo xtask check` with no arguments before \
+                 committing.",
+                GATE.len(),
+                GATE.len() - 4
+            )
         );
 
         let two = select_steps(&["specs", "cspell"]).unwrap();
@@ -820,10 +844,13 @@ mod tests {
         );
 
         let all = select_steps(&[]).unwrap();
-        assert_eq!(gate_summary(&all, &[]).unwrap(), "all 14 checks passed");
+        assert_eq!(
+            gate_summary(&all, &[]).unwrap(),
+            format!("all {} checks passed", GATE.len())
+        );
         assert_eq!(
             gate_summary(&all, &["fmt"]).unwrap_err(),
-            "1 of 14 checks failed: fmt"
+            format!("1 of {} checks failed: fmt", GATE.len())
         );
     }
 
@@ -848,7 +875,10 @@ mod tests {
         assert!(validate_fix_args(&[]).is_ok());
         assert_eq!(
             validate_fix_args(&["eol"]).unwrap_err(),
-            "xtask: `fix` takes no arguments. It runs all six fixers in order."
+            format!(
+                "xtask: `fix` takes no arguments. It runs all {} fixers in order.",
+                FIX.len()
+            )
         );
     }
 }
