@@ -3,9 +3,10 @@
 Everything here assumes a clean machine. If a step needs something this document does not mention,
 that is a defect in the document.
 
-`AGENTS.md` is the other entry point and is read as well: this file is the process and the commands,
-that one is what a change is here and which of the usual habits are wrong in this repository. Where
-the two disagree, this one is right.
+`AGENTS.md` and this file are the only places where repository rules live (a rule written in another
+file is not a rule; `docs/` and `.agents/skills/` hold technical reference and task-routed
+procedures). Where `AGENTS.md` and `CONTRIBUTING.md` disagree, flag it in the first paragraph and
+ask; this file governs meanwhile.
 
 ## What you need first
 
@@ -34,12 +35,13 @@ installations. The second takes about half a minute the first time.
 There is no third step for the hooks: a session installs them, whichever harness it is — a Claude
 Code session through the `SessionStart` entry in `.claude/settings.json`, an Antigravity session
 through `.agents/hooks.json`, an OpenCode session through `.opencode/plugins/install-git-hooks.js`.
-Working another way, run `git config core.hooksPath .claude/git-hooks` yourself — and read _The
+Working another way, run `git config --local core.hooksPath .githooks` yourself — and read _The
 hooks_ first, because without it nothing checks your commits until CI does.
 
 ## Everyday commands
 
 ```sh
+cargo xtask verify                  # run `fix`, then `check` (local/agent shortcut; CI and pre-commit run `check`)
 cargo xtask check                   # the whole quality gate, about 3.5 seconds
 cargo xtask check [step...]         # only the named steps of the gate while iterating
 cargo xtask fix                     # apply every automatic fix the gate knows about
@@ -74,7 +76,10 @@ changes nothing about the change, which still starts from the issue.
 `cargo xtask check` is the whole gate, and it is the **only** definition of green: the `pre-commit`
 hook runs it with no arguments, CI runs it with no arguments, and a new check is added to that
 entrypoint rather than to either of them. Two definitions of green is the failure this arrangement
-exists to prevent — passing locally and passing in CI have to mean the same thing.
+exists to prevent — passing locally and passing in CI have to mean the same thing. Locally,
+`cargo xtask verify` runs `fix` followed by `check` (short-circuiting only when Node tooling is
+missing or stale, so `check` still reports every remaining failure after an unfixable error) and
+exits non-zero if either phase fails.
 
 A partial run (`cargo xtask check [step...]`) is a development loop, not a replacement for the gate:
 for example, `cargo xtask check prettier markdownlint specs cspell` checks prose without compiling
@@ -92,6 +97,7 @@ you fix problems one at a time.
 | `prettier`     | Formatting of Markdown, JSON and JSONC, including prose width                               |
 | `markdownlint` | Markdown structure: heading levels, duplicate headings, bare URLs, code fences              |
 | `editorconfig` | Line endings, final newlines and trailing whitespace on every tracked file                  |
+| `hooks`        | Every tracked file under `.githooks/` is mode `100755` in the index and starts `#!/bin/sh`  |
 | `numbering`    | No two entries under `specs/` claim the same number                                         |
 | `specs`        | Every spec carries its nine sections, and its frontmatter answers to its `status`           |
 | `cspell`       | Spelling, in code and prose alike                                                           |
@@ -130,10 +136,11 @@ owner.
 - **Rust files** belong to `rustfmt` for layout and `clippy` for everything else. The lints live in
   `[workspace.lints]` in the root `Cargo.toml`, not on a command line, so your editor shows the same
   ones the gate enforces.
-- **Markdown** is split. Prettier owns anything it can rewrite, line width included, which is why
-  markdownlint's `MD013` is off: prettier guarantees the width by reflowing, while markdownlint
-  could only report it and leave you to re-cut paragraphs by hand. markdownlint owns what prettier
-  cannot express, like a heading level that skips or a code fence with no language.
+- **Markdown** is split. Prettier owns anything it can rewrite, line width and table alignment
+  included, which is why markdownlint's `MD013` and `MD060` are off: prettier guarantees the width
+  and table layout by reflowing, while markdownlint could only report them and leave you to re-cut
+  paragraphs by hand. markdownlint owns what prettier cannot express, like a heading level that
+  skips or a code fence with no language.
 - **Everything else tracked** — `LICENSE`, the TOML files, the dotfiles — belongs to
   `editorconfig-checker`. Prettier cannot even infer a parser for those, so without it they would go
   unchecked. It reads every tracked file, with no exclusions: an exclusion for a tree that does not
@@ -149,20 +156,21 @@ owner.
 
 ### Automatic fixes
 
-`cargo xtask fix` runs `fmt`, `render`, `prettier`, `markdownlint`, `editorconfig` and `eol` in that
-order, each in its writing mode instead of its checking mode. Order is not incidental here the way
-it is for `check`: these steps rewrite the same files `check` only reads, so a formatter that ran
-last would win regardless of which one was "right". `render` writes before the Markdown formatters
-so that what it puts in a fence is theirs to normalize; the other content formatters follow;
-`editorconfig` runs after them because it owns files none of the others touch; and `eol` runs last,
-because every step above it writes and the ending of a line is the last thing a byte should be
-decided on.
+`cargo xtask fix` runs `fmt`, `render`, `prettier`, `markdownlint`, `editorconfig`, `eol` and
+`hooks` in that order, each in its writing mode instead of its checking mode. Order is not
+incidental here the way it is for `check`: these steps rewrite the same files `check` only reads, so
+a formatter that ran last would win regardless of which one was "right". `render` writes before the
+Markdown formatters so that what it puts in a fence is theirs to normalize; the other content
+formatters follow; `editorconfig` runs after them because it owns files none of the others touch;
+`eol` settles line endings after every file-writing step; and `hooks` runs last because it updates
+the Git index executable bit on `.githooks/*` after the hook bytes are settled.
 
-`eol` is the only step that is not a tool from `package.json`. It rewrites the CRLF of any file Git
-would stage — tracked or new, ignored files excepted — and it asks `git ls-files --eol` which files
-those are, whether their bytes are text at all, and which ones `.gitattributes` wants in CRLF. That
-last question is why it exists rather than a `sed` line: a batch file and a PNG are the two answers
-that a rule of the form "CRLF becomes LF" gets wrong, and Git already holds both.
+`eol` (like `render` and `hooks`) is implemented directly in `xtask` rather than as a tool from
+`package.json`. It rewrites the CRLF of any file Git would stage — tracked or new, ignored files
+excepted — and it asks `git ls-files --eol` which files those are, whether their bytes are text at
+all, and which ones `.gitattributes` wants in CRLF. That last question is why it exists rather than
+a `sed` line: a batch file and a PNG are the two answers that a rule of the form "CRLF becomes LF"
+gets wrong, and Git already holds both.
 
 `clippy` and `cspell` have no fix step. `cspell` cannot fix a spelling on its own, and
 `clippy --fix` is deliberately left out of the automatic command:
@@ -191,7 +199,7 @@ but cannot rewrite.
   in `project-words.txt`, which carries the rule for adding to it.
 - **The gate refuses to start**, saying the Node tooling is missing or out of date. Run
   `cargo xtask setup`. It refuses rather than running the Rust half, because a summary reading "all
-  6 checks passed" when fourteen are configured is worse than an error. It compares by **content**,
+  6 checks passed" when only half the gate ran is worse than an error. It compares by **content**,
   not by timestamp, so editing `package.json` or the lockfile means running `setup` again even
   though the files on disk are the same bytes.
 
@@ -215,10 +223,10 @@ And **a document collecting per-figure procedures must not be created.** Two fig
 points differently, so a shared file invites the second to conform to the first — the same premature
 generalization, one floor lower.
 
-The question that decides whether a change takes one branch or two is in `AGENTS.md`: _does this
-change force a choice between more than one defensible answer?_ Read the model before answering it,
-because the model frequently makes the answer obvious, and a change that only writes code does not
-need a spec at all.
+One stage (`NNN-slug`) is the default for reversible _Two-Way Door_ changes; two stages
+(`-deciding`, then `-building`) apply by exception for _One-Way Doors_ that need upfront consensus
+(see `AGENTS.md`). Read the model before choosing, because the model frequently settles the design
+already, and a change that only writes code does not need a spec at all.
 
 ### Six passes over what you wrote
 
@@ -384,7 +392,19 @@ stops and renegotiates again.
 
 **A crate is portable because the gate's `wasm` step names it, not because nothing excludes it.**
 That list is the whole of it, so a crate added later that it does not name is outside on the same
-terms as `xtask` and `monospace-cli` already are.
+terms as `xtask` and `monospace-cli` already are. **What the `wasm` step catches is narrow and
+measured:** `std::os::unix` and anything else `wasm32-unknown-unknown` has no module for fails to
+compile, whereas `std::fs`, `std::process`, `std::io`, `std::net`, `std::thread`, and `std::time`
+all compile (they exist in the wasm `std` and fail at runtime instead). So the step keeps portable
+crates free of OS-specific APIs and non-wasm dependencies; it does not stop code from calling the
+filesystem.
+
+**`monospace` is reserved for the interactive TUI** and no other binary may take it.
+**`monospace-cli` has three modes, and `cargo xtask render` depends on the split:** bare, it prints
+the demonstration (eight pictures as it changes the diagram, then one per step as it walks the
+session back); given a path, it prints one picture and nothing else because a rendering written into
+a Markdown fence cannot arrive wrapped in prose; `--symbols` prints one row per style the catalog
+holds and takes no path and no window. **Do not add output to the path form.**
 
 **A plan proposing any of these is stopped and renegotiated rather than quietly widened:**
 WebAssembly bindings beyond `monospace-wasm`, a web front-end, non-terminal GUIs, persistence,
@@ -448,8 +468,14 @@ change that touches no product code.
 
 ## The hooks
 
-`pre-commit` runs the gate. `commit-msg` checks the message with commitlint and stamps which agent
-session produced the commit. Both live in `.claude/git-hooks/`.
+`pre-commit` rejects in-progress merge commits on working branches (Git skips `pre-merge-commit`
+when a merge stops for conflict resolution or uses `--no-commit`) and runs the gate.
+`pre-merge-commit` refuses merge commits on any branch other than `main` so working branches stay
+linear via rebase, backed up in CI by `.github/workflows/linear-history.yml`. `commit-msg` checks
+the message with commitlint and stamps which agent session produced the commit. All three live in
+`.githooks/`. The gate's `hooks` step verifies from Git's index that every tracked file under
+`.githooks/` carries mode `100755` and begins with `#!/bin/sh` (on Windows `git add` otherwise
+records `100644` and Git silently skips the hook); `cargo xtask fix` sets a missing executable bit.
 
 **They only run if they were installed, and a session is what installs them.** A commit made from a
 plain terminal in a clone where no session has opened runs no hooks at all, and nothing says so —
@@ -470,12 +496,28 @@ the log then claims a green history that was never checked. When the hook fails,
 stop and report. There is no exception: a checkout where the hooks are not installed runs none, and
 CI is what catches what the missing hook did not.
 
+### Harness integration notes
+
+`.opencode/plugins/` holds the two OpenCode plugins nothing in the gate can execute;
+`.claude/settings.json` configures Claude Code; `.agents/hooks.json` configures Antigravity.
+
+- **OpenCode plugins log to the TUI, not the log file.** Measured:
+  `~/.local/share/opencode/log/opencode.log` has never held a `[monospace]` line whether the plugin
+  loaded or died. Its own `loading plugin` and `failed to load plugin` entries are the readable
+  signal, and the second carries the cause.
+- **A missing log line is usually module resolution, not an API change.** A local plugin's bare
+  imports resolve from this project's `node_modules`, so any import must be an installed dependency
+  here. What the plugin must export is a default object carrying `id` and `setup`.
+- **A reload unloads plugins without warning.** Checking out or rebasing these files drops both
+  plugins until they load again, and a session that loses `session-trailer.js` loses
+  `MONOSPACE_SESSION_ID` with it.
+
 ### Commits
 
 Messages follow [Conventional Commits](https://www.conventionalcommits.org), enforced by the
-`commit-msg` hook. Which prefix to use follows from _Build_ above. Everything else — `build`, `ci`,
-`docs`, `style`, `chore`, `test` — is neither structural nor behavioral, which is most of the
-tooling in this repository.
+`commit-msg` hook and in CI by `.github/workflows/commitlint.yml`. Which prefix to use follows from
+_Build_ above. Everything else — `build`, `ci`, `docs`, `style`, `chore`, `test` — is neither
+structural nor behavioral, which is most of the tooling in this repository.
 
 Write the body for someone who was not there. What the diff does is visible; why it does that is
 not.
@@ -525,6 +567,13 @@ git log --format='%h %(trailers:key=Claude-Resume,valueonly)'
 It is a convenience, not a record. Transcripts live outside the repository and do not survive a new
 machine, so the reasoning that matters belongs in the commit body or in the pull request. **If a
 commit body only makes sense with the transcript open, the body is wrong.**
+
+## Pull requests and reviews
+
+Fill every section of [`.github/pull_request_template.md`](.github/pull_request_template.md); write
+`None.` rather than deleting a section (`cargo xtask pr open` refuses any empty section). Any GitHub
+review or review reply published by an agent begins with `_Review by: <tool> (<model>)_` on its
+first line so human reviewers can tell which tool and model authored each pass.
 
 ## Cross-references
 

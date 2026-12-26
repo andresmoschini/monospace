@@ -258,9 +258,9 @@ Behind that, and all of it enforced rather than merely intended:
 - **1856** renderings across 8 snapshots, pinning every arrangement of the connector's route — a
   range too wide to assert by hand, so a change to it is **reported** rather than reviewed: how many
   cases moved, in which families, and three examples with before and after.
-- A **fourteen**-step quality gate the pre-commit hook and CI run identically, including the check
-  that keeps the portable crates compiling for WebAssembly, so stage 4 stays reachable instead of
-  becoming a rewrite.
+- A single quality gate (`cargo xtask check`) the pre-commit hook and CI run identically, including
+  the check that keeps the portable crates compiling for WebAssembly, so stage 4 stays reachable
+  instead of becoming a rewrite.
 
 Still missing, and named here rather than implied: choosing a box's fill from the keyboard, which
 the description sets and the application does not
