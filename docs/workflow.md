@@ -2,9 +2,9 @@
 
 This document is the flow end to end: what happens between an issue being opened and the issue being
 closed, which command runs at each point, and which of the two things at each point is a person's
-job and which is an agent's. `AGENTS.md` holds the same flow as a table of rules, `CONTRIBUTING.md`
-holds the commands, and this is the two of them read as a procedure — for the change in front of you
-rather than in the abstract.
+job and which is an agent's. `AGENTS.md` summarizes the same flow under
+`## Change flow and commits`, `CONTRIBUTING.md` holds the commands, and this is the two of them read
+as a procedure — for the change in front of you rather than in the abstract.
 
 **Most steps end in a _How_.** That is the part that makes the step usable: the command where there
 is one, and otherwise a worked instruction you can send an agent or type yourself. The examples are
