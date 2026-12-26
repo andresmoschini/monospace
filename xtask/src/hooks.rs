@@ -405,4 +405,437 @@ mod tests {
         let check_error = verify(&repo.path).expect_err("missing shebang must still fail check");
         assert!(check_error.contains("#!/bin/sh"), "{check_error}");
     }
+
+    #[derive(Debug, PartialEq)]
+    enum JsonValue {
+        Null,
+        Bool(bool),
+        Number,
+        Str(String),
+        Array(Vec<JsonValue>),
+        Object(Vec<(String, JsonValue)>),
+    }
+
+    impl JsonValue {
+        fn get(&self, key: &str) -> Option<&JsonValue> {
+            match self {
+                Self::Object(entries) => entries
+                    .iter()
+                    .find_map(|(name, value)| (name == key).then_some(value)),
+                _ => None,
+            }
+        }
+
+        fn as_array(&self) -> Option<&[JsonValue]> {
+            match self {
+                Self::Array(items) => Some(items),
+                _ => None,
+            }
+        }
+
+        fn as_str(&self) -> Option<&str> {
+            match self {
+                Self::Str(text) => Some(text),
+                _ => None,
+            }
+        }
+    }
+
+    struct JsonParser<'a> {
+        bytes: &'a [u8],
+        pos: usize,
+    }
+
+    impl<'a> JsonParser<'a> {
+        fn parse(input: &'a str) -> Result<JsonValue, String> {
+            let mut parser = Self {
+                bytes: input.as_bytes(),
+                pos: 0,
+            };
+            let value = parser.parse_value()?;
+            parser.skip_ws();
+            if parser.pos != parser.bytes.len() {
+                return Err(format!("trailing JSON input at byte {}", parser.pos));
+            }
+            Ok(value)
+        }
+
+        fn skip_ws(&mut self) {
+            while let Some(&byte) = self.bytes.get(self.pos) {
+                if matches!(byte, b' ' | b'\t' | b'\r' | b'\n') {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        fn peek(&self) -> Option<u8> {
+            self.bytes.get(self.pos).copied()
+        }
+
+        fn expect(&mut self, expected: u8) -> Result<(), String> {
+            match self.peek() {
+                Some(actual) if actual == expected => {
+                    self.pos += 1;
+                    Ok(())
+                }
+                other => Err(format!(
+                    "expected `{}` at byte {}, got {other:?}",
+                    expected as char, self.pos
+                )),
+            }
+        }
+
+        fn parse_value(&mut self) -> Result<JsonValue, String> {
+            self.skip_ws();
+            match self.peek() {
+                Some(b'{') => self.parse_object(),
+                Some(b'[') => self.parse_array(),
+                Some(b'"') => self.parse_string().map(JsonValue::Str),
+                Some(b't') => self.parse_literal(b"true", JsonValue::Bool(true)),
+                Some(b'f') => self.parse_literal(b"false", JsonValue::Bool(false)),
+                Some(b'n') => self.parse_literal(b"null", JsonValue::Null),
+                Some(b'-' | b'0'..=b'9') => self.parse_number(),
+                other => Err(format!("unexpected token {other:?} at byte {}", self.pos)),
+            }
+        }
+
+        fn parse_literal(&mut self, literal: &[u8], value: JsonValue) -> Result<JsonValue, String> {
+            if self.bytes[self.pos..].starts_with(literal) {
+                self.pos += literal.len();
+                Ok(value)
+            } else {
+                Err(format!("invalid literal at byte {}", self.pos))
+            }
+        }
+
+        fn parse_number(&mut self) -> Result<JsonValue, String> {
+            let start = self.pos;
+            while let Some(byte) = self.peek() {
+                if matches!(byte, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E') {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+            if self.pos == start {
+                return Err(format!("empty number at byte {}", self.pos));
+            }
+            Ok(JsonValue::Number)
+        }
+
+        fn parse_string(&mut self) -> Result<String, String> {
+            self.expect(b'"')?;
+            let mut out = String::new();
+            while let Some(&byte) = self.bytes.get(self.pos) {
+                self.pos += 1;
+                match byte {
+                    b'"' => return Ok(out),
+                    b'\\' => {
+                        let escaped = self
+                            .bytes
+                            .get(self.pos)
+                            .copied()
+                            .ok_or_else(|| "unterminated escape in JSON string".to_string())?;
+                        self.pos += 1;
+                        match escaped {
+                            b'"' => out.push('"'),
+                            b'\\' => out.push('\\'),
+                            b'/' => out.push('/'),
+                            b'b' => out.push('\u{0008}'),
+                            b'f' => out.push('\u{000C}'),
+                            b'n' => out.push('\n'),
+                            b'r' => out.push('\r'),
+                            b't' => out.push('\t'),
+                            other => {
+                                return Err(format!(
+                                    "unsupported JSON escape `\\{}`",
+                                    other as char
+                                ));
+                            }
+                        }
+                    }
+                    other => out.push(other as char),
+                }
+            }
+            Err("unterminated JSON string".to_string())
+        }
+
+        fn parse_array(&mut self) -> Result<JsonValue, String> {
+            self.expect(b'[')?;
+            let mut items = Vec::new();
+            self.skip_ws();
+            if self.peek() == Some(b']') {
+                self.pos += 1;
+                return Ok(JsonValue::Array(items));
+            }
+            loop {
+                items.push(self.parse_value()?);
+                self.skip_ws();
+                match self.peek() {
+                    Some(b',') => self.pos += 1,
+                    Some(b']') => {
+                        self.pos += 1;
+                        return Ok(JsonValue::Array(items));
+                    }
+                    other => {
+                        return Err(format!(
+                            "expected `,` or `]` at byte {}, got {other:?}",
+                            self.pos
+                        ));
+                    }
+                }
+            }
+        }
+
+        fn parse_object(&mut self) -> Result<JsonValue, String> {
+            self.expect(b'{')?;
+            let mut entries = Vec::new();
+            self.skip_ws();
+            if self.peek() == Some(b'}') {
+                self.pos += 1;
+                return Ok(JsonValue::Object(entries));
+            }
+            loop {
+                self.skip_ws();
+                let key = self.parse_string()?;
+                self.skip_ws();
+                self.expect(b':')?;
+                let value = self.parse_value()?;
+                entries.push((key, value));
+                self.skip_ws();
+                match self.peek() {
+                    Some(b',') => self.pos += 1,
+                    Some(b'}') => {
+                        self.pos += 1;
+                        return Ok(JsonValue::Object(entries));
+                    }
+                    other => {
+                        return Err(format!(
+                            "expected `,` or `}}` at byte {}, got {other:?}",
+                            self.pos
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum JsToken {
+        Ident(String),
+        Str(String),
+        Symbol(char),
+    }
+
+    fn tokenize_js(source: &str) -> Vec<JsToken> {
+        let chars: Vec<char> = source.chars().collect();
+        let mut tokens = Vec::new();
+        let mut i = 0;
+
+        while i < chars.len() {
+            let ch = chars[i];
+            if ch.is_whitespace() {
+                i += 1;
+                continue;
+            }
+            if ch == '/' && chars.get(i + 1) == Some(&'/') {
+                i += 2;
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if ch == '/' && chars.get(i + 1) == Some(&'*') {
+                i += 2;
+                while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                    i += 1;
+                }
+                i = (i + 2).min(chars.len());
+                continue;
+            }
+            if ch == '"' || ch == '\'' {
+                let quote = ch;
+                i += 1;
+                let mut text = String::new();
+                while i < chars.len() && chars[i] != quote {
+                    if chars[i] == '\\' && i + 1 < chars.len() {
+                        i += 1;
+                    }
+                    text.push(chars[i]);
+                    i += 1;
+                }
+                i = (i + 1).min(chars.len());
+                tokens.push(JsToken::Str(text));
+                continue;
+            }
+            if ch == '`' {
+                i += 1;
+                while i < chars.len() && chars[i] != '`' {
+                    if chars[i] == '\\' && i + 1 < chars.len() {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                i = (i + 1).min(chars.len());
+                continue;
+            }
+            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '$' {
+                let start = i;
+                while i < chars.len()
+                    && (chars[i].is_ascii_alphanumeric() || chars[i] == '_' || chars[i] == '$')
+                {
+                    i += 1;
+                }
+                tokens.push(JsToken::Ident(chars[start..i].iter().collect()));
+                continue;
+            }
+            tokens.push(JsToken::Symbol(ch));
+            i += 1;
+        }
+
+        tokens
+    }
+
+    fn contains_tokens(haystack: &[JsToken], needle: &[JsToken]) -> bool {
+        haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+    }
+
+    fn opencode_source_installs_githooks(source: &str) -> bool {
+        let tokens = tokenize_js(source);
+        let has_const = contains_tokens(
+            &tokens,
+            &[
+                JsToken::Ident("const".to_string()),
+                JsToken::Ident("HOOKS_PATH".to_string()),
+                JsToken::Symbol('='),
+                JsToken::Str(HOOKS_DIRECTORY.to_string()),
+                JsToken::Symbol(';'),
+            ],
+        );
+        let spawn_prefix = [
+            JsToken::Ident("Bun".to_string()),
+            JsToken::Symbol('.'),
+            JsToken::Ident("spawn".to_string()),
+            JsToken::Symbol('('),
+            JsToken::Symbol('['),
+            JsToken::Str("git".to_string()),
+            JsToken::Symbol(','),
+            JsToken::Str("-C".to_string()),
+            JsToken::Symbol(','),
+            JsToken::Ident("directory".to_string()),
+            JsToken::Symbol(','),
+            JsToken::Str("config".to_string()),
+            JsToken::Symbol(','),
+            JsToken::Str("--local".to_string()),
+            JsToken::Symbol(','),
+            JsToken::Str("core.hooksPath".to_string()),
+            JsToken::Symbol(','),
+            JsToken::Ident("HOOKS_PATH".to_string()),
+        ];
+        let has_spawn = tokens.windows(spawn_prefix.len() + 1).any(|window| {
+            window[..spawn_prefix.len()] == spawn_prefix
+                && matches!(window[spawn_prefix.len()], JsToken::Symbol(']' | ','))
+        });
+        has_const && has_spawn
+    }
+
+    #[test]
+    fn claude_code_installs_githooks_with_local_and_without_bash() {
+        let raw = fs::read_to_string(crate::workspace_root().join(".claude/settings.json"))
+            .expect(".claude/settings.json should be readable");
+        let settings = JsonParser::parse(&raw).expect(".claude/settings.json should be valid JSON");
+
+        let entries = settings
+            .get("hooks")
+            .and_then(|hooks| hooks.get("SessionStart"))
+            .and_then(JsonValue::as_array)
+            .expect(".claude/settings.json must define hooks.SessionStart");
+
+        let hooks: Vec<&JsonValue> = entries
+            .iter()
+            .filter_map(|entry| entry.get("hooks").and_then(JsonValue::as_array))
+            .flatten()
+            .collect();
+
+        assert!(
+            !hooks.is_empty(),
+            ".claude/settings.json must define a SessionStart hook"
+        );
+        assert!(
+            hooks.iter().any(|hook| {
+                hook.get("command")
+                    .and_then(JsonValue::as_str)
+                    .is_some_and(|command| {
+                        command.contains("--local")
+                            && command.contains("core.hooksPath")
+                            && command.contains(HOOKS_DIRECTORY)
+                    })
+            }),
+            ".claude/settings.json must run `git config --local core.hooksPath .githooks`"
+        );
+        assert!(
+            hooks
+                .iter()
+                .all(|hook| hook.get("shell").and_then(JsonValue::as_str) != Some("bash")),
+            ".claude/settings.json must not force `\"shell\": \"bash\"`"
+        );
+    }
+
+    #[test]
+    fn antigravity_installs_githooks_with_local() {
+        let raw = fs::read_to_string(crate::workspace_root().join(".agents/hooks.json"))
+            .expect(".agents/hooks.json should be readable");
+        let config = JsonParser::parse(&raw).expect(".agents/hooks.json should be valid JSON");
+
+        let hooks = config
+            .get("git-hooks")
+            .and_then(|hooks| hooks.get("SessionStart"))
+            .and_then(JsonValue::as_array)
+            .expect(".agents/hooks.json must define git-hooks.SessionStart");
+
+        assert!(
+            !hooks.is_empty(),
+            ".agents/hooks.json must define a git-hooks SessionStart hook"
+        );
+        assert!(
+            hooks.iter().any(|hook| {
+                hook.get("command")
+                    .and_then(JsonValue::as_str)
+                    .is_some_and(|command| {
+                        command.contains("--local")
+                            && command.contains("core.hooksPath")
+                            && command.contains(HOOKS_DIRECTORY)
+                    })
+            }),
+            ".agents/hooks.json must run `git ... config --local core.hooksPath .githooks`"
+        );
+    }
+
+    #[test]
+    fn opencode_installs_githooks_via_hooks_path_and_bun_spawn_with_local() {
+        let source = fs::read_to_string(
+            crate::workspace_root().join(".opencode/plugins/install-git-hooks.js"),
+        )
+        .expect(".opencode/plugins/install-git-hooks.js should be readable");
+
+        assert!(
+            opencode_source_installs_githooks(&source),
+            "install-git-hooks.js must define `const HOOKS_PATH = \".githooks\";` and pass \
+             `--local core.hooksPath HOOKS_PATH` to Bun.spawn"
+        );
+    }
+
+    #[test]
+    fn opencode_parser_ignores_commented_out_code() {
+        let commented = r#"
+            // const HOOKS_PATH = ".githooks";
+            /* Bun.spawn(["git", "-C", directory, "config", "--local", "core.hooksPath", HOOKS_PATH]); */
+            const HOOKS_PATH = ".claude/git-hooks";
+        "#;
+        assert!(!opencode_source_installs_githooks(commented));
+    }
 }
