@@ -485,9 +485,9 @@ CI is what catches what the missing hook did not.
 ### Commits
 
 Messages follow [Conventional Commits](https://www.conventionalcommits.org), enforced by the
-`commit-msg` hook. Which prefix to use follows from _Build_ above. Everything else — `build`, `ci`,
-`docs`, `style`, `chore`, `test` — is neither structural nor behavioral, which is most of the
-tooling in this repository.
+`commit-msg` hook and in CI by `.github/workflows/commitlint.yml`. Which prefix to use follows from
+_Build_ above. Everything else — `build`, `ci`, `docs`, `style`, `chore`, `test` — is neither
+structural nor behavioral, which is most of the tooling in this repository.
 
 Write the body for someone who was not there. What the diff does is visible; why it does that is
 not.
