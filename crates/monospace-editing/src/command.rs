@@ -336,11 +336,11 @@ impl Command {
     /// operation is the diagram's and unchanged, and a command that changed the diagram by any
     /// other way is not a command.
     ///
-    /// **It takes the diagram and hands one back rather than writing into it**, which is what every
-    /// operation of the diagram now does. A command naming a figure the diagram does not hold hands
-    /// back the diagram it was given rather than a diagram something happened to: the two are the
-    /// same, and saying so here is how a caller reads a missing figure as silence rather than as a
-    /// change.
+    /// **It takes the diagram and returns a typed outcome rather than writing into it**: `Applied`
+    /// carries the diagram the command left beside the scope it touched, `Noop` says the command is
+    /// applicable but leaves the diagram as it found it, and `Invalid(CommandError)` names the
+    /// precondition that failed — including a command naming a figure the diagram does not hold,
+    /// which answers `ShapeNotFound` rather than silently leaving the diagram unchanged.
     ///
     /// **`pub(crate)` and no longer the public way in.** A caller performs a command by handing it
     /// to a session — `Session::perform` is where it is recorded, discarded-with and carried out,
@@ -349,12 +349,13 @@ impl Command {
     /// reachable from inside the crate and nowhere else, so the claim is a rule about the type
     /// rather than a request from outside it.
     ///
-    /// **`Noop` is the diagram the command found, and it is not a failure.** A change that gives
-    /// the figure back as it was, a figure brought forward or to the front when it is already at
-    /// the front, or backward or to the back when it is already at the back, and a clear on an
-    /// already empty diagram are one answer: nothing changed. **`Invalid` is the other answer**: a
-    /// figure the diagram does not hold, a figure of the wrong kind, or an endpoint or target that
-    /// violates the command's precondition, each naming the precondition in a [`CommandError`].
+    /// **`Noop` means the command is applicable and leaves the diagram as it found it; it is not a
+    /// failure.** A change that gives the figure back as it was, a figure brought forward or to
+    /// the front when it is already at the front, or backward or to the back when it is already at
+    /// the back, and a clear on an already empty diagram are one answer: nothing changed.
+    /// **`Invalid` is the other answer**: a figure the diagram does not hold, a figure of the
+    /// wrong kind, or an endpoint or target that violates the command's precondition, each naming
+    /// the precondition in a [`CommandError`].
     ///
     /// **The scope is handed back rather than read off the command at walk time**, because
     /// `Add` is the one single-target command that cannot name the figure it creates: the diagram
