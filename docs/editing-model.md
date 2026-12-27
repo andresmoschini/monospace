@@ -101,7 +101,7 @@ command says, and one more meaning is one more arm.
 
 The commands above are what [`docs/model.md`](model.md) calls _The initial set_ for shapes: enough
 to work with, and no promise that this is the final number. `Hang` is the one that shows what the
-layer is for — it reads the connector that is there, keeps what it does not change, attaches a
+layer is for — it reads the connector that is there, keeps what it does not change, attaches an
 endpoint to a figure's side with zero offset and standoff, and re-attaches an already-attached
 endpoint to the new side, which is logic a caller otherwise writes and gets subtly wrong.
 
