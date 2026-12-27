@@ -16,4 +16,6 @@ pub use delta::Delta;
 pub use diagram::Diagram;
 pub use monospace_core::{Direction, Orientation, Pos, ShapeId, Size, Stroke, Terminal, Text};
 pub use position::{Anchor, Position, Reference};
-pub use shape::{End, Endpoint, EndpointAt, ResolvedAnchor, Shape};
+pub use shape::{
+    End, Endpoint, EndpointAt, ResolvedAnchor, ResolvedEndpoint, Shape, ShapeGeometry,
+};

@@ -19,8 +19,10 @@ use std::num::NonZeroU16;
 use monospace_core::{FigureLayer, ShapeId, StampMode, StampSink};
 use rpds::{HashTrieMapSync, VectorSync};
 
-use crate::Shape;
+use crate::position::flat_size;
+use crate::shape::cardinal_anchors;
 use crate::utilities::{swapped, without};
+use crate::{Shape, ShapeGeometry};
 
 /// A diagram: an ordered set of shapes, and nothing else — no buffer, no glyph catalog, no
 /// rendered picture.
@@ -358,6 +360,47 @@ impl Diagram {
             .filter_map(|id| self.shapes.get(id).map(|shape| (*id, shape)))
     }
 
+    /// The resolved geometry of every figure in this diagram, in drawing order from back to front.
+    ///
+    /// The order is the one [`shapes`](Self::shapes) yields: the last element is the front-most
+    /// figure. Each figure is resolved against this diagram as it stands, so a connector endpoint
+    /// whose reference does not resolve comes back as `None` in that connector's geometry rather
+    /// than failing the whole query. Boxes and lines report their four side centers in canonical
+    /// `[Top, Right, Bottom, Left]` order.
+    #[must_use]
+    pub fn geometry(&self) -> Vec<ShapeGeometry> {
+        self.shapes()
+            .map(|(id, shape)| match shape {
+                Shape::Box { at, size, .. } => ShapeGeometry::Box {
+                    id,
+                    at: *at,
+                    size: *size,
+                    anchors: cardinal_anchors(*at, *size),
+                },
+                Shape::Line {
+                    at,
+                    len,
+                    orientation,
+                    ..
+                } => {
+                    let size = flat_size(*len, *orientation);
+                    ShapeGeometry::Line {
+                        id,
+                        at: *at,
+                        size,
+                        orientation: *orientation,
+                        anchors: cardinal_anchors(*at, size),
+                    }
+                }
+                Shape::Connector { from, to, .. } => ShapeGeometry::Connector {
+                    id,
+                    from: from.resolve_geometry(self),
+                    to: to.resolve_geometry(self),
+                },
+            })
+            .collect()
+    }
+
     /// How many figures this diagram holds.
     ///
     /// **The order is the count**, because the two are written together and always agree: one
@@ -503,7 +546,10 @@ mod tests {
     };
 
     use super::{Diagram, ShapeId};
-    use crate::{Anchor, Delta, Endpoint, EndpointAt, Position, Reference, Shape};
+    use crate::{
+        Anchor, Delta, Endpoint, EndpointAt, Position, Reference, ResolvedAnchor, ResolvedEndpoint,
+        Shape, ShapeGeometry,
+    };
 
     fn light() -> Stroke {
         Stroke::from("light")
@@ -5813,5 +5859,195 @@ mod tests {
         let diagram = Diagram::numbered_from(max_nz).add_under(max_id, a_line());
         let (after_first, _) = diagram.clear().add(a_line());
         let _ = after_first.add(a_line());
+    }
+
+    /// `geometry()` lists every shape in drawing order back to front, the same order `shapes()`
+    /// yields, with a box's anchors in canonical order.
+    #[test]
+    fn geometry_lists_every_shape_in_drawing_order() {
+        let the_box = Shape::Box {
+            at: Pos { x: 0, y: 0 },
+            size: Size {
+                width: 4,
+                height: 3,
+            },
+            stroke: light(),
+            fill: None,
+            text: None,
+        };
+        let the_line = Shape::Line {
+            at: Pos { x: 6, y: 2 },
+            len: 4,
+            orientation: Orientation::Vertical,
+            stroke: light(),
+        };
+        let (diagram, box_id) = Diagram::new().add(the_box);
+        let (diagram, line_id) = diagram.add(the_line);
+        let (diagram, connector_id) = diagram.add(Shape::Connector {
+            from: Endpoint::absolute(Pos { x: 0, y: 0 }, Direction::Right, Terminal::Arm),
+            to: Endpoint::absolute(Pos { x: 3, y: 0 }, Direction::Left, Terminal::Arm),
+            stroke: light(),
+        });
+        let diagram = diagram.to_front(line_id);
+
+        let geometry = diagram.geometry();
+        let ids: Vec<_> = geometry
+            .iter()
+            .map(|shape| match shape {
+                ShapeGeometry::Box { id, .. }
+                | ShapeGeometry::Line { id, .. }
+                | ShapeGeometry::Connector { id, .. } => *id,
+            })
+            .collect();
+        let order: Vec<_> = diagram.shapes().map(|(id, _)| id).collect();
+
+        assert_eq!(ids, vec![box_id, connector_id, line_id]);
+        assert_eq!(ids, order, "geometry follows the drawing order of shapes()");
+
+        assert_eq!(
+            geometry[0],
+            ShapeGeometry::Box {
+                id: box_id,
+                at: Pos { x: 0, y: 0 },
+                size: Size {
+                    width: 4,
+                    height: 3,
+                },
+                anchors: [
+                    ResolvedAnchor {
+                        anchor: Anchor::Top,
+                        cell: Pos { x: 1, y: 0 },
+                        leaving: Direction::Up,
+                    },
+                    ResolvedAnchor {
+                        anchor: Anchor::Right,
+                        cell: Pos { x: 3, y: 1 },
+                        leaving: Direction::Right,
+                    },
+                    ResolvedAnchor {
+                        anchor: Anchor::Bottom,
+                        cell: Pos { x: 1, y: 2 },
+                        leaving: Direction::Down,
+                    },
+                    ResolvedAnchor {
+                        anchor: Anchor::Left,
+                        cell: Pos { x: 0, y: 1 },
+                        leaving: Direction::Left,
+                    },
+                ],
+            }
+        );
+    }
+
+    /// A line is reported with its flat-box `size` equal to `flat_size(len, orientation)` and its
+    /// four anchors in canonical order, here on a vertical line.
+    #[test]
+    fn geometry_reports_a_line_as_its_flat_box_size() {
+        let (diagram, line_id) = Diagram::new().add(Shape::Line {
+            at: Pos { x: 6, y: 2 },
+            len: 4,
+            orientation: Orientation::Vertical,
+            stroke: light(),
+        });
+
+        assert_eq!(
+            diagram.geometry(),
+            vec![ShapeGeometry::Line {
+                id: line_id,
+                at: Pos { x: 6, y: 2 },
+                size: Size {
+                    width: 1,
+                    height: 4,
+                },
+                orientation: Orientation::Vertical,
+                anchors: [
+                    ResolvedAnchor {
+                        anchor: Anchor::Top,
+                        cell: Pos { x: 6, y: 2 },
+                        leaving: Direction::Up,
+                    },
+                    ResolvedAnchor {
+                        anchor: Anchor::Right,
+                        cell: Pos { x: 6, y: 3 },
+                        leaving: Direction::Right,
+                    },
+                    ResolvedAnchor {
+                        anchor: Anchor::Bottom,
+                        cell: Pos { x: 6, y: 5 },
+                        leaving: Direction::Down,
+                    },
+                    ResolvedAnchor {
+                        anchor: Anchor::Left,
+                        cell: Pos { x: 6, y: 3 },
+                        leaving: Direction::Left,
+                    },
+                ],
+            }]
+        );
+    }
+
+    /// A connector's geometry resolves each endpoint against the diagram, keeps an absolute
+    /// endpoint's `anchor_cell` as `None`, and reports an unresolved reference as `None`.
+    #[test]
+    fn geometry_resolves_connector_endpoints_and_leaves_unresolved_references_none() {
+        let (diagram, box_id) = Diagram::new().add(Shape::Box {
+            at: Pos { x: 0, y: 0 },
+            size: Size {
+                width: 4,
+                height: 3,
+            },
+            stroke: light(),
+            fill: None,
+            text: None,
+        });
+        let (diagram, attached_id) = diagram.add(Shape::Connector {
+            from: Endpoint::reference(
+                Reference::new(box_id, Anchor::Right, Delta::ZERO, 0),
+                Terminal::Arm,
+            ),
+            to: Endpoint::absolute(Pos { x: 8, y: 1 }, Direction::Left, Terminal::Arm),
+            stroke: light(),
+        });
+        let (diagram, broken_id) = diagram.add(Shape::Connector {
+            from: Endpoint::reference(
+                Reference::new(identity(99), Anchor::Right, Delta::ZERO, 0),
+                Terminal::Arm,
+            ),
+            to: Endpoint::reference(
+                Reference::new(box_id, Anchor::Bottom, Delta::ZERO, 0),
+                Terminal::Arm,
+            ),
+            stroke: light(),
+        });
+
+        let geometry = diagram.geometry();
+        assert_eq!(
+            geometry[1],
+            ShapeGeometry::Connector {
+                id: attached_id,
+                from: Some(ResolvedEndpoint {
+                    terminal_cell: Pos { x: 3, y: 1 },
+                    anchor_cell: Some(Pos { x: 3, y: 1 }),
+                    leaving: Direction::Right,
+                }),
+                to: Some(ResolvedEndpoint {
+                    terminal_cell: Pos { x: 8, y: 1 },
+                    anchor_cell: None,
+                    leaving: Direction::Left,
+                }),
+            }
+        );
+        assert_eq!(
+            geometry[2],
+            ShapeGeometry::Connector {
+                id: broken_id,
+                from: None,
+                to: Some(ResolvedEndpoint {
+                    terminal_cell: Pos { x: 1, y: 2 },
+                    anchor_cell: Some(Pos { x: 1, y: 2 }),
+                    leaving: Direction::Down,
+                }),
+            }
+        );
     }
 }
