@@ -12,11 +12,16 @@
 //! window: the smallest and largest coordinates the drawing stamps, or `null` when
 //! nothing was stamped.
 //!
-//! `MonospaceSession` is the stateful one: `open` reads description text or an object into
-//! `monospace_editing::Session`, `perform` and `add` change it, `undo` and `redo` walk
-//! its history, `serialize` writes description text, `describe` snapshots the diagram as
-//! an object, `render` draws a window of it, and `footprint` measures the diagram that
-//! stands now. The Rust session is replaced inside the
+//! `geometryDescription(description)` answers each figure's resolved geometry without
+//! a window: bounds, anchors, and connector endpoints, with `null` for an unresolved
+//! reference or a free point's anchor cell.
+//!
+//! `MonospaceSession` is the stateful one: `open` reads description text or an object
+//! into `monospace_editing::Session`, `perform` and `add` change it, `preview`
+//! simulates a command without changing it, `undo` and `redo` walk its history,
+//! `serialize` writes description text, `describe` snapshots the diagram as an object,
+//! `render` draws a window of it, `footprint` measures the diagram that stands now, and
+//! `geometry` answers its resolved geometry. The Rust session is replaced inside the
 //! object, so TypeScript sees a mutable session while the model still hands out no
 //! `&mut Session` and no `&mut Diagram`.
 //!
@@ -67,10 +72,12 @@ use monospace_core::{
 };
 use monospace_description::{parse as parse_description, serialize as serialize_description};
 use monospace_diagram::{
-    Anchor, Delta, Diagram, End, Endpoint as DiagramEndpoint, Reference, Shape as DiagramShape,
-    ShapeId,
+    Anchor, Delta, Diagram, End, Endpoint as DiagramEndpoint, Reference, ResolvedAnchor,
+    ResolvedEndpoint, Shape as DiagramShape, ShapeGeometry, ShapeId,
 };
-use monospace_editing::{Affected, Command as EditingCommand, Session};
+use monospace_editing::{
+    Affected, Command as EditingCommand, PerformOutcome, PreviewOutcome, Session,
+};
 use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 use wasm_bindgen::prelude::*;
@@ -691,6 +698,17 @@ enum CommandInput {
         #[serde(deserialize_with = "import_diagram")]
         diagram: Description,
     },
+    SetEndpointPoint {
+        #[serde(deserialize_with = "id")]
+        id: NonZeroU16,
+        end: EndTarget,
+        at: PosDescription,
+        #[serde(default, deserialize_with = "leaving")]
+        leaving: Option<Leaving>,
+    },
+    Batch {
+        commands: Vec<CommandInput>,
+    },
 }
 
 impl From<CommandInput> for EditingCommand {
@@ -774,6 +792,20 @@ impl From<CommandInput> for EditingCommand {
             CommandInput::Clear => Self::Clear,
             CommandInput::Import { diagram } => Self::Import {
                 diagram: diagram.into(),
+            },
+            CommandInput::SetEndpointPoint {
+                id,
+                end,
+                at,
+                leaving,
+            } => Self::SetEndpointPoint {
+                id: ShapeId::new(id),
+                end: end.into(),
+                at: at.into(),
+                leaving: leaving.map(Into::into),
+            },
+            CommandInput::Batch { commands } => Self::Batch {
+                commands: commands.into_iter().map(Self::from).collect(),
             },
         }
     }
@@ -947,6 +979,184 @@ struct RenderedPicture {
     owners: Vec<Vec<Option<u16>>>,
 }
 
+/// The rectangle a figure reaches: origin plus size, the same shape the model holds.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+struct BoundsOutput {
+    x: i16,
+    y: i16,
+    width: u16,
+    height: u16,
+}
+
+/// One of a figure's four sides resolved to the cell it stands on and the direction a
+/// connector leaves it in.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+struct ResolvedAnchorOutput {
+    anchor: AnchorDescription,
+    cell: PosDescription,
+    leaving: Leaving,
+}
+
+impl From<ResolvedAnchor> for ResolvedAnchorOutput {
+    fn from(resolved: ResolvedAnchor) -> Self {
+        Self {
+            anchor: resolved.anchor.into(),
+            cell: resolved.cell.into(),
+            leaving: resolved.leaving.into(),
+        }
+    }
+}
+
+/// One connector endpoint resolved to the cells a client overlays: where its terminal
+/// stands, the base anchor cell (absent for a free point, spelled `null`), and the
+/// direction it leaves in.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct ResolvedEndpointOutput {
+    terminal_cell: PosDescription,
+    anchor_cell: Option<PosDescription>,
+    leaving: Leaving,
+}
+
+impl From<ResolvedEndpoint> for ResolvedEndpointOutput {
+    fn from(resolved: ResolvedEndpoint) -> Self {
+        Self {
+            terminal_cell: resolved.terminal_cell.into(),
+            anchor_cell: resolved.anchor_cell.map(Into::into),
+            leaving: resolved.leaving.into(),
+        }
+    }
+}
+
+/// One figure's resolved geometry, tagged by `kind`: a box or a line carries its bounds
+/// and its four cardinal anchors in `[top, right, bottom, left]` order, a connector
+/// carries both endpoints with `null` for a reference that does not resolve.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum ShapeGeometryOutput {
+    Box {
+        id: u16,
+        bounds: BoundsOutput,
+        anchors: [ResolvedAnchorOutput; 4],
+    },
+    Line {
+        id: u16,
+        bounds: BoundsOutput,
+        orientation: Orientation,
+        anchors: [ResolvedAnchorOutput; 4],
+    },
+    Connector {
+        id: u16,
+        from: Option<ResolvedEndpointOutput>,
+        to: Option<ResolvedEndpointOutput>,
+    },
+}
+
+impl From<ShapeGeometry> for ShapeGeometryOutput {
+    fn from(geometry: ShapeGeometry) -> Self {
+        match geometry {
+            ShapeGeometry::Box {
+                id,
+                at,
+                size,
+                anchors,
+            } => Self::Box {
+                id: ordinal_of(id),
+                bounds: bounds_of(at, size),
+                anchors: anchors.map(Into::into),
+            },
+            ShapeGeometry::Line {
+                id,
+                at,
+                size,
+                orientation,
+                anchors,
+            } => Self::Line {
+                id: ordinal_of(id),
+                bounds: bounds_of(at, size),
+                orientation: orientation.into(),
+                anchors: anchors.map(Into::into),
+            },
+            ShapeGeometry::Connector { id, from, to } => Self::Connector {
+                id: ordinal_of(id),
+                from: from.map(Into::into),
+                to: to.map(Into::into),
+            },
+        }
+    }
+}
+
+fn bounds_of(at: Pos, size: monospace_core::Size) -> BoundsOutput {
+    BoundsOutput {
+        x: at.x,
+        y: at.y,
+        width: size.width,
+        height: size.height,
+    }
+}
+
+/// The resolved geometry of every figure in `diagram`, in drawing order.
+fn geometry_of(diagram: &Diagram) -> Vec<ShapeGeometryOutput> {
+    diagram.geometry().into_iter().map(Into::into).collect()
+}
+
+/// The resolved geometry of the diagram a description object holds.
+fn geometry_description(description: Description) -> Vec<ShapeGeometryOutput> {
+    geometry_of(&description.into())
+}
+
+/// The scope a recorded step touched: a figure id, or `"whole"` for a whole-diagram
+/// step. The same spelling `undo` and `redo` answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AffectedOutput {
+    One(u16),
+    Whole,
+}
+
+impl From<Affected> for AffectedOutput {
+    fn from(affected: Affected) -> Self {
+        match affected {
+            Affected::One(id) => Self::One(ordinal_of(id)),
+            Affected::Whole => Self::Whole,
+        }
+    }
+}
+
+impl Serialize for AffectedOutput {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::One(id) => serializer.serialize_u16(*id),
+            Self::Whole => serializer.serialize_str("whole"),
+        }
+    }
+}
+
+/// The answer of `perform`: the command applied and the scope it touched, it changed
+/// nothing, or it is invalid against the current diagram with the reason why.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum PerformResultOutput {
+    Applied { affected: AffectedOutput },
+    Noop,
+    Invalid { reason: String },
+}
+
+/// The answer of `preview`: the same three outcomes as `perform`, with the picture of
+/// the window and the resolved geometry of the diagram the command would leave.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum PreviewResultOutput {
+    Applied {
+        affected: AffectedOutput,
+        picture: RenderedPicture,
+        geometry: Vec<ShapeGeometryOutput>,
+    },
+    Noop,
+    Invalid {
+        reason: String,
+    },
+}
+
 /// The ordinal an identity writes, read back out of its `Display` — the only door the
 /// core leaves open, and the one the file reader uses for the same answer.
 fn ordinal_of(id: ShapeId) -> u16 {
@@ -1050,6 +1260,20 @@ pub fn footprint_description_js(description: JsValue) -> Result<JsValue, JsValue
     to_js(&footprint_description(description))
 }
 
+/// Answers the resolved geometry of every figure in a typed description object, in
+/// drawing order, or of a session by [`MonospaceSession::geometry`].
+///
+/// # Errors
+///
+/// Throws when the description is malformed, naming the field, exactly as
+/// `renderDescription` refuses the same malformed description.
+#[wasm_bindgen(js_name = geometryDescription)]
+pub fn geometry_description_js(description: JsValue) -> Result<JsValue, JsValue> {
+    let description: Description =
+        serde_wasm_bindgen::from_value(description).map_err(|error| thrown(&error.to_string()))?;
+    to_js(&geometry_description(description))
+}
+
 /// Renders a typed description object into the caller's window, answering the text
 /// and who decided each cell.
 ///
@@ -1117,30 +1341,56 @@ impl MonospaceSession {
         Ok(Self { session })
     }
 
-    /// Carries `command` out and answers the id of the figure the recorded step
-    /// touched, `"whole"` for a whole-diagram command, or `null` when the command
-    /// changed nothing and recorded no step.
+    /// Carries `command` out and answers its outcome: `{ kind: "applied", affected }`
+    /// when the diagram changed and recorded one step, `{ kind: "noop" }` when the
+    /// command is applicable but changes nothing, or `{ kind: "invalid", reason }` when
+    /// it violates a precondition of the current diagram. `affected` is the id of the
+    /// figure the step touched, or `"whole"` for a whole-diagram step.
     ///
     /// # Errors
     ///
-    /// Throws when the command is malformed, carrying the deserialization message, and
-    /// leaves the session and its history exactly as they were.
+    /// Throws when the command is malformed — carrying the deserialization message — or
+    /// when a batch nests deeper than the wire limit, and leaves the session and its
+    /// history exactly as they were.
     pub fn perform(&mut self, command: JsValue) -> Result<JsValue, JsValue> {
-        if command.is_object()
-            && !command.is_array()
-            && get_property(&command, "kind")?.as_string().as_deref() == Some("import")
-        {
-            let diagram = get_property(&command, "diagram")?;
-            if !is_plain_object(&diagram)? {
-                return Err(thrown("`diagram` must be a plain description object"));
-            }
-        }
+        check_wire_command_at(&command, 1)?;
         let command: CommandInput =
             serde_wasm_bindgen::from_value(command).map_err(|error| thrown(&error.to_string()))?;
-        let (session, affected) =
-            perform_command(&self.session, command.into()).map_err(|message| thrown(&message))?;
-        self.session = session;
-        Ok(affected_to_js(affected))
+        let (next, result) = perform_result(self.session.try_perform(command.into()));
+        if let Some(session) = next {
+            self.session = session;
+        }
+        to_js(&result)
+    }
+
+    /// Simulates `command` against the diagram that stands now without changing the
+    /// session or its history, answering the same three outcomes as `perform`; on
+    /// `applied` the answer also carries the picture of `window` and the resolved
+    /// geometry of the diagram the command would leave.
+    ///
+    /// # Errors
+    ///
+    /// Throws when the command or the window is malformed — carrying the message that
+    /// names what is wrong — or when a batch nests deeper than the wire limit.
+    pub fn preview(&self, command: JsValue, window: JsValue) -> Result<JsValue, JsValue> {
+        check_wire_command_at(&command, 1)?;
+        let command: CommandInput =
+            serde_wasm_bindgen::from_value(command).map_err(|error| thrown(&error.to_string()))?;
+        let window: WindowRect =
+            serde_wasm_bindgen::from_value(window).map_err(|error| thrown(&error.to_string()))?;
+        let window = window.window().map_err(|message| thrown(&message))?;
+        let result = preview_result(self.session.preview(&command.into()), window);
+        to_js(&result)
+    }
+
+    /// The resolved geometry of every figure in the diagram that stands now, in
+    /// drawing order, independent of any window.
+    ///
+    /// # Errors
+    ///
+    /// Throws when the geometry could not be serialized to a JavaScript object.
+    pub fn geometry(&self) -> Result<JsValue, JsValue> {
+        to_js(&geometry_of(self.session.diagram()))
     }
 
     /// Adds `shape` to the front of the drawing order, records a step and answers the
@@ -1301,30 +1551,88 @@ fn serialize_session(session: &Session) -> Result<String, String> {
     serialize_description(session.diagram()).map_err(|error| error.to_string())
 }
 
-/// Carries `command` out, answering the session it leaves and the scope the recorded
-/// step touched, or `None` when it changed nothing.
-///
-/// **A command changed nothing exactly when the serialized diagram is identical before
-/// and after the call.** The editing layer records no step for a no-op, but it has no
-/// position or step count to ask, so the boundary compares the canonical text it can
-/// already serialize. That comparison also tells a new step apart from a second step
-/// that touched the same scope.
-fn perform_command(
-    session: &Session,
-    command: EditingCommand,
-) -> Result<(Session, Option<Affected>), String> {
-    let before = serialize_session(session)?;
-    let next = session.perform(command);
-    let after = serialize_session(&next)?;
-
-    if before == after {
-        return Ok((session.clone(), None));
+/// The session `perform` leaves beside the answer it gives: `Some(session)` when the
+/// command applied and recorded one step, `None` when nothing changed or the command
+/// was invalid, so the caller keeps the session it already held.
+fn perform_result(outcome: PerformOutcome) -> (Option<Session>, PerformResultOutput) {
+    match outcome {
+        PerformOutcome::Applied { session, affected } => (
+            Some(session),
+            PerformResultOutput::Applied {
+                affected: affected.into(),
+            },
+        ),
+        PerformOutcome::Noop => (None, PerformResultOutput::Noop),
+        PerformOutcome::Invalid(error) => (
+            None,
+            PerformResultOutput::Invalid {
+                reason: error.to_string(),
+            },
+        ),
     }
+}
 
-    let affected = next
-        .affected_by_undo()
-        .expect("a recorded step answers the scope it touched");
-    Ok((next, Some(affected)))
+/// The answer `preview` gives for `outcome` in `window`: the picture and geometry are
+/// read from the diagram the command would leave, never from the session it stands on.
+fn preview_result(outcome: PreviewOutcome, window: Window) -> PreviewResultOutput {
+    match outcome {
+        PreviewOutcome::Applied { diagram, affected } => PreviewResultOutput::Applied {
+            affected: affected.into(),
+            picture: render_diagram(&diagram, window),
+            geometry: geometry_of(&diagram),
+        },
+        PreviewOutcome::Noop => PreviewResultOutput::Noop,
+        PreviewOutcome::Invalid(error) => PreviewResultOutput::Invalid {
+            reason: error.to_string(),
+        },
+    }
+}
+
+/// The deepest `batch` nesting the wire accepts: deeper values throw before serde's
+/// recursive reader can exhaust the stack, while the editing layer refuses anything
+/// deeper than its own limit as `invalid`.
+const WIRE_BATCH_DEPTH: usize = 64;
+
+/// Refuses the two wire shapes serde's field checks cannot, at any depth: an `import`
+/// whose `diagram` is not a plain description object, and a `batch` nested deeper than
+/// the wire limit. 64 levels of nesting are read and handed to the editing layer, one
+/// more is a wire error.
+fn check_wire_command_at(command: &JsValue, depth: usize) -> Result<(), JsValue> {
+    if !command.is_object() || command.is_array() {
+        return Ok(());
+    }
+    match get_property(command, "kind")?.as_string().as_deref() {
+        Some("import") => {
+            let diagram = get_property(command, "diagram")?;
+            if !is_plain_object(&diagram)? {
+                return Err(thrown("`diagram` must be a plain description object"));
+            }
+        }
+        Some("batch") => {
+            if depth > WIRE_BATCH_DEPTH {
+                return Err(thrown(
+                    "`commands`: batch nesting exceeds the wire limit of 64 levels",
+                ));
+            }
+            let commands = get_property(command, "commands")?;
+            if commands.is_array() {
+                for index in 0..js_array_length(&commands)? {
+                    let child = get_property(&commands, &index.to_string())?;
+                    check_wire_command_at(&child, depth + 1)?;
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The length of a JavaScript array, read with `Reflect.get` so this crate needs no
+/// `js-sys` dependency.
+fn js_array_length(array: &JsValue) -> Result<usize, JsValue> {
+    let length = get_property(array, "length")?;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Ok(length.as_f64().map_or(0, |value| value as usize))
 }
 
 /// Adds `shape` and answers the session it leaves beside the id the diagram assigned.
@@ -1367,8 +1675,10 @@ fn affected_to_js(affected: Option<Affected>) -> JsValue {
 }
 
 /// Serializes a value at this boundary with missing fields as `null`, not
-/// `undefined`: the facade promises `null` for an untouched owner, for an id that a
-/// call has none of, and for an empty footprint at the root of the answer.
+/// `undefined`: the facade promises `null` for an untouched owner, for an unresolved
+/// connector endpoint, for an `anchorCell` that has no reference anchor (a free
+/// point), for an id that a call has none of, and for an empty footprint at the root
+/// of the answer.
 fn to_js<T>(value: &T) -> Result<JsValue, JsValue>
 where
     T: Serialize,
@@ -1399,11 +1709,29 @@ mod tests {
     use monospace_editing::{Affected, Command as EditingCommand};
 
     use super::{
-        CommandInput, Description, FootprintDescription, RenderedPicture, ShapeInput, WindowRect,
-        add_shape, describe_session, footprint_description, footprint_session, open_description,
-        open_object_description, perform_command, redo_session, render_description, render_session,
+        CommandInput, Description, FootprintDescription, RenderedPicture, ShapeGeometryOutput,
+        ShapeInput, WindowRect, add_shape, describe_session, footprint_description,
+        footprint_session, geometry_description, geometry_of, open_description,
+        open_object_description, redo_session, render_description, render_session,
         serialize_session, undo_session,
     };
+
+    /// Carries `command` out the way the boundary reads a `PerformOutcome`: the session
+    /// it leaves and the scope of the recorded step, `None` for a no-op, or the refusal
+    /// for an invalid command.
+    fn perform_command(
+        session: &monospace_editing::Session,
+        command: EditingCommand,
+    ) -> Result<(monospace_editing::Session, Option<Affected>), monospace_editing::CommandError>
+    {
+        match session.try_perform(command) {
+            monospace_editing::PerformOutcome::Applied { session, affected } => {
+                Ok((session, Some(affected)))
+            }
+            monospace_editing::PerformOutcome::Noop => Ok((session.clone(), None)),
+            monospace_editing::PerformOutcome::Invalid(error) => Err(error),
+        }
+    }
 
     /// An identity of the ordinal a test writes.
     fn id(ordinal: u16) -> ShapeId {
@@ -1570,6 +1898,34 @@ mod tests {
             ) => {
                 a_diagram.next_id() == b_diagram.next_id()
                     && a_diagram.shapes().eq(b_diagram.shapes())
+            }
+            (
+                EditingCommand::SetEndpointPoint {
+                    id: a_id,
+                    end: a_end,
+                    at: a_at,
+                    leaving: a_leaving,
+                },
+                EditingCommand::SetEndpointPoint {
+                    id: b_id,
+                    end: b_end,
+                    at: b_at,
+                    leaving: b_leaving,
+                },
+            ) => a_id == b_id && a_end == b_end && a_at == b_at && a_leaving == b_leaving,
+            (
+                EditingCommand::Batch {
+                    commands: a_commands,
+                },
+                EditingCommand::Batch {
+                    commands: b_commands,
+                },
+            ) => {
+                a_commands.len() == b_commands.len()
+                    && a_commands
+                        .iter()
+                        .zip(b_commands)
+                        .all(|(a, b)| same_editing_command(a, b))
             }
             _ => false,
         }
@@ -2125,6 +2481,107 @@ mod tests {
         assert_refusals(cases);
     }
 
+    /// A malformed `setEndpointPoint.leaving` is refused naming `leaving`, not as a
+    /// bare serde variant or type error.
+    #[test]
+    fn a_malformed_set_endpoint_point_leaving_is_refused_by_name() {
+        for leaving in [r#""diagonal""#, "123"] {
+            let wire = format!(
+                r#"{{ "kind": "setEndpointPoint", "id": 1, "end": "from",
+                     "at": {{ "x": 0, "y": 0 }}, "leaving": {leaving} }}"#
+            );
+            let error = serde_json::from_str::<CommandInput>(&wire)
+                .expect_err("a malformed leaving must be refused");
+            let message = error.to_string();
+            assert!(
+                message.contains("`leaving`"),
+                "error for {wire} did not name `leaving`: {message}"
+            );
+        }
+    }
+
+    /// Malformed `setEndpointPoint` and `batch` commands are refused before any
+    /// session change, naming the offending field or subcommand.
+    #[test]
+    fn malformed_new_commands_are_refused() {
+        let session = object_session(
+            r#"{ "next_id": 2, "shapes": [{ "kind": "box", "id": 1,
+                "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 },
+                "stroke": "light" }] }"#,
+        );
+        let before = serialize_session(&session).expect("the session serializes");
+
+        for (wire, needle) in [
+            (
+                r#"{ "kind": "setEndpointPoint", "id": 0, "end": "from",
+                     "at": { "x": 0, "y": 0 } }"#,
+                "`id`",
+            ),
+            (
+                r#"{ "kind": "setEndpointPoint", "id": 1, "end": "from",
+                     "at": { "x": 0, "y": 0.5 } }"#,
+                "`y`",
+            ),
+            (
+                r#"{ "kind": "setEndpointPoint", "id": 1, "end": "from" }"#,
+                "missing field `at`",
+            ),
+            (
+                r#"{ "kind": "batch", "commands": {} }"#,
+                "expected a sequence",
+            ),
+            (
+                r#"{ "kind": "batch", "commands": [
+                     { "kind": "move", "id": 0, "by": { "dx": 1, "dy": 0 } }
+                   ] }"#,
+                "`id`",
+            ),
+            (
+                r#"{ "kind": "batch", "commands": [{ "kind": "teleport" }] }"#,
+                "teleport",
+            ),
+        ] {
+            let error = serde_json::from_str::<CommandInput>(wire)
+                .expect_err("a malformed command must be refused");
+            let message = error.to_string();
+            assert!(
+                message.contains(needle),
+                "error for {wire} did not name {needle}: {message}"
+            );
+        }
+
+        assert_eq!(
+            serialize_session(&session).expect("the session still serializes"),
+            before
+        );
+    }
+
+    /// `preview` refuses a malformed window naming the field before evaluating any
+    /// command, exactly as `render` does.
+    #[test]
+    fn preview_refuses_malformed_windows_by_field_name() {
+        for (window, needle) in [
+            (r#"{ "x": 0, "y": 0, "width": -1, "height": 3 }"#, "`width`"),
+            (
+                r#"{ "x": 0, "y": 0, "width": 4, "height": 1.5 }"#,
+                "`height`",
+            ),
+            (r#"{ "x": 40000, "y": 0, "width": 4, "height": 3 }"#, "`x`"),
+            (r#"{ "y": 0, "width": 4, "height": 3 }"#, "`x`"),
+        ] {
+            let error = match serde_json::from_str::<WindowRect>(window) {
+                Ok(rect) => rect
+                    .window()
+                    .expect_err("a malformed window must be refused"),
+                Err(error) => error.to_string(),
+            };
+            assert!(
+                error.contains(needle),
+                "window {window} did not name {needle}: {error}"
+            );
+        }
+    }
+
     /// Rule 8 — an unknown command kind, a missing field, a zero identity and an
     /// unknown shape kind are refused by the deserializer, and a session asked nothing
     /// is unchanged.
@@ -2263,22 +2720,23 @@ mod tests {
         );
         assert!(silent.can_undo() && !silent.can_redo());
 
-        let (missing, affected) = perform_command(
+        let missing = perform_command(
             &silent,
             EditingCommand::Move {
                 id: id(99),
                 by: delta(1, 0),
             },
         )
-        .expect("a move of a figure the diagram does not hold is valid");
-        assert_eq!(affected, None, "a figure not held changes nothing");
+        .map(|_| ())
+        .expect_err("a move of a figure the diagram does not hold is invalid");
         assert_eq!(
-            serialize_session(&missing).expect("the unchanged session serializes"),
-            moved_text
+            missing.to_string(),
+            "shape 99 not found",
+            "the refusal names the missing figure"
         );
         assert!(
-            missing.can_undo() && !missing.can_redo(),
-            "a no-op discards no branch"
+            silent.can_undo() && !silent.can_redo(),
+            "an invalid command discards no branch"
         );
     }
 
@@ -2691,7 +3149,14 @@ mod tests {
             { "kind": "import", "diagram": { "next_id": 2, "shapes": [
               { "kind": "box", "id": 1, "at": { "x": 0, "y": 0 },
                 "size": { "width": 3, "height": 2 }, "stroke": "light" }
-            ] } }
+            ] } },
+            { "kind": "setEndpointPoint", "id": 18, "end": "from",
+              "at": { "x": 5, "y": 6 }, "leaving": "up" },
+            { "kind": "batch", "commands": [
+              { "kind": "move", "id": 19, "by": { "dx": 0, "dy": 1 } },
+              { "kind": "setEndpointPoint", "id": 20, "end": "to",
+                "at": { "x": -2, "y": 3 } }
+            ] }
         ]"#;
         let commands: Vec<CommandInput> =
             serde_json::from_str(wire).expect("every arm is well formed");
@@ -2786,6 +3251,26 @@ mod tests {
             EditingCommand::Import {
                 diagram: expected_import,
             },
+            EditingCommand::SetEndpointPoint {
+                id: id(18),
+                end: End::From,
+                at: Pos { x: 5, y: 6 },
+                leaving: Some(Direction::Up),
+            },
+            EditingCommand::Batch {
+                commands: vec![
+                    EditingCommand::Move {
+                        id: id(19),
+                        by: delta(0, 1),
+                    },
+                    EditingCommand::SetEndpointPoint {
+                        id: id(20),
+                        end: End::To,
+                        at: Pos { x: -2, y: 3 },
+                        leaving: None,
+                    },
+                ],
+            },
         ];
         assert_eq!(mapped.len(), expected.len(), "one case per editing command");
         for (index, (left, right)) in mapped.iter().zip(expected.iter()).enumerate() {
@@ -2794,7 +3279,7 @@ mod tests {
                 "mismatch at editing command case {index}"
             );
         }
-        assert_eq!(mapped.len(), 20, "one case per editing command");
+        assert_eq!(mapped.len(), 22, "one case per editing command");
     }
 
     /// Rules 2, 7 and 9 of #478: clearing a diagram with a connector hanging from a box
@@ -3110,5 +3595,254 @@ mod tests {
                 "error for {wire} did not name {expected_field}: {message}"
             );
         }
+    }
+
+    /// 07 §5.3 — the resolved geometry spells the description's own enums, camel cases
+    /// `terminalCell` and `anchorCell`, spells a free point's missing anchor cell as
+    /// `null`, and keeps the four anchors in `[top, right, bottom, left]` order.
+    #[test]
+    fn geometry_description_spells_bounds_anchors_and_connector_endpoints() {
+        use serde_json::json;
+
+        let description: Description = serde_json::from_str(
+            r#"{
+                "next_id": 5,
+                "shapes": [
+                    { "kind": "box", "id": 1, "at": { "x": 0, "y": 0 },
+                      "size": { "width": 4, "height": 3 }, "stroke": "light" },
+                    { "kind": "line", "id": 2, "at": { "x": 6, "y": 0 }, "len": 3,
+                      "orientation": "vertical", "stroke": "light" },
+                    { "kind": "connector", "id": 3,
+                      "from": { "at": { "kind": "reference", "shape": 1, "anchor": "right",
+                                        "offset": { "dx": 1, "dy": 0 }, "out": 1 },
+                                "terminal": { "kind": "arm" } },
+                      "to": { "at": { "kind": "point", "x": 9, "y": 2 }, "leaving": "left",
+                              "terminal": { "kind": "arm" } },
+                      "stroke": "light" },
+                    { "kind": "connector", "id": 4,
+                      "from": { "at": { "kind": "reference", "shape": 99, "anchor": "top" },
+                                "terminal": { "kind": "arm" } },
+                      "to": { "at": { "kind": "point", "x": 0, "y": 5 }, "leaving": "up",
+                              "terminal": { "kind": "arm" } },
+                      "stroke": "light" }
+                ]
+            }"#,
+        )
+        .expect("the geometry fixture parses");
+        let geometry = geometry_description(description);
+        let value = serde_json::to_value(&geometry).expect("the geometry serializes");
+
+        assert_eq!(value[0]["kind"], "box");
+        assert_eq!(value[0]["id"], 1);
+        assert_eq!(
+            value[0]["bounds"],
+            json!({ "x": 0, "y": 0, "width": 4, "height": 3 })
+        );
+        let anchors = value[0]["anchors"].as_array().expect("four anchors");
+        assert_eq!(anchors.len(), 4);
+        let names: Vec<&str> = anchors
+            .iter()
+            .filter_map(|anchor| anchor["anchor"].as_str())
+            .collect();
+        assert_eq!(names, vec!["top", "right", "bottom", "left"]);
+        assert_eq!(
+            anchors[1],
+            json!({ "anchor": "right", "cell": { "x": 3, "y": 1 }, "leaving": "right" })
+        );
+
+        assert_eq!(value[1]["kind"], "line");
+        assert_eq!(value[1]["orientation"], "vertical");
+        assert_eq!(
+            value[1]["bounds"],
+            json!({ "x": 6, "y": 0, "width": 1, "height": 3 })
+        );
+        assert_eq!(
+            value[1]["anchors"][0],
+            json!({ "anchor": "top", "cell": { "x": 6, "y": 0 }, "leaving": "up" })
+        );
+
+        assert_eq!(value[2]["kind"], "connector");
+        assert_eq!(
+            value[2]["from"],
+            json!({
+                "terminalCell": { "x": 5, "y": 1 },
+                "anchorCell": { "x": 3, "y": 1 },
+                "leaving": "right"
+            })
+        );
+        assert_eq!(
+            value[2]["to"],
+            json!({
+                "terminalCell": { "x": 9, "y": 2 },
+                "anchorCell": null,
+                "leaving": "left"
+            })
+        );
+        assert_eq!(value[3]["from"], serde_json::Value::Null);
+        assert_eq!(
+            value[3]["to"],
+            json!({
+                "terminalCell": { "x": 0, "y": 5 },
+                "anchorCell": null,
+                "leaving": "up"
+            })
+        );
+
+        let session = object_session(
+            r#"{ "next_id": 2, "shapes": [{ "kind": "box", "id": 1,
+                "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 },
+                "stroke": "light" }] }"#,
+        );
+        let session_geometry: Vec<ShapeGeometryOutput> = geometry_of(session.diagram());
+        let session_value =
+            serde_json::to_value(&session_geometry).expect("the session geometry serializes");
+        assert_eq!(session_value[0]["kind"], "box");
+        assert_eq!(session_value[0]["bounds"]["width"], 4);
+    }
+
+    /// 07 §4.1 and §4.3 — `perform` spells applied, noop and invalid as a tagged union,
+    /// reports `affected` as a number or `"whole"`, and leaves the session untouched on
+    /// noop and invalid.
+    #[test]
+    fn perform_result_spells_applied_noop_and_invalid() {
+        use serde_json::json;
+
+        let session = object_session(
+            r#"{ "next_id": 2, "shapes": [{ "kind": "box", "id": 1,
+                "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 },
+                "stroke": "light" }] }"#,
+        );
+        let command = |wire: &str| -> EditingCommand {
+            serde_json::from_str::<CommandInput>(wire)
+                .expect("the wire command parses")
+                .into()
+        };
+        let result = |outcome: monospace_editing::PerformOutcome| {
+            let (next, output) = super::perform_result(outcome);
+            (
+                next,
+                serde_json::to_value(&output).expect("the result serializes"),
+            )
+        };
+
+        let applied = command(
+            r#"{ "kind": "batch", "commands": [
+                { "kind": "move", "id": 1, "by": { "dx": 1, "dy": 0 } },
+                { "kind": "resize", "id": 1, "by": { "dx": 1, "dy": 1 } }
+            ] }"#,
+        );
+        let (next, value) = result(session.try_perform(applied));
+        assert_eq!(value, json!({ "kind": "applied", "affected": 1 }));
+        assert!(next.expect("applied leaves a session").can_undo());
+
+        let clear = command(r#"{ "kind": "clear" }"#);
+        let (next, value) = result(session.try_perform(clear));
+        assert_eq!(value, json!({ "kind": "applied", "affected": "whole" }));
+        assert!(next.is_some());
+
+        let noop = command(r#"{ "kind": "move", "id": 1, "by": { "dx": 0, "dy": 0 } }"#);
+        let (next, value) = result(session.try_perform(noop));
+        assert_eq!(value, json!({ "kind": "noop" }));
+        assert!(next.is_none());
+
+        let invalid = command(r#"{ "kind": "move", "id": 99, "by": { "dx": 1, "dy": 0 } }"#);
+        let (next, value) = result(session.try_perform(invalid));
+        assert_eq!(
+            value,
+            json!({ "kind": "invalid", "reason": "shape 99 not found" })
+        );
+        assert!(next.is_none());
+    }
+
+    /// 07 §3.2 and §4.2 — `preview` answers the picture and geometry of the diagram the
+    /// command would leave, without changing the session or its history.
+    #[test]
+    fn preview_result_carries_picture_and_geometry_without_changing_session() {
+        use serde_json::json;
+
+        let session = object_session(
+            r#"{ "next_id": 2, "shapes": [{ "kind": "box", "id": 1,
+                "at": { "x": 0, "y": 0 }, "size": { "width": 2, "height": 2 },
+                "stroke": "light" }] }"#,
+        );
+        let before = serialize_session(&session).expect("the session serializes");
+        let window: WindowRect =
+            serde_json::from_str(r#"{ "x": 0, "y": 0, "width": 4, "height": 2 }"#)
+                .expect("the window parses");
+        let command: EditingCommand = serde_json::from_str::<CommandInput>(
+            r#"{ "kind": "move", "id": 1, "by": { "dx": 1, "dy": 0 } }"#,
+        )
+        .expect("the wire command parses")
+        .into();
+
+        let outcome = session.preview(&command);
+        let output = super::preview_result(outcome, window.window().expect("the window holds"));
+        let value = serde_json::to_value(&output).expect("the preview serializes");
+        assert_eq!(value["kind"], "applied");
+        assert_eq!(value["affected"], 1);
+        assert_eq!(value["geometry"][0]["bounds"]["x"], 1);
+        assert_eq!(value["picture"]["owners"][0][0], serde_json::Value::Null);
+        assert_eq!(value["picture"]["owners"][0][1], 1);
+        assert_eq!(
+            serialize_session(&session).expect("the session still serializes"),
+            before
+        );
+        assert!(!session.can_undo() && !session.can_redo());
+
+        let clear: EditingCommand = serde_json::from_str::<CommandInput>(r#"{ "kind": "clear" }"#)
+            .expect("clear parses")
+            .into();
+        let outcome = session.preview(&clear);
+        let output = super::preview_result(outcome, window.window().expect("the window holds"));
+        let value = serde_json::to_value(&output).expect("the applied clear preview serializes");
+        assert_eq!(value["kind"], "applied");
+        assert_eq!(value["affected"], "whole");
+
+        let invalid: EditingCommand = serde_json::from_str::<CommandInput>(
+            r#"{ "kind": "move", "id": 99, "by": { "dx": 1, "dy": 0 } }"#,
+        )
+        .expect("the invalid wire command parses")
+        .into();
+        let outcome = session.preview(&invalid);
+        let output = super::preview_result(outcome, window.window().expect("the window holds"));
+        let value = serde_json::to_value(&output).expect("the invalid preview serializes");
+        assert_eq!(
+            value,
+            json!({ "kind": "invalid", "reason": "shape 99 not found" })
+        );
+    }
+
+    /// 07 §4.1 — a batch nine levels deep parses at the wire and the editing layer
+    /// refuses it as `invalid`, while eight levels still apply.
+    #[test]
+    fn batch_depth_above_the_domain_limit_is_invalid_and_eight_levels_apply() {
+        fn nested(depth: usize) -> String {
+            let mut wire = String::from(r#"{ "kind": "clear" }"#);
+            for _ in 0..depth {
+                wire = format!(r#"{{ "kind": "batch", "commands": [{wire}] }}"#);
+            }
+            wire
+        }
+
+        let session = object_session(
+            r#"{ "next_id": 2, "shapes": [{ "kind": "box", "id": 1,
+                "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 },
+                "stroke": "light" }] }"#,
+        );
+
+        let eight: CommandInput = serde_json::from_str(&nested(8)).expect("depth 8 parses");
+        let (cleared, affected) = perform_command(&session, eight.into()).expect("depth 8 applies");
+        assert_eq!(affected, Some(Affected::Whole));
+        assert_eq!(cleared.diagram().shape_count(), 0);
+
+        let nine: CommandInput = serde_json::from_str(&nested(9)).expect("depth 9 parses");
+        let error = perform_command(&session, nine.into())
+            .map(|_| ())
+            .expect_err("depth 9 is invalid");
+        let reason = error.to_string();
+        assert!(
+            reason.contains("batch nesting exceeds 8 levels"),
+            "unexpected refusal: {reason}"
+        );
     }
 }
