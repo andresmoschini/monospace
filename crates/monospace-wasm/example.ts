@@ -898,6 +898,35 @@ if (batchSession.serialize() !== beforeInvalidBatch) {
 }
 assertNoop(batchSession.perform({ kind: "batch", commands: [] }), "empty batch");
 
+// A nested non-plain `import.diagram` is refused at the wire boundary before any step
+// in the batch runs, leaving the session and its history untouched.
+const beforeNestedImport = batchSession.serialize();
+const nestedImportUndo = batchSession.canUndo();
+const nestedImportRedo = batchSession.canRedo();
+const nestedNonPlainImport = {
+  kind: "batch",
+  commands: [{ kind: "clear" }, { kind: "import", diagram: new DescriptionBox() }],
+} as unknown as Command;
+let refusedNestedNonPlainImport = false;
+try {
+  batchSession.perform(nestedNonPlainImport);
+} catch (error) {
+  if (!(error instanceof Error) || !error.message.includes("`diagram`")) {
+    throw error;
+  }
+  refusedNestedNonPlainImport = true;
+}
+if (!refusedNestedNonPlainImport) {
+  throw new Error("a nested non-plain import diagram must throw a wire Error");
+}
+if (
+  batchSession.serialize() !== beforeNestedImport ||
+  batchSession.canUndo() !== nestedImportUndo ||
+  batchSession.canRedo() !== nestedImportRedo
+) {
+  throw new Error("a refused nested non-plain import must leave the session and history unchanged");
+}
+
 // A batch nine levels deep parses at the wire and is `invalid` in the domain; one
 // level past the wire limit throws an Error instead of exhausting the stack.
 function nestedClear(depth: number): Command {

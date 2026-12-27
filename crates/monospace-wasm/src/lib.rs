@@ -1348,7 +1348,7 @@ impl MonospaceSession {
     /// when a batch nests deeper than the wire limit, and leaves the session and its
     /// history exactly as they were.
     pub fn perform(&mut self, command: JsValue) -> Result<JsValue, JsValue> {
-        check_wire_command(&command)?;
+        check_wire_command_at(&command, 1)?;
         let command: CommandInput =
             serde_wasm_bindgen::from_value(command).map_err(|error| thrown(&error.to_string()))?;
         let (next, result) = perform_result(self.session.try_perform(command.into()));
@@ -1368,7 +1368,7 @@ impl MonospaceSession {
     /// Throws when the command or the window is malformed — carrying the message that
     /// names what is wrong — or when a batch nests deeper than the wire limit.
     pub fn preview(&self, command: JsValue, window: JsValue) -> Result<JsValue, JsValue> {
-        check_wire_command(&command)?;
+        check_wire_command_at(&command, 1)?;
         let command: CommandInput =
             serde_wasm_bindgen::from_value(command).map_err(|error| thrown(&error.to_string()))?;
         let window: WindowRect =
@@ -1588,43 +1588,36 @@ fn preview_result(outcome: PreviewOutcome, window: Window) -> PreviewResultOutpu
 /// deeper than its own limit as `invalid`.
 const WIRE_BATCH_DEPTH: usize = 64;
 
-/// Refuses the two wire shapes serde's field checks cannot: an `import` whose `diagram`
-/// is not a plain description object, and a `batch` nested deeper than the wire limit.
-fn check_wire_command(command: &JsValue) -> Result<(), JsValue> {
+/// Refuses the two wire shapes serde's field checks cannot, at any depth: an `import`
+/// whose `diagram` is not a plain description object, and a `batch` nested deeper than
+/// the wire limit. 64 levels of nesting are read and handed to the editing layer, one
+/// more is a wire error.
+fn check_wire_command_at(command: &JsValue, depth: usize) -> Result<(), JsValue> {
     if !command.is_object() || command.is_array() {
         return Ok(());
     }
-    if get_property(command, "kind")?.as_string().as_deref() == Some("import") {
-        let diagram = get_property(command, "diagram")?;
-        if !is_plain_object(&diagram)? {
-            return Err(thrown("`diagram` must be a plain description object"));
+    match get_property(command, "kind")?.as_string().as_deref() {
+        Some("import") => {
+            let diagram = get_property(command, "diagram")?;
+            if !is_plain_object(&diagram)? {
+                return Err(thrown("`diagram` must be a plain description object"));
+            }
         }
-    }
-    check_wire_batch_depth(command, 1)
-}
-
-/// Walks a nested `batch` command value down its `commands` arrays, throwing when a
-/// batch sits deeper than the wire limit: 64 levels of nesting are read and handed to
-/// the editing layer, one more is a wire error.
-fn check_wire_batch_depth(command: &JsValue, depth: usize) -> Result<(), JsValue> {
-    if !command.is_object() || command.is_array() {
-        return Ok(());
-    }
-    if get_property(command, "kind")?.as_string().as_deref() != Some("batch") {
-        return Ok(());
-    }
-    if depth > WIRE_BATCH_DEPTH {
-        return Err(thrown(
-            "`commands`: batch nesting exceeds the wire limit of 64 levels",
-        ));
-    }
-    let commands = get_property(command, "commands")?;
-    if !commands.is_array() {
-        return Ok(());
-    }
-    for index in 0..js_array_length(&commands)? {
-        let child = get_property(&commands, &index.to_string())?;
-        check_wire_batch_depth(&child, depth + 1)?;
+        Some("batch") => {
+            if depth > WIRE_BATCH_DEPTH {
+                return Err(thrown(
+                    "`commands`: batch nesting exceeds the wire limit of 64 levels",
+                ));
+            }
+            let commands = get_property(command, "commands")?;
+            if commands.is_array() {
+                for index in 0..js_array_length(&commands)? {
+                    let child = get_property(&commands, &index.to_string())?;
+                    check_wire_command_at(&child, depth + 1)?;
+                }
+            }
+        }
+        _ => {}
     }
     Ok(())
 }
