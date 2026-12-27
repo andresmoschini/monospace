@@ -4484,4 +4484,38 @@ fn command_error_display_formats_readable_messages_and_implements_error() {
         CommandError::BatchDepthExceeded.to_string(),
         "batch nesting exceeds 8 levels"
     );
+
+    let inner = CommandError::ShapeNotFound(id(7));
+    let batch = CommandError::BatchStepFailed {
+        index: 1,
+        error: Box::new(inner.clone()),
+    };
+    assert!(
+        std::error::Error::source(&batch)
+            .and_then(|source| source.downcast_ref::<CommandError>())
+            .is_some_and(|source| source == &inner)
+    );
+    for error in [
+        inner,
+        CommandError::IncompatibleShapeKind {
+            id: id(3),
+            expected: "connector",
+        },
+        CommandError::InvalidTarget(id(9)),
+        CommandError::EndpointAlreadyAbsolute {
+            id: id(3),
+            end: End::From,
+        },
+        CommandError::EndpointIsReference {
+            id: id(3),
+            end: End::To,
+        },
+        CommandError::UnresolvedReference {
+            id: id(3),
+            end: End::From,
+        },
+        CommandError::BatchDepthExceeded,
+    ] {
+        assert!(std::error::Error::source(&error).is_none());
+    }
 }
