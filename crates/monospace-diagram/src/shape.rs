@@ -202,6 +202,22 @@ impl Endpoint {
     }
 }
 
+/// One of a figure's four side centers resolved to an absolute cell, with the direction a
+/// connector hanging from it leaves in.
+///
+/// The four anchors of a figure are always reported in the canonical order `[Top, Right, Bottom,
+/// Left]`, and `leaving` is [`Anchor::leaving`] for `anchor`, so a caller never derives one from
+/// the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedAnchor {
+    /// Which side of the figure this anchor names.
+    pub anchor: Anchor,
+    /// The absolute cell at the centre of that side.
+    pub cell: Pos,
+    /// The direction a connector hanging from this side leaves in.
+    pub leaving: Direction,
+}
+
 /// A figure a diagram can hold: one of a closed set of kinds, each carrying every position and
 /// parameter the core shape it constructs takes.
 ///
@@ -255,10 +271,10 @@ impl Shape {
     /// one resolves to nothing, which is what keeps a chain of references one link long and makes
     /// a cycle impossible to build.
     ///
-    /// It is crate-private because the anchors exist to be resolved _through_, and
-    /// [`Endpoint::resolve`] is how. Drawing is the only consumer so far, and a caller holding a
-    /// position and the diagram can already reach the number.
-    pub(crate) fn anchor(&self, anchor: Anchor) -> Option<Pos> {
+    /// It is the same query [`Endpoint::resolve`] resolves through, so a caller asking where a
+    /// side stands gets the cell the drawing hangs from rather than a second derivation of it.
+    #[must_use]
+    pub fn anchor(&self, anchor: Anchor) -> Option<Pos> {
         match self {
             Self::Box { at, size, .. } => Some(side_centre(*at, *size, anchor)),
             Self::Line {
@@ -269,6 +285,33 @@ impl Shape {
             } => Some(side_centre(*at, flat_size(*len, *orientation), anchor)),
             Self::Connector { .. } => None,
         }
+    }
+
+    /// The four side centers of this figure in `[Top, Right, Bottom, Left]` order, each paired with
+    /// the direction a connector hanging from it leaves in, or `None` when the figure answers no
+    /// anchor at all.
+    ///
+    /// A `Box` and a `Line` answer all four, through [`Shape::anchor`]; a `Connector` answers none
+    /// and returns `None`, so this method and [`Shape::anchor`] cannot disagree about which kinds
+    /// offer anchors.
+    #[must_use]
+    pub fn anchors(&self) -> Option<[ResolvedAnchor; 4]> {
+        Some([
+            self.resolved_anchor(Anchor::Top)?,
+            self.resolved_anchor(Anchor::Right)?,
+            self.resolved_anchor(Anchor::Bottom)?,
+            self.resolved_anchor(Anchor::Left)?,
+        ])
+    }
+
+    /// One side center paired with its leaving direction, or `None` when the figure answers no
+    /// anchor.
+    fn resolved_anchor(&self, anchor: Anchor) -> Option<ResolvedAnchor> {
+        Some(ResolvedAnchor {
+            anchor,
+            cell: self.anchor(anchor)?,
+            leaving: anchor.leaving(),
+        })
     }
 
     /// Converts this shape into the `monospace_core` shape it describes and draws it into
@@ -978,7 +1021,7 @@ fn clamp_dimension(current: u16, delta: i16, floor: u16) -> u16 {
 mod tests {
     use std::num::NonZeroU16;
 
-    use super::{Delta, End, Endpoint, EndpointAt, Shape};
+    use super::{Delta, End, Endpoint, EndpointAt, ResolvedAnchor, Shape};
     use crate::{Anchor, Diagram, Reference, ShapeId};
     use monospace_core::{
         Buffer, CellReader, Direction, FigureLayer, Glyph, GlyphCatalog, Orientation, Pos, Size,
@@ -3226,5 +3269,98 @@ mod tests {
         };
         assert_eq!(box_shape.with_renamed_references(&mapping), box_shape);
         assert_eq!(line_shape.with_renamed_references(&mapping), line_shape);
+    }
+
+    /// A box answers its four anchors in the canonical `[Top, Right, Bottom, Left]` order, each
+    /// paired with the leaving direction of its own side.
+    ///
+    /// The cells are the side centers `position.rs` already pins, and the direction is
+    /// `Anchor::leaving()`, so this holds the ordering and the pairing rather than a second
+    /// derivation of either.
+    #[test]
+    fn a_box_answers_its_four_anchors_in_canonical_order() {
+        let the_box = Shape::Box {
+            at: Pos { x: 0, y: 0 },
+            size: Size {
+                width: 4,
+                height: 3,
+            },
+            stroke: light(),
+            fill: None,
+            text: None,
+        };
+
+        assert_eq!(
+            the_box.anchors(),
+            Some([
+                ResolvedAnchor {
+                    anchor: Anchor::Top,
+                    cell: Pos { x: 1, y: 0 },
+                    leaving: Direction::Up,
+                },
+                ResolvedAnchor {
+                    anchor: Anchor::Right,
+                    cell: Pos { x: 3, y: 1 },
+                    leaving: Direction::Right,
+                },
+                ResolvedAnchor {
+                    anchor: Anchor::Bottom,
+                    cell: Pos { x: 1, y: 2 },
+                    leaving: Direction::Down,
+                },
+                ResolvedAnchor {
+                    anchor: Anchor::Left,
+                    cell: Pos { x: 0, y: 1 },
+                    leaving: Direction::Left,
+                },
+            ])
+        );
+    }
+
+    /// A line answers the same four anchors in both orientations, and a connector answers none.
+    ///
+    /// Both orientations because a horizontal line puts its top and bottom centers on one cell
+    /// while a vertical one puts its left and right centers there, and the canonical order is a
+    /// list position rather than a coordinate sort.
+    #[test]
+    fn a_line_answers_its_four_anchors_and_a_connector_answers_none() {
+        let horizontal = Shape::Line {
+            at: Pos { x: 0, y: 0 },
+            len: 5,
+            orientation: Orientation::Horizontal,
+            stroke: light(),
+        };
+        let vertical = Shape::Line {
+            at: Pos { x: 0, y: 0 },
+            len: 5,
+            orientation: Orientation::Vertical,
+            stroke: light(),
+        };
+        let cells = |shape: &Shape| {
+            shape
+                .anchors()
+                .expect("a line answers all four anchors")
+                .map(|resolved| (resolved.anchor, resolved.cell, resolved.leaving))
+        };
+
+        assert_eq!(
+            cells(&horizontal),
+            [
+                (Anchor::Top, Pos { x: 2, y: 0 }, Direction::Up),
+                (Anchor::Right, Pos { x: 4, y: 0 }, Direction::Right),
+                (Anchor::Bottom, Pos { x: 2, y: 0 }, Direction::Down),
+                (Anchor::Left, Pos { x: 0, y: 0 }, Direction::Left),
+            ]
+        );
+        assert_eq!(
+            cells(&vertical),
+            [
+                (Anchor::Top, Pos { x: 0, y: 0 }, Direction::Up),
+                (Anchor::Right, Pos { x: 0, y: 2 }, Direction::Right),
+                (Anchor::Bottom, Pos { x: 0, y: 4 }, Direction::Down),
+                (Anchor::Left, Pos { x: 0, y: 2 }, Direction::Left),
+            ]
+        );
+        assert_eq!(connector(Terminal::Arm, Terminal::Arm).anchors(), None);
     }
 }
