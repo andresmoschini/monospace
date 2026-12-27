@@ -65,24 +65,6 @@ impl EndpointAt {
         }
     }
 
-    /// Where this endpoint stands now in `diagram` given its `terminal`, or `None` when it does not resolve.
-    #[must_use]
-    pub(crate) fn resolve(self, diagram: &Diagram, terminal: &Terminal) -> Option<Pos> {
-        match self {
-            Self::Absolute { at, .. } => Some(at),
-            Self::Reference(reference) => {
-                let shape = diagram.get(reference.id)?;
-                let point = shape.anchor(reference.anchor)?;
-                Some(
-                    reference
-                        .offset
-                        .grow(reference.anchor.outward(self.effective_out(terminal)))
-                        .apply(point),
-                )
-            }
-        }
-    }
-
     /// The effective outward cell count for this endpoint position given its terminal.
     ///
     /// Non-arm terminals (`Symbol`, `Glyph`) attached to a reference stand one cell outward by default
@@ -184,7 +166,40 @@ impl Endpoint {
     /// or `None` when it does not resolve.
     #[must_use]
     pub fn resolve(&self, diagram: &Diagram) -> Option<Pos> {
-        self.at.resolve(diagram, &self.terminal)
+        self.resolve_geometry(diagram)
+            .map(|resolved| resolved.terminal_cell)
+    }
+
+    /// This endpoint resolved to absolute cells against `diagram`, or `None` when it does not
+    /// resolve.
+    ///
+    /// The `terminal_cell` is where the terminal stands, including the reference's `offset` and
+    /// `effective_out` (see [`Endpoint::effective_out`]), while `anchor_cell` is the base cell of
+    /// the anchor on the target figure, without either gap. An `Absolute` endpoint stands on its
+    /// own point and has no anchor cell. A reference to a missing figure or to a connector does
+    /// not resolve and answers `None`, the same answer [`Endpoint::resolve`] gives.
+    #[must_use]
+    pub fn resolve_geometry(&self, diagram: &Diagram) -> Option<ResolvedEndpoint> {
+        match self.at {
+            EndpointAt::Absolute { at, leaving } => Some(ResolvedEndpoint {
+                terminal_cell: at,
+                anchor_cell: None,
+                leaving,
+            }),
+            EndpointAt::Reference(reference) => {
+                let anchor_cell = diagram.get(reference.id)?.anchor(reference.anchor)?;
+                let terminal_cell = reference
+                    .offset
+                    .grow(reference.anchor.outward(self.effective_out()))
+                    .apply(anchor_cell);
+
+                Some(ResolvedEndpoint {
+                    terminal_cell,
+                    anchor_cell: Some(anchor_cell),
+                    leaving: reference.anchor.leaving(),
+                })
+            }
+        }
     }
 
     /// An endpoint's position, frozen against a removal of the shape `id` names, or `None` when there
@@ -200,6 +215,88 @@ impl Endpoint {
             _ => None,
         }
     }
+}
+
+/// The four cardinal anchors of a figure occupying `at` with box extent `size`, in canonical
+/// `[Top, Right, Bottom, Left]` order, each paired with the leaving direction of its own side.
+pub(crate) fn cardinal_anchors(at: Pos, size: Size) -> [ResolvedAnchor; 4] {
+    [Anchor::Top, Anchor::Right, Anchor::Bottom, Anchor::Left].map(|anchor| ResolvedAnchor {
+        anchor,
+        cell: side_centre(at, size, anchor),
+        leaving: anchor.leaving(),
+    })
+}
+
+/// One of a figure's four side centers resolved to an absolute cell, with the direction a
+/// connector hanging from it leaves in.
+///
+/// The four anchors of a figure are always reported in the canonical order `[Top, Right, Bottom,
+/// Left]`, and `leaving` is [`Anchor::leaving`] for `anchor`, so a caller never derives one from
+/// the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedAnchor {
+    /// Which side of the figure this anchor names.
+    pub anchor: Anchor,
+    /// The absolute cell at the centre of that side.
+    pub cell: Pos,
+    /// The direction a connector hanging from this side leaves in.
+    pub leaving: Direction,
+}
+
+/// A connector endpoint resolved to absolute cells against a diagram.
+///
+/// `terminal_cell` is where the terminal stands — the base anchor cell plus the reference's
+/// `offset` and `effective_out` — while `anchor_cell` is the base anchor cell on the target figure
+/// without either gap, and is `None` for an absolute endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedEndpoint {
+    /// The cell where the terminal stands, including `offset` and `effective_out`.
+    pub terminal_cell: Pos,
+    /// The base anchor cell on the target figure, or `None` for an `Absolute` endpoint.
+    pub anchor_cell: Option<Pos>,
+    /// The direction the connector leaves this endpoint in.
+    pub leaving: Direction,
+}
+
+/// The resolved geometry of one figure in a diagram.
+///
+/// Produced by [`Diagram::geometry`](crate::Diagram::geometry) in drawing order (back to front,
+/// the same order as [`Diagram::shapes`](crate::Diagram::shapes)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeGeometry {
+    /// A box, with its position, size and four resolved side centers.
+    Box {
+        /// The figure's identity in the diagram.
+        id: ShapeId,
+        /// The box's top-left corner.
+        at: Pos,
+        /// The box's width and height, in cells.
+        size: Size,
+        /// The four side centers, in `[Top, Right, Bottom, Left]` order.
+        anchors: [ResolvedAnchor; 4],
+    },
+    /// A line, with its position, flat-box size and four resolved side centers.
+    Line {
+        /// The figure's identity in the diagram.
+        id: ShapeId,
+        /// The position of the line's first cell.
+        at: Pos,
+        /// The line's extent as a box: exactly `flat_size(len, orientation)`.
+        size: Size,
+        /// Whether the line runs along a row or a column.
+        orientation: Orientation,
+        /// The four side centers, in `[Top, Right, Bottom, Left]` order.
+        anchors: [ResolvedAnchor; 4],
+    },
+    /// A connector, with each endpoint resolved or `None` when its reference does not resolve.
+    Connector {
+        /// The figure's identity in the diagram.
+        id: ShapeId,
+        /// The starting endpoint, or `None` when its reference does not resolve.
+        from: Option<ResolvedEndpoint>,
+        /// The ending endpoint, or `None` when its reference does not resolve.
+        to: Option<ResolvedEndpoint>,
+    },
 }
 
 /// A figure a diagram can hold: one of a closed set of kinds, each carrying every position and
@@ -255,20 +352,40 @@ impl Shape {
     /// one resolves to nothing, which is what keeps a chain of references one link long and makes
     /// a cycle impossible to build.
     ///
-    /// It is crate-private because the anchors exist to be resolved _through_, and
-    /// [`Endpoint::resolve`] is how. Drawing is the only consumer so far, and a caller holding a
-    /// position and the diagram can already reach the number.
-    pub(crate) fn anchor(&self, anchor: Anchor) -> Option<Pos> {
+    /// It is the same query [`Endpoint::resolve`] resolves through, so a caller asking where a
+    /// side stands gets the cell the drawing hangs from rather than a second derivation of it.
+    #[must_use]
+    pub fn anchor(&self, anchor: Anchor) -> Option<Pos> {
+        let (at, size) = self.anchor_bounds()?;
+        Some(side_centre(at, size, anchor))
+    }
+
+    /// The figure's position and the box extent its anchors are measured on: a box's own `size`, a
+    /// line's [`flat_size`] of its length and orientation, and `None` for a connector.
+    fn anchor_bounds(&self) -> Option<(Pos, Size)> {
         match self {
-            Self::Box { at, size, .. } => Some(side_centre(*at, *size, anchor)),
+            Self::Box { at, size, .. } => Some((*at, *size)),
             Self::Line {
                 at,
                 len,
                 orientation,
                 ..
-            } => Some(side_centre(*at, flat_size(*len, *orientation), anchor)),
+            } => Some((*at, flat_size(*len, *orientation))),
             Self::Connector { .. } => None,
         }
+    }
+
+    /// The four side centers of this figure in `[Top, Right, Bottom, Left]` order, each paired with
+    /// the direction a connector hanging from it leaves in, or `None` when the figure answers no
+    /// anchor at all.
+    ///
+    /// A `Box` and a `Line` answer all four from the same extent [`Shape::anchor`] measures, and a
+    /// `Connector` answers none, so this method and [`Shape::anchor`] cannot disagree about which
+    /// kinds offer anchors.
+    #[must_use]
+    pub fn anchors(&self) -> Option<[ResolvedAnchor; 4]> {
+        let (at, size) = self.anchor_bounds()?;
+        Some(cardinal_anchors(at, size))
     }
 
     /// Converts this shape into the `monospace_core` shape it describes and draws it into
@@ -978,7 +1095,7 @@ fn clamp_dimension(current: u16, delta: i16, floor: u16) -> u16 {
 mod tests {
     use std::num::NonZeroU16;
 
-    use super::{Delta, End, Endpoint, EndpointAt, Shape};
+    use super::{Delta, End, Endpoint, EndpointAt, ResolvedAnchor, ResolvedEndpoint, Shape};
     use crate::{Anchor, Diagram, Reference, ShapeId};
     use monospace_core::{
         Buffer, CellReader, Direction, FigureLayer, Glyph, GlyphCatalog, Orientation, Pos, Size,
@@ -3226,5 +3343,291 @@ mod tests {
         };
         assert_eq!(box_shape.with_renamed_references(&mapping), box_shape);
         assert_eq!(line_shape.with_renamed_references(&mapping), line_shape);
+    }
+
+    /// A box answers its four anchors in the canonical `[Top, Right, Bottom, Left]` order, each
+    /// paired with the leaving direction of its own side.
+    ///
+    /// The cells are the side centers `position.rs` already pins, and the direction is
+    /// `Anchor::leaving()`, so this holds the ordering and the pairing rather than a second
+    /// derivation of either.
+    #[test]
+    fn a_box_answers_its_four_anchors_in_canonical_order() {
+        let the_box = Shape::Box {
+            at: Pos { x: 0, y: 0 },
+            size: Size {
+                width: 4,
+                height: 3,
+            },
+            stroke: light(),
+            fill: None,
+            text: None,
+        };
+
+        assert_eq!(
+            the_box.anchors(),
+            Some([
+                ResolvedAnchor {
+                    anchor: Anchor::Top,
+                    cell: Pos { x: 1, y: 0 },
+                    leaving: Direction::Up,
+                },
+                ResolvedAnchor {
+                    anchor: Anchor::Right,
+                    cell: Pos { x: 3, y: 1 },
+                    leaving: Direction::Right,
+                },
+                ResolvedAnchor {
+                    anchor: Anchor::Bottom,
+                    cell: Pos { x: 1, y: 2 },
+                    leaving: Direction::Down,
+                },
+                ResolvedAnchor {
+                    anchor: Anchor::Left,
+                    cell: Pos { x: 0, y: 1 },
+                    leaving: Direction::Left,
+                },
+            ])
+        );
+    }
+
+    /// A line answers the same four anchors in both orientations, and a connector answers none.
+    ///
+    /// Both orientations because a horizontal line puts its top and bottom centers on one cell
+    /// while a vertical one puts its left and right centers there, and the canonical order is a
+    /// list position rather than a coordinate sort.
+    #[test]
+    fn a_line_answers_its_four_anchors_and_a_connector_answers_none() {
+        let horizontal = Shape::Line {
+            at: Pos { x: 0, y: 0 },
+            len: 5,
+            orientation: Orientation::Horizontal,
+            stroke: light(),
+        };
+        let vertical = Shape::Line {
+            at: Pos { x: 0, y: 0 },
+            len: 5,
+            orientation: Orientation::Vertical,
+            stroke: light(),
+        };
+        let cells = |shape: &Shape| {
+            shape
+                .anchors()
+                .expect("a line answers all four anchors")
+                .map(|resolved| (resolved.anchor, resolved.cell, resolved.leaving))
+        };
+
+        assert_eq!(
+            cells(&horizontal),
+            [
+                (Anchor::Top, Pos { x: 2, y: 0 }, Direction::Up),
+                (Anchor::Right, Pos { x: 4, y: 0 }, Direction::Right),
+                (Anchor::Bottom, Pos { x: 2, y: 0 }, Direction::Down),
+                (Anchor::Left, Pos { x: 0, y: 0 }, Direction::Left),
+            ]
+        );
+        assert_eq!(
+            cells(&vertical),
+            [
+                (Anchor::Top, Pos { x: 0, y: 0 }, Direction::Up),
+                (Anchor::Right, Pos { x: 0, y: 2 }, Direction::Right),
+                (Anchor::Bottom, Pos { x: 0, y: 4 }, Direction::Down),
+                (Anchor::Left, Pos { x: 0, y: 2 }, Direction::Left),
+            ]
+        );
+        assert_eq!(connector(Terminal::Arm, Terminal::Arm).anchors(), None);
+    }
+
+    /// Degenerate boxes and zero-length lines answer all four anchors without panicking, collapsing
+    /// every side onto the figure's origin.
+    #[test]
+    fn degenerate_boxes_and_zero_length_lines_answer_their_anchors() {
+        let expected = [
+            (Anchor::Top, Pos { x: 2, y: 3 }, Direction::Up),
+            (Anchor::Right, Pos { x: 2, y: 3 }, Direction::Right),
+            (Anchor::Bottom, Pos { x: 2, y: 3 }, Direction::Down),
+            (Anchor::Left, Pos { x: 2, y: 3 }, Direction::Left),
+        ];
+        let cells = |shape: &Shape| {
+            shape
+                .anchors()
+                .expect("a box or a line answers all four anchors")
+                .map(|resolved| (resolved.anchor, resolved.cell, resolved.leaving))
+        };
+
+        for size in [
+            Size {
+                width: 0,
+                height: 0,
+            },
+            Size {
+                width: 1,
+                height: 1,
+            },
+        ] {
+            let shape = Shape::Box {
+                at: Pos { x: 2, y: 3 },
+                size,
+                stroke: light(),
+                fill: None,
+                text: None,
+            };
+            assert_eq!(cells(&shape), expected, "{size:?} box");
+        }
+
+        for orientation in [Orientation::Horizontal, Orientation::Vertical] {
+            let shape = Shape::Line {
+                at: Pos { x: 2, y: 3 },
+                len: 0,
+                orientation,
+                stroke: light(),
+            };
+            assert_eq!(cells(&shape), expected, "zero-length {orientation:?} line");
+        }
+    }
+
+    /// Anchors near `i16::MAX` saturate instead of wrapping into negative coordinates.
+    #[test]
+    fn anchors_near_i16_max_saturate() {
+        let shape = Shape::Box {
+            at: Pos {
+                x: i16::MAX - 1,
+                y: i16::MAX - 1,
+            },
+            size: Size {
+                width: 4,
+                height: 3,
+            },
+            stroke: light(),
+            fill: None,
+            text: None,
+        };
+        let cells = shape
+            .anchors()
+            .expect("a box answers all four anchors")
+            .map(|resolved| resolved.cell);
+
+        assert_eq!(
+            cells,
+            [
+                Pos {
+                    x: i16::MAX,
+                    y: i16::MAX - 1,
+                },
+                Pos {
+                    x: i16::MAX,
+                    y: i16::MAX,
+                },
+                Pos {
+                    x: i16::MAX,
+                    y: i16::MAX,
+                },
+                Pos {
+                    x: i16::MAX - 1,
+                    y: i16::MAX,
+                },
+            ]
+        );
+    }
+
+    /// An absolute endpoint resolves to its own point, with no anchor cell, and keeps its leaving
+    /// direction — it asks the diagram nothing.
+    #[test]
+    fn an_absolute_endpoint_resolves_to_its_point_with_no_anchor_cell() {
+        let endpoint = Endpoint::absolute(Pos { x: 2, y: 7 }, Direction::Left, Terminal::Arm);
+
+        assert_eq!(
+            endpoint.resolve_geometry(&Diagram::new()),
+            Some(ResolvedEndpoint {
+                terminal_cell: Pos { x: 2, y: 7 },
+                anchor_cell: None,
+                leaving: Direction::Left,
+            })
+        );
+    }
+
+    /// A reference endpoint reports the base anchor cell apart from the terminal cell, and the
+    /// terminal cell includes the offset and the effective outward count: `+0` for `Arm` and `+1`
+    /// for `Symbol` and `Glyph`.
+    ///
+    /// The `anchor_cell` stays the bare side center in every case, which is the difference a
+    /// caller reads to decide whether to highlight the anchor separately.
+    #[test]
+    fn a_reference_endpoint_resolves_with_anchor_and_terminal_cells() {
+        let (diagram, id) = Diagram::new().add(Shape::Box {
+            at: Pos { x: 0, y: 0 },
+            size: Size {
+                width: 4,
+                height: 3,
+            },
+            stroke: light(),
+            fill: None,
+            text: None,
+        });
+        let right = |terminal| {
+            Endpoint::reference(Reference::new(id, Anchor::Right, Delta::ZERO, 0), terminal)
+        };
+        let side = Pos { x: 3, y: 1 };
+
+        assert_eq!(
+            right(Terminal::Arm).resolve_geometry(&diagram),
+            Some(ResolvedEndpoint {
+                terminal_cell: side,
+                anchor_cell: Some(side),
+                leaving: Direction::Right,
+            })
+        );
+        assert_eq!(
+            right(Terminal::Symbol {
+                style: monospace_core::SymbolStyleName::from("solid"),
+            })
+            .resolve_geometry(&diagram),
+            Some(ResolvedEndpoint {
+                terminal_cell: Pos { x: 4, y: 1 },
+                anchor_cell: Some(side),
+                leaving: Direction::Right,
+            })
+        );
+        assert_eq!(
+            right(Terminal::Glyph {
+                glyph: Glyph::new("▲").expect("one glyph"),
+            })
+            .resolve_geometry(&diagram),
+            Some(ResolvedEndpoint {
+                terminal_cell: Pos { x: 4, y: 1 },
+                anchor_cell: Some(side),
+                leaving: Direction::Right,
+            })
+        );
+
+        let from_the_bottom = Endpoint::reference(
+            Reference::new(id, Anchor::Bottom, Delta { dx: 1, dy: 2 }, 3),
+            Terminal::Arm,
+        );
+        assert_eq!(
+            from_the_bottom.resolve_geometry(&diagram),
+            Some(ResolvedEndpoint {
+                terminal_cell: Pos { x: 2, y: 7 },
+                anchor_cell: Some(Pos { x: 1, y: 2 }),
+                leaving: Direction::Down,
+            })
+        );
+    }
+
+    /// A reference to a missing identity or to a connector resolves to `None`, the same answer
+    /// `Endpoint::resolve` gives: nothing hangs from a figure that answers no anchor.
+    #[test]
+    fn an_unresolvable_reference_endpoint_answers_no_geometry() {
+        let (diagram, box_id) = Diagram::new().add(box_at(0));
+        let (diagram, connector_id) = diagram.add(hanging_from(box_id));
+        let missing = ShapeId::new(NonZeroU16::new(99).expect("no test names zero"));
+
+        for target in [missing, connector_id] {
+            let endpoint = Endpoint::reference(
+                Reference::new(target, Anchor::Right, Delta::ZERO, 0),
+                Terminal::Arm,
+            );
+            assert_eq!(endpoint.resolve_geometry(&diagram), None, "{target:?}");
+        }
     }
 }

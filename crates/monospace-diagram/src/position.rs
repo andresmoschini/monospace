@@ -250,7 +250,7 @@ mod tests {
     /// The four-by-three box at the origin that the two offset tests below resolve against.
     ///
     /// Built here rather than spelled out in each test, and asked through `Shape::anchor` — the
-    /// crate-private query the drawing itself goes through — so a test could not disagree with the
+    /// public query the drawing itself goes through — so a test could not disagree with the
     /// picture by construction. Each test adds it to a diagram of its own and keeps the identity
     /// `add` issued, because an identity is the diagram's to hand out and not the test's to write
     /// down (D3).
