@@ -2621,7 +2621,7 @@ fn affected_by_undo_and_redo_name_the_figure_each_step_touched() {
 
 /// Every command that names the figure it touches, beside the identity it names.
 ///
-/// **A table rather than fourteen cases**, so "every command that names one" is a list a reader can
+/// **A table rather than fifteen cases**, so "every command that names one" is a list a reader can
 /// check against the enum rather than an argument made by repetition.
 fn commands_that_name_their_figure() -> [(Command, ShapeId); 15] {
     let text = Text::new("hi").expect("\"hi\" holds no control character");
