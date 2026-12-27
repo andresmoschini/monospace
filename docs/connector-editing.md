@@ -336,8 +336,9 @@ All endpoint mutations map to explicit, pure commands in `monospace_editing` (e.
 - Nudging `offset` beyond the clamped dimensions of a shape's face produces no displacement.
 - Inverting identical terminals produces an unchanged shape.
 
-In all such boundary cases, `Command::apply_to` returns `None`, the diagram remains untouched, and
-no spurious history step is added to the undo stack.
+In all such boundary cases, `Session::try_perform` returns `PerformOutcome::Noop` (and
+`Session::preview` returns `PreviewOutcome::Noop`), the diagram remains untouched, and no spurious
+history step is added to the undo stack.
 
 ---
 

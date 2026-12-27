@@ -21,7 +21,9 @@ use monospace_core::{
 use monospace_diagram::{
     Anchor, Delta, Diagram, End, Endpoint, EndpointAt, Reference, Shape, ShapeId,
 };
-use monospace_editing::{Affected, Command, Session};
+use monospace_editing::{
+    Affected, Command, CommandError, MAX_BATCH_DEPTH, PerformOutcome, PreviewOutcome, Session,
+};
 
 /// The specification's window: `window(8, 3)`, wide enough for a four-cell box at the origin and
 /// for the same box four cells to the right, which is the largest displacement the worked example
@@ -2908,6 +2910,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Remove { .. } => "Remove",
         Command::Clear => "Clear",
         Command::Import { .. } => "Import",
+        Command::Batch { .. } => "Batch",
     }
 }
 
@@ -3488,4 +3491,1031 @@ fn import_at_u16_max_issues_ceiling_and_mid_import_panic_preserves_session() {
     assert!(!session.can_undo());
     assert!(!session.can_redo());
     assert_eq!(import_snapshot(session.diagram()), before);
+}
+
+/// A chain of `count` nested `Batch` commands around `inner`, so the outermost batch runs at depth
+/// 1 and the innermost at `count`.
+fn nested_batches(count: usize, inner: Command) -> Command {
+    (0..count).fold(inner, |command, _| Command::Batch {
+        commands: vec![command],
+    })
+}
+
+/// Holds that `command` evaluates to `Noop` both when performed and when previewed.
+fn assert_noop(session: &Session, command: Command, label: &str) {
+    assert!(
+        matches!(session.preview(&command), PreviewOutcome::Noop),
+        "{label}: expected preview Noop"
+    );
+    assert!(
+        matches!(session.try_perform(command), PerformOutcome::Noop),
+        "{label}: expected try_perform Noop"
+    );
+}
+
+/// A connector whose `from` is a reference to an identity the diagram does not hold.
+fn broken_reference_session() -> Session {
+    let diagram = Diagram::new()
+        .add(Shape::Connector {
+            from: Endpoint::reference(
+                Reference::new(id(99), Anchor::Right, Delta::ZERO, 0),
+                Terminal::Arm,
+            ),
+            to: Endpoint::absolute(Pos { x: 8, y: 4 }, Direction::Left, Terminal::Arm),
+            stroke: Stroke::from("light"),
+        })
+        .0;
+    Session::new(diagram)
+}
+
+#[test]
+fn try_perform_records_step_only_on_applied_and_preserves_redo_on_noop_and_invalid() {
+    let session = Session::new(the_fixture());
+    let initial_pic = picture_in(session.diagram(), FIXTURE);
+    let moved = session.perform(Command::Move {
+        id: id(1),
+        by: Delta { dx: 1, dy: 0 },
+    });
+    let behind = moved.undo();
+    assert!(behind.can_redo(), "the setup leaves a redo branch ahead");
+
+    let noop = behind.try_perform(Command::Move {
+        id: id(1),
+        by: Delta::ZERO,
+    });
+    assert!(matches!(noop, PerformOutcome::Noop));
+    assert!(
+        !behind
+            .try_perform(Command::Move {
+                id: id(1),
+                by: Delta::ZERO
+            })
+            .is_applied()
+    );
+    assert!(behind.can_redo(), "a noop preserves the redo branch");
+    assert!(!behind.can_undo());
+
+    let invalid = behind.try_perform(Command::Move {
+        id: id(99),
+        by: Delta { dx: 1, dy: 0 },
+    });
+    assert!(matches!(
+        invalid,
+        PerformOutcome::Invalid(CommandError::ShapeNotFound(missing)) if missing == id(99)
+    ));
+    assert!(
+        behind.can_redo(),
+        "an invalid command preserves the redo branch"
+    );
+    assert!(!behind.can_undo());
+    assert_eq!(picture_in(behind.diagram(), FIXTURE), initial_pic);
+
+    let applied = behind.try_perform(Command::Move {
+        id: id(1),
+        by: Delta { dx: 1, dy: 0 },
+    });
+    let PerformOutcome::Applied {
+        session: after,
+        affected,
+    } = applied
+    else {
+        panic!("a move that changes the diagram must be Applied");
+    };
+    assert_eq!(affected, Affected::One(id(1)));
+    assert_eq!(after.affected_by_undo(), Some(Affected::One(id(1))));
+    assert!(after.can_undo());
+    assert!(
+        !after.can_redo(),
+        "an applied command truncates the redo branch"
+    );
+    assert_eq!(
+        picture_in(after.undo().diagram(), FIXTURE),
+        initial_pic,
+        "one undo returns to the state the command found"
+    );
+}
+
+/// Small helper so the test above reads without an extra `matches!`.
+trait PerformOutcomeExt {
+    fn is_applied(&self) -> bool;
+}
+
+impl PerformOutcomeExt for PerformOutcome {
+    fn is_applied(&self) -> bool {
+        matches!(self, PerformOutcome::Applied { .. })
+    }
+}
+
+#[test]
+fn perform_delegates_to_try_perform_ignoring_noop_and_invalid() {
+    let session = Session::new(the_fixture());
+    let initial_pic = picture_in(session.diagram(), FIXTURE);
+
+    let noop = session.perform(Command::Move {
+        id: id(1),
+        by: Delta::ZERO,
+    });
+    assert_eq!(picture_in(noop.diagram(), FIXTURE), initial_pic);
+    assert!(!noop.can_undo(), "a noop records no step through perform");
+
+    let invalid = session.perform(Command::Move {
+        id: id(99),
+        by: Delta { dx: 1, dy: 0 },
+    });
+    assert_eq!(picture_in(invalid.diagram(), FIXTURE), initial_pic);
+    assert!(
+        !invalid.can_undo(),
+        "an invalid command records no step through perform"
+    );
+
+    let command = Command::Move {
+        id: id(1),
+        by: Delta { dx: 1, dy: 0 },
+    };
+    let via_perform = session.perform(command.clone());
+    let PerformOutcome::Applied {
+        session: via_try, ..
+    } = session.try_perform(command)
+    else {
+        panic!("the applied move must be Applied");
+    };
+    assert_eq!(
+        picture_in(via_perform.diagram(), FIXTURE),
+        picture_in(via_try.diagram(), FIXTURE),
+        "perform returns what try_perform records"
+    );
+    assert!(via_perform.can_undo());
+}
+
+#[test]
+fn preview_returns_outcome_without_mutating_session_or_history() {
+    let session = Session::new(the_fixture());
+    let initial_pic = picture_in(session.diagram(), FIXTURE);
+
+    let invalid = session.preview(&Command::Move {
+        id: id(99),
+        by: Delta { dx: 1, dy: 0 },
+    });
+    assert!(matches!(
+        invalid,
+        PreviewOutcome::Invalid(CommandError::ShapeNotFound(missing)) if missing == id(99)
+    ));
+
+    let noop = session.preview(&Command::Move {
+        id: id(1),
+        by: Delta::ZERO,
+    });
+    assert!(matches!(noop, PreviewOutcome::Noop));
+
+    let command = Command::Move {
+        id: id(1),
+        by: Delta { dx: 2, dy: 0 },
+    };
+    let PreviewOutcome::Applied { diagram, affected } = session.preview(&command) else {
+        panic!("a move that changes the diagram must preview as Applied");
+    };
+    assert_eq!(affected, Affected::One(id(1)));
+    assert_ne!(picture_in(&diagram, FIXTURE), initial_pic);
+    assert_eq!(
+        picture_in(session.diagram(), FIXTURE),
+        initial_pic,
+        "preview does not mutate the session's diagram"
+    );
+    assert!(!session.can_undo());
+    assert!(!session.can_redo());
+
+    // With a redo branch ahead, a preview leaves it intact as well.
+    let moved = session.perform(command.clone());
+    let behind = moved.undo();
+    assert!(behind.can_redo());
+    let _ = behind.preview(&Command::Clear);
+    assert!(
+        behind.can_redo(),
+        "a preview discards no pending redo steps"
+    );
+    assert_eq!(picture_in(behind.diagram(), FIXTURE), initial_pic);
+
+    // The previewed diagram is exactly what performing the command leaves.
+    assert_eq!(
+        picture_in(moved.diagram(), FIXTURE),
+        picture_in(&diagram, FIXTURE)
+    );
+}
+
+#[test]
+fn try_perform_classifies_missing_id_and_incompatible_shape_kinds_as_invalid() {
+    let session = Session::new(the_fixture());
+    let invalid = |command: Command| match session.try_perform(command) {
+        PerformOutcome::Invalid(error) => error,
+        other => panic!("expected Invalid, got applied={}", other.is_applied()),
+    };
+
+    assert_eq!(
+        invalid(Command::Move {
+            id: id(99),
+            by: Delta { dx: 1, dy: 0 },
+        }),
+        CommandError::ShapeNotFound(id(99))
+    );
+    assert_eq!(
+        invalid(Command::Resize {
+            id: id(3),
+            by: Delta { dx: 1, dy: 0 },
+        }),
+        CommandError::IncompatibleShapeKind {
+            id: id(3),
+            expected: "box or line"
+        }
+    );
+    assert_eq!(
+        invalid(Command::RotateLine { id: id(1) }),
+        CommandError::IncompatibleShapeKind {
+            id: id(1),
+            expected: "line"
+        }
+    );
+    assert_eq!(
+        invalid(Command::SetText {
+            id: id(3),
+            text: None,
+        }),
+        CommandError::IncompatibleShapeKind {
+            id: id(3),
+            expected: "box"
+        }
+    );
+    assert_eq!(
+        invalid(Command::InvertTerminals { id: id(1) }),
+        CommandError::IncompatibleShapeKind {
+            id: id(1),
+            expected: "connector"
+        }
+    );
+    assert_eq!(
+        invalid(Command::Hang {
+            id: id(1),
+            end: End::From,
+            target: id(2),
+            anchor: Anchor::Top,
+        }),
+        CommandError::IncompatibleShapeKind {
+            id: id(1),
+            expected: "connector"
+        }
+    );
+}
+
+#[test]
+fn try_perform_classifies_endpoint_and_target_precondition_failures_as_invalid() {
+    let session = Session::new(the_fixture());
+    let invalid = |session: &Session, command: Command| match session.try_perform(command) {
+        PerformOutcome::Invalid(error) => error,
+        _ => panic!("expected Invalid"),
+    };
+
+    assert_eq!(
+        invalid(
+            &session,
+            Command::Hang {
+                id: id(3),
+                end: End::From,
+                target: id(99),
+                anchor: Anchor::Top,
+            }
+        ),
+        CommandError::InvalidTarget(id(99))
+    );
+    assert_eq!(
+        invalid(
+            &session,
+            Command::Hang {
+                id: id(3),
+                end: End::From,
+                target: id(3),
+                anchor: Anchor::Top,
+            }
+        ),
+        CommandError::InvalidTarget(id(3))
+    );
+    assert_eq!(
+        invalid(
+            &session,
+            Command::ResetEndpoint {
+                id: id(3),
+                end: End::From,
+            }
+        ),
+        CommandError::EndpointAlreadyAbsolute {
+            id: id(3),
+            end: End::From
+        }
+    );
+    assert_eq!(
+        invalid(
+            &session,
+            Command::DetachEndpoint {
+                id: id(3),
+                end: End::To,
+            }
+        ),
+        CommandError::EndpointAlreadyAbsolute {
+            id: id(3),
+            end: End::To
+        }
+    );
+
+    let hung = session.perform(Command::Hang {
+        id: id(3),
+        end: End::From,
+        target: id(1),
+        anchor: Anchor::Bottom,
+    });
+    assert_eq!(
+        invalid(
+            &hung,
+            Command::SetEndpointLeaving {
+                id: id(3),
+                end: End::From,
+                leaving: Direction::Up,
+            }
+        ),
+        CommandError::EndpointIsReference {
+            id: id(3),
+            end: End::From
+        }
+    );
+
+    let broken = broken_reference_session();
+    assert_eq!(
+        invalid(
+            &broken,
+            Command::DetachEndpoint {
+                id: id(1),
+                end: End::From,
+            }
+        ),
+        CommandError::UnresolvedReference {
+            id: id(1),
+            end: End::From
+        }
+    );
+}
+
+#[test]
+fn try_perform_classifies_unchanged_applicable_commands_as_noop() {
+    let session = Session::new(the_fixture());
+
+    assert_noop(
+        &session,
+        Command::Move {
+            id: id(1),
+            by: Delta::ZERO,
+        },
+        "zero move",
+    );
+    assert_noop(
+        &session,
+        Command::Resize {
+            id: id(1),
+            by: Delta::ZERO,
+        },
+        "zero resize",
+    );
+    assert_noop(
+        &session,
+        Command::MoveEndpoint {
+            id: id(3),
+            end: End::From,
+            by: Delta::ZERO,
+            out: 3,
+        },
+        "absolute endpoint ignores out",
+    );
+    assert_noop(
+        &session,
+        Command::SetStroke {
+            id: id(1),
+            stroke: Stroke::from("light"),
+        },
+        "same stroke",
+    );
+    assert_noop(
+        &session,
+        Command::SetText {
+            id: id(1),
+            text: None,
+        },
+        "same text",
+    );
+    assert_noop(
+        &session,
+        Command::SetEndpointTerminal {
+            id: id(3),
+            end: End::From,
+            terminal: Terminal::Arm,
+        },
+        "same terminal",
+    );
+    assert_noop(
+        &session,
+        Command::SetEndpointLeaving {
+            id: id(3),
+            end: End::From,
+            leaving: Direction::Right,
+        },
+        "same leaving",
+    );
+    assert_noop(
+        &session,
+        Command::SetEndpointPoint {
+            id: id(3),
+            end: End::From,
+            at: Pos { x: 0, y: 4 },
+            leaving: None,
+        },
+        "same absolute point",
+    );
+    assert_noop(
+        &session,
+        Command::Forward { id: id(3) },
+        "front-most forward",
+    );
+    assert_noop(
+        &session,
+        Command::ToFront { id: id(3) },
+        "front-most to_front",
+    );
+    assert_noop(
+        &session,
+        Command::Backward { id: id(1) },
+        "back-most backward",
+    );
+    assert_noop(&session, Command::ToBack { id: id(1) }, "back-most to_back");
+}
+
+/// The no-op classification for endpoint commands: hanging where an end already hangs, resetting an
+/// endpoint already at zero, and moving a connector attached at both ends.
+#[test]
+fn try_perform_classifies_hanging_and_attached_end_noops() {
+    let session = Session::new(the_fixture());
+    let hung = session.perform(Command::Hang {
+        id: id(3),
+        end: End::From,
+        target: id(1),
+        anchor: Anchor::Bottom,
+    });
+    assert_noop(
+        &hung,
+        Command::Hang {
+            id: id(3),
+            end: End::From,
+            target: id(1),
+            anchor: Anchor::Bottom,
+        },
+        "same hang",
+    );
+    assert_noop(
+        &hung,
+        Command::ResetEndpoint {
+            id: id(3),
+            end: End::From,
+        },
+        "already reset",
+    );
+    let both_hung = hung.perform(Command::Hang {
+        id: id(3),
+        end: End::To,
+        target: id(2),
+        anchor: Anchor::Bottom,
+    });
+    assert_noop(
+        &both_hung,
+        Command::Move {
+            id: id(3),
+            by: Delta { dx: 1, dy: 0 },
+        },
+        "fully attached connector move",
+    );
+}
+
+/// The other half of the no-op classification: `Clear` on an empty diagram, `Import` that retains
+/// nothing (even when the source holds a connector that is pruned), and a resize along a line's
+/// orthogonal axis.
+#[test]
+fn try_perform_classifies_empty_clear_import_and_line_noops() {
+    let session = Session::new(the_fixture());
+    let empty = Session::new(Diagram::new());
+    assert_noop(&empty, Command::Clear, "clear on empty diagram");
+    assert_noop(
+        &session,
+        Command::Import {
+            diagram: Diagram::new(),
+        },
+        "import retaining nothing",
+    );
+    assert_noop(
+        &broken_reference_session(),
+        Command::Import {
+            diagram: Diagram::new()
+                .add(Shape::Connector {
+                    from: Endpoint::reference(
+                        Reference::new(id(99), Anchor::Top, Delta::ZERO, 0),
+                        Terminal::Arm,
+                    ),
+                    to: Endpoint::absolute(Pos { x: 0, y: 0 }, Direction::Left, Terminal::Arm),
+                    stroke: Stroke::from("light"),
+                })
+                .0,
+        },
+        "import pruned to nothing",
+    );
+
+    let line_session = Session::new(
+        Diagram::new()
+            .add(Shape::Line {
+                at: ORIGIN,
+                len: 3,
+                orientation: Orientation::Horizontal,
+                stroke: Stroke::from("light"),
+            })
+            .0,
+    );
+    assert_noop(
+        &line_session,
+        Command::Resize {
+            id: id(1),
+            by: Delta { dx: 0, dy: 2 },
+        },
+        "resize along a line's orthogonal axis",
+    );
+}
+
+#[test]
+fn batch_applies_single_target_commands_as_one_undo_step_with_affected_one() {
+    let session = Session::new(the_fixture());
+    let command = Command::Batch {
+        commands: vec![
+            Command::Move {
+                id: id(1),
+                by: Delta { dx: 2, dy: 1 },
+            },
+            Command::Resize {
+                id: id(1),
+                by: Delta { dx: -2, dy: -1 },
+            },
+        ],
+    };
+
+    let PerformOutcome::Applied {
+        session: after,
+        affected,
+    } = session.try_perform(command)
+    else {
+        panic!("top-left resize must be Applied");
+    };
+    assert_eq!(affected, Affected::One(id(1)));
+    assert_eq!(
+        after.diagram().get(id(1)),
+        Some(&Shape::Box {
+            at: Pos { x: 2, y: 1 },
+            size: Size {
+                width: 2,
+                height: 2,
+            },
+            stroke: Stroke::from("light"),
+            fill: None,
+            text: None,
+        })
+    );
+    assert_eq!(after.affected_by_undo(), Some(Affected::One(id(1))));
+    assert!(!after.can_redo());
+
+    let undone = after.undo();
+    assert_eq!(
+        undone.diagram().get(id(1)),
+        session.diagram().get(id(1)),
+        "one undo restores the box"
+    );
+    assert_eq!(undone.affected_by_undo(), None);
+}
+
+#[test]
+fn batch_clear_and_import_records_one_whole_step() {
+    let session = Session::new(the_fixture());
+    let initial_pic = picture_in(session.diagram(), FIXTURE);
+    let replacement = Diagram::new()
+        .add(Shape::Box {
+            at: Pos { x: 6, y: 1 },
+            size: Size {
+                width: 4,
+                height: 3,
+            },
+            stroke: Stroke::from("heavy"),
+            fill: None,
+            text: None,
+        })
+        .0;
+    let expected_pic = picture_in(&replacement, FIXTURE);
+
+    let PerformOutcome::Applied {
+        session: after,
+        affected,
+    } = session.try_perform(Command::Batch {
+        commands: vec![
+            Command::Clear,
+            Command::Import {
+                diagram: replacement,
+            },
+        ],
+    })
+    else {
+        panic!("clear plus import must be Applied");
+    };
+    assert_eq!(affected, Affected::Whole);
+    assert_eq!(picture_in(after.diagram(), FIXTURE), expected_pic);
+    assert_eq!(after.affected_by_undo(), Some(Affected::Whole));
+
+    let undone = after.undo();
+    assert_eq!(picture_in(undone.diagram(), FIXTURE), initial_pic);
+    assert!(!undone.can_undo());
+}
+
+#[test]
+fn batch_across_multiple_shapes_records_affected_whole() {
+    let session = Session::new(the_fixture());
+    let PerformOutcome::Applied { affected, .. } = session.try_perform(Command::Batch {
+        commands: vec![
+            Command::Move {
+                id: id(1),
+                by: Delta { dx: 1, dy: 0 },
+            },
+            Command::Move {
+                id: id(2),
+                by: Delta { dx: 1, dy: 0 },
+            },
+        ],
+    }) else {
+        panic!("moving two boxes must be Applied");
+    };
+    assert_eq!(affected, Affected::Whole);
+
+    // A noop subcommand is ignored when the applied ones share one figure.
+    let PerformOutcome::Applied { affected, .. } = session.try_perform(Command::Batch {
+        commands: vec![
+            Command::Move {
+                id: id(1),
+                by: Delta::ZERO,
+            },
+            Command::Move {
+                id: id(1),
+                by: Delta { dx: 1, dy: 0 },
+            },
+        ],
+    }) else {
+        panic!("one applied move must be Applied");
+    };
+    assert_eq!(affected, Affected::One(id(1)));
+
+    // Two applied subcommands on the same figure also collapse to One(id).
+    let PerformOutcome::Applied { affected, .. } = session.try_perform(Command::Batch {
+        commands: vec![
+            Command::Move {
+                id: id(1),
+                by: Delta { dx: 1, dy: 0 },
+            },
+            Command::Resize {
+                id: id(1),
+                by: Delta { dx: 1, dy: 0 },
+            },
+        ],
+    }) else {
+        panic!("move plus resize must be Applied");
+    };
+    assert_eq!(affected, Affected::One(id(1)));
+}
+
+#[test]
+fn batch_rolls_back_atomically_reporting_failing_index_and_preserving_redo() {
+    let session = Session::new(the_fixture());
+    let initial_pic = picture_in(session.diagram(), FIXTURE);
+    let moved = session.perform(Command::Move {
+        id: id(1),
+        by: Delta { dx: 1, dy: 0 },
+    });
+    let behind = moved.undo();
+    assert!(behind.can_redo());
+
+    let failed = behind.try_perform(Command::Batch {
+        commands: vec![
+            Command::Move {
+                id: id(1),
+                by: Delta { dx: 3, dy: 0 },
+            },
+            Command::Resize {
+                id: id(99),
+                by: Delta { dx: 1, dy: 0 },
+            },
+        ],
+    });
+    assert_eq!(
+        match failed {
+            PerformOutcome::Invalid(error) => error,
+            _ => panic!("the failing batch must be Invalid"),
+        },
+        CommandError::BatchStepFailed {
+            index: 1,
+            error: Box::new(CommandError::ShapeNotFound(id(99))),
+        }
+    );
+    assert_eq!(picture_in(behind.diagram(), FIXTURE), initial_pic);
+    assert!(!behind.can_undo());
+    assert!(behind.can_redo(), "the redo branch survives a failed batch");
+    assert_eq!(
+        picture_in(behind.redo().diagram(), FIXTURE),
+        picture_in(moved.diagram(), FIXTURE)
+    );
+}
+
+#[test]
+fn batch_empty_all_noop_and_net_zero_cancelling_sequences_return_noop() {
+    let session = Session::new(the_fixture());
+    let moved = session.perform(Command::Move {
+        id: id(1),
+        by: Delta { dx: 1, dy: 0 },
+    });
+    let behind = moved.undo();
+
+    for (label, command) in [
+        ("empty batch", Command::Batch { commands: vec![] }),
+        (
+            "all noop",
+            Command::Batch {
+                commands: vec![
+                    Command::Move {
+                        id: id(1),
+                        by: Delta::ZERO,
+                    },
+                    Command::Resize {
+                        id: id(1),
+                        by: Delta::ZERO,
+                    },
+                ],
+            },
+        ),
+        (
+            "cancelling moves",
+            Command::Batch {
+                commands: vec![
+                    Command::Move {
+                        id: id(1),
+                        by: Delta { dx: 1, dy: 0 },
+                    },
+                    Command::Move {
+                        id: id(1),
+                        by: Delta { dx: -1, dy: 0 },
+                    },
+                ],
+            },
+        ),
+        (
+            "forward then backward",
+            Command::Batch {
+                commands: vec![
+                    Command::Forward { id: id(1) },
+                    Command::Backward { id: id(1) },
+                ],
+            },
+        ),
+        (
+            "add then remove",
+            Command::Batch {
+                commands: vec![
+                    Command::Add {
+                        shape: small_box(Pos { x: 6, y: 0 }),
+                    },
+                    Command::Remove { id: id(4) },
+                ],
+            },
+        ),
+    ] {
+        assert_noop(&behind, command, label);
+        assert!(behind.can_redo(), "{label}: redo branch survives");
+        assert!(!behind.can_undo(), "{label}: no step recorded");
+    }
+
+    // The added-then-removed ordinal is free again because the cancelled batch left next_id alone.
+    let PerformOutcome::Applied { session: added, .. } = behind.try_perform(Command::Add {
+        shape: small_box(Pos { x: 6, y: 0 }),
+    }) else {
+        panic!("add must be Applied");
+    };
+    assert!(
+        added.diagram().get(id(4)).is_some(),
+        "the cancelled add did not advance the counter"
+    );
+}
+
+#[test]
+fn batch_allows_depth_eight_and_rejects_depth_nine_atomically() {
+    assert_eq!(MAX_BATCH_DEPTH, 8);
+    let session = Session::new(the_fixture());
+    let initial_pic = picture_in(session.diagram(), FIXTURE);
+    let move_one = Command::Move {
+        id: id(1),
+        by: Delta { dx: 1, dy: 0 },
+    };
+
+    let eight = session.try_perform(nested_batches(8, move_one.clone()));
+    assert!(
+        matches!(
+            eight,
+            PerformOutcome::Applied { affected, .. } if affected == Affected::One(id(1))
+        ),
+        "depth 8 must apply"
+    );
+
+    let nine = session.try_perform(nested_batches(9, move_one));
+    let mut expected = CommandError::BatchDepthExceeded;
+    for _ in 0..8 {
+        expected = CommandError::BatchStepFailed {
+            index: 0,
+            error: Box::new(expected),
+        };
+    }
+    assert_eq!(
+        match nine {
+            PerformOutcome::Invalid(error) => error,
+            _ => panic!("depth 9 must be Invalid"),
+        },
+        expected
+    );
+    assert_eq!(picture_in(session.diagram(), FIXTURE), initial_pic);
+    assert!(!session.can_undo());
+}
+
+#[test]
+fn preview_evaluates_batch_without_mutating_session() {
+    let session = Session::new(the_fixture());
+    let initial_pic = picture_in(session.diagram(), FIXTURE);
+    let command = Command::Batch {
+        commands: vec![
+            Command::Move {
+                id: id(1),
+                by: Delta { dx: 2, dy: 0 },
+            },
+            Command::Resize {
+                id: id(1),
+                by: Delta { dx: 1, dy: 0 },
+            },
+        ],
+    };
+
+    let PreviewOutcome::Applied { diagram, affected } = session.preview(&command) else {
+        panic!("the batch must preview as Applied");
+    };
+    assert_eq!(affected, Affected::One(id(1)));
+    assert_eq!(
+        picture_in(session.diagram(), FIXTURE),
+        initial_pic,
+        "preview leaves the session's diagram alone"
+    );
+    assert!(!session.can_undo());
+    assert!(!session.can_redo());
+    assert_eq!(
+        picture_in(&diagram, FIXTURE),
+        picture_in(session.perform(command).diagram(), FIXTURE)
+    );
+
+    let failing = Command::Batch {
+        commands: vec![
+            Command::Move {
+                id: id(1),
+                by: Delta { dx: 2, dy: 0 },
+            },
+            Command::Resize {
+                id: id(99),
+                by: Delta { dx: 1, dy: 0 },
+            },
+        ],
+    };
+    assert_eq!(
+        match session.preview(&failing) {
+            PreviewOutcome::Invalid(error) => error,
+            _ => panic!("the failing batch must preview as Invalid"),
+        },
+        CommandError::BatchStepFailed {
+            index: 1,
+            error: Box::new(CommandError::ShapeNotFound(id(99))),
+        }
+    );
+
+    assert_noop(
+        &session,
+        Command::Batch {
+            commands: vec![
+                Command::Move {
+                    id: id(1),
+                    by: Delta { dx: 1, dy: 0 },
+                },
+                Command::Move {
+                    id: id(1),
+                    by: Delta { dx: -1, dy: 0 },
+                },
+            ],
+        },
+        "net-zero batch preview",
+    );
+}
+
+#[test]
+fn command_error_display_formats_readable_messages_and_implements_error() {
+    fn assert_error<E: std::error::Error>() {}
+    assert_error::<CommandError>();
+
+    assert_eq!(
+        CommandError::ShapeNotFound(id(7)).to_string(),
+        "shape 7 not found"
+    );
+    assert_eq!(
+        CommandError::IncompatibleShapeKind {
+            id: id(3),
+            expected: "connector"
+        }
+        .to_string(),
+        "shape 3 cannot be targeted: expected connector"
+    );
+    assert_eq!(
+        CommandError::InvalidTarget(id(9)).to_string(),
+        "target 9 is missing or answers no anchors"
+    );
+    assert_eq!(
+        CommandError::EndpointAlreadyAbsolute {
+            id: id(3),
+            end: End::From
+        }
+        .to_string(),
+        "shape 3's from endpoint is already absolute"
+    );
+    assert_eq!(
+        CommandError::EndpointIsReference {
+            id: id(3),
+            end: End::To
+        }
+        .to_string(),
+        "shape 3's to endpoint is attached to a figure"
+    );
+    assert_eq!(
+        CommandError::UnresolvedReference {
+            id: id(3),
+            end: End::From
+        }
+        .to_string(),
+        "shape 3's from endpoint does not resolve"
+    );
+    assert_eq!(
+        CommandError::BatchStepFailed {
+            index: 1,
+            error: Box::new(CommandError::ShapeNotFound(id(7))),
+        }
+        .to_string(),
+        "batch step 1 failed: shape 7 not found"
+    );
+    assert_eq!(
+        CommandError::BatchDepthExceeded.to_string(),
+        "batch nesting exceeds 8 levels"
+    );
+
+    let inner = CommandError::ShapeNotFound(id(7));
+    let batch = CommandError::BatchStepFailed {
+        index: 1,
+        error: Box::new(inner.clone()),
+    };
+    assert!(
+        std::error::Error::source(&batch)
+            .and_then(|source| source.downcast_ref::<CommandError>())
+            .is_some_and(|source| source == &inner)
+    );
+    for error in [
+        inner,
+        CommandError::IncompatibleShapeKind {
+            id: id(3),
+            expected: "connector",
+        },
+        CommandError::InvalidTarget(id(9)),
+        CommandError::EndpointAlreadyAbsolute {
+            id: id(3),
+            end: End::From,
+        },
+        CommandError::EndpointIsReference {
+            id: id(3),
+            end: End::To,
+        },
+        CommandError::UnresolvedReference {
+            id: id(3),
+            end: End::From,
+        },
+        CommandError::BatchDepthExceeded,
+    ] {
+        assert!(std::error::Error::source(&error).is_none());
+    }
 }

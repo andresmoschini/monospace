@@ -3,11 +3,18 @@
 //! [`docs/editing-model.md`](../../../docs/editing-model.md).
 
 use std::collections::HashSet;
+use std::fmt;
 
 use monospace_diagram::{
-    Anchor, Delta, Diagram, Direction, End, EndpointAt, Pos, Reference, Shape, ShapeId, Stroke,
-    Terminal, Text,
+    Anchor, Delta, Diagram, Direction, End, Endpoint, EndpointAt, Pos, Reference, Shape, ShapeId,
+    Stroke, Terminal, Text,
 };
+
+/// The deepest a `Command::Batch` may nest, counting the outermost batch as depth `1`.
+///
+/// A batch entered at a depth above this answers `Invalid(CommandError::BatchDepthExceeded)`
+/// with no effect on the session, which bounds recursion for every caller in one place.
+pub const MAX_BATCH_DEPTH: usize = 8;
 
 /// The scope a command recorded as its step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,6 +199,132 @@ pub enum Command {
         /// The diagram whose retained figures are imported.
         diagram: Diagram,
     },
+    /// The commands run in order as one atomic step.
+    ///
+    /// Each subcommand is evaluated against the diagram the previous one left. If any returns
+    /// `Invalid`, the whole batch is invalid with `BatchStepFailed { index, error }` and nothing
+    /// changes. A batch whose applied subcommands cancel out to the starting diagram is a no-op.
+    /// Nesting is bounded by [`MAX_BATCH_DEPTH`].
+    Batch {
+        /// The subcommands, in the order they run.
+        commands: Vec<Command>,
+    },
+}
+
+/// Why a command could not be applied to the diagram it was given.
+///
+/// Every precondition failure of the 22 commands is one of these variants; a command that is
+/// applicable but changes nothing is not an error and is reported as a no-op instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandError {
+    /// The command names a shape the diagram does not hold.
+    ShapeNotFound(ShapeId),
+    /// The command targets a shape of the wrong kind.
+    IncompatibleShapeKind {
+        /// The shape the command named.
+        id: ShapeId,
+        /// What kind of shape the command requires.
+        expected: &'static str,
+    },
+    /// `Hang` names a target that is missing or answers no anchors.
+    InvalidTarget(ShapeId),
+    /// `ResetEndpoint` or `DetachEndpoint` targets an endpoint that is already absolute.
+    EndpointAlreadyAbsolute {
+        /// The connector that holds the endpoint.
+        id: ShapeId,
+        /// Which endpoint was targeted.
+        end: End,
+    },
+    /// `SetEndpointLeaving` targets an endpoint attached to a figure.
+    EndpointIsReference {
+        /// The connector that holds the endpoint.
+        id: ShapeId,
+        /// Which endpoint was targeted.
+        end: End,
+    },
+    /// `DetachEndpoint` targets a reference that does not resolve in the diagram.
+    UnresolvedReference {
+        /// The connector that holds the endpoint.
+        id: ShapeId,
+        /// Which endpoint was targeted.
+        end: End,
+    },
+    /// A subcommand of a `Batch` was invalid.
+    BatchStepFailed {
+        /// The index of the failing subcommand in the batch.
+        index: usize,
+        /// The error the failing subcommand returned.
+        error: Box<CommandError>,
+    },
+    /// A `Batch` nested deeper than [`MAX_BATCH_DEPTH`].
+    BatchDepthExceeded,
+}
+
+impl fmt::Display for CommandError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ShapeNotFound(id) => write!(f, "shape {id} not found"),
+            Self::IncompatibleShapeKind { id, expected } => {
+                write!(f, "shape {id} cannot be targeted: expected {expected}")
+            }
+            Self::InvalidTarget(target) => {
+                write!(f, "target {target} is missing or answers no anchors")
+            }
+            Self::EndpointAlreadyAbsolute { id, end } => write!(
+                f,
+                "shape {id}'s {} endpoint is already absolute",
+                end_name(*end)
+            ),
+            Self::EndpointIsReference { id, end } => write!(
+                f,
+                "shape {id}'s {} endpoint is attached to a figure",
+                end_name(*end)
+            ),
+            Self::UnresolvedReference { id, end } => write!(
+                f,
+                "shape {id}'s {} endpoint does not resolve",
+                end_name(*end)
+            ),
+            Self::BatchStepFailed { index, error } => {
+                write!(f, "batch step {index} failed: {error}")
+            }
+            Self::BatchDepthExceeded => {
+                write!(f, "batch nesting exceeds {MAX_BATCH_DEPTH} levels")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CommandError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::BatchStepFailed { error, .. } => Some(error.as_ref()),
+            _ => None,
+        }
+    }
+}
+
+/// `from` or `to`, for the messages a [`CommandError`] writes.
+fn end_name(end: End) -> &'static str {
+    match end {
+        End::From => "from",
+        End::To => "to",
+    }
+}
+
+/// The outcome of evaluating a command against a diagram, before a session wraps it.
+pub(crate) enum Evaluation {
+    /// The command changed the diagram.
+    Applied {
+        /// The diagram the command left.
+        diagram: Diagram,
+        /// The scope the command touched.
+        affected: Affected,
+    },
+    /// The command is applicable but leaves the diagram as it found it.
+    Noop,
+    /// The command violates a precondition of the diagram it was given.
+    Invalid(CommandError),
 }
 
 impl Command {
@@ -203,11 +336,11 @@ impl Command {
     /// operation is the diagram's and unchanged, and a command that changed the diagram by any
     /// other way is not a command.
     ///
-    /// **It takes the diagram and hands one back rather than writing into it**, which is what every
-    /// operation of the diagram now does. A command naming a figure the diagram does not hold hands
-    /// back the diagram it was given rather than a diagram something happened to: the two are the
-    /// same, and saying so here is how a caller reads a missing figure as silence rather than as a
-    /// change.
+    /// **It takes the diagram and returns a typed outcome rather than writing into it**: `Applied`
+    /// carries the diagram the command left beside the scope it touched, `Noop` says the command is
+    /// applicable but leaves the diagram as it found it, and `Invalid(CommandError)` names the
+    /// precondition that failed — including a command naming a figure the diagram does not hold,
+    /// which answers `ShapeNotFound` rather than silently leaving the diagram unchanged.
     ///
     /// **`pub(crate)` and no longer the public way in.** A caller performs a command by handing it
     /// to a session — `Session::perform` is where it is recorded, discarded-with and carried out,
@@ -216,61 +349,168 @@ impl Command {
     /// reachable from inside the crate and nowhere else, so the claim is a rule about the type
     /// rather than a request from outside it.
     ///
-    /// **`None` is the diagram the command found, and it is not a failure.** A figure the diagram does
-    /// not hold, a change that gives the figure back as it was, a figure brought forward or to
+    /// **`Noop` means the command is applicable and leaves the diagram as it found it; it is not a
+    /// failure.** A change that gives the figure back as it was, a figure brought forward or to
     /// the front when it is already at the front, or backward or to the back when it is already at
-    /// the back, and a clear on an already empty diagram are one answer: nothing changed. What
-    /// `Some` holds is the whole diagram the command left beside the scope it touched, and the
-    /// session records both as the step.
+    /// the back, and a clear on an already empty diagram are one answer: nothing changed.
+    /// **`Invalid` is the other answer**: a figure the diagram does not hold, a figure of the
+    /// wrong kind, or an endpoint or target that violates the command's precondition, each naming
+    /// the precondition in a [`CommandError`].
     ///
     /// **The scope is handed back rather than read off the command at walk time**, because
     /// `Add` is the one single-target command that cannot name the figure it creates: the diagram
     /// assigns it, and this is the call that learns which one it was. Every other single-target
     /// command names its figure — with `Hang` naming the connector rather than the target it hangs
     /// from — and records `Affected::One(id)`. Whole-diagram commands (`Clear`, `Import`) record
-    /// `Affected::Whole`.
-    pub(crate) fn apply_to(&self, diagram: &Diagram) -> Option<(Diagram, Affected)> {
+    /// `Affected::Whole`, and `Batch` records `Affected::One(id)` only when every applied
+    /// subcommand touched that same one figure and `Affected::Whole` otherwise.
+    ///
+    /// **`depth` is the batch nesting depth this evaluation runs at**, where the outermost `Batch`
+    /// is evaluated at depth `1` and a nested one at `depth + 1`. Commands other than `Batch` ignore
+    /// it; a `Batch` entered above [`MAX_BATCH_DEPTH`] is invalid.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the flat match keeps all 22 commands' outcomes in one place"
+    )]
+    pub(crate) fn evaluate(&self, diagram: &Diagram, depth: usize) -> Evaluation {
         match self {
             Self::Add { shape } => {
                 let (made, id) = diagram.add(shape.clone());
-                Some((made, Affected::One(id)))
+                Evaluation::Applied {
+                    diagram: made,
+                    affected: Affected::One(id),
+                }
             }
-            Self::Move { id, by } => touched(diagram, *id, |shape| shape.displaced_by(*by)),
-            Self::Resize { id, by } => touched(diagram, *id, |shape| shape.resized_by(*by)),
-            Self::RotateLine { id } => touched(diagram, *id, Shape::with_rotated_orientation),
-            Self::SetStroke { id, stroke } => {
-                let stroke = stroke.clone();
-                touched(diagram, *id, |shape| shape.with_stroke(stroke))
+            Self::Move { id, by } => match diagram.get(*id) {
+                None => Evaluation::Invalid(CommandError::ShapeNotFound(*id)),
+                Some(shape) => applied_or_noop(diagram, *id, shape, shape.displaced_by(*by)),
+            },
+            Self::Resize { id, by } => match diagram.get(*id) {
+                None => Evaluation::Invalid(CommandError::ShapeNotFound(*id)),
+                Some(Shape::Connector { .. }) => {
+                    Evaluation::Invalid(CommandError::IncompatibleShapeKind {
+                        id: *id,
+                        expected: "box or line",
+                    })
+                }
+                Some(shape) => applied_or_noop(diagram, *id, shape, shape.resized_by(*by)),
+            },
+            Self::RotateLine { id } => match diagram.get(*id) {
+                None => Evaluation::Invalid(CommandError::ShapeNotFound(*id)),
+                Some(shape) if !matches!(shape, Shape::Line { .. }) => {
+                    Evaluation::Invalid(CommandError::IncompatibleShapeKind {
+                        id: *id,
+                        expected: "line",
+                    })
+                }
+                Some(shape) => {
+                    applied_or_noop(diagram, *id, shape, shape.with_rotated_orientation())
+                }
+            },
+            Self::SetStroke { id, stroke } => match diagram.get(*id) {
+                None => Evaluation::Invalid(CommandError::ShapeNotFound(*id)),
+                Some(shape) => {
+                    let stroke = stroke.clone();
+                    applied_or_noop(diagram, *id, shape, shape.with_stroke(stroke))
+                }
+            },
+            Self::SetText { id, text } => match diagram.get(*id) {
+                None => Evaluation::Invalid(CommandError::ShapeNotFound(*id)),
+                Some(shape) if !matches!(shape, Shape::Box { .. }) => {
+                    Evaluation::Invalid(CommandError::IncompatibleShapeKind {
+                        id: *id,
+                        expected: "box",
+                    })
+                }
+                Some(shape) => {
+                    let text = text.clone();
+                    applied_or_noop(diagram, *id, shape, shape.with_text(text))
+                }
+            },
+            Self::InvertTerminals { id } => {
+                connector_change(diagram, *id, Shape::with_inverted_terminals)
             }
-            Self::SetText { id, text } => {
-                let text = text.clone();
-                touched(diagram, *id, |shape| shape.with_text(text))
-            }
-            Self::InvertTerminals { id } => touched(diagram, *id, Shape::with_inverted_terminals),
-            Self::MoveEndpoint { id, end, by, out } => touched(diagram, *id, |shape| {
+            Self::MoveEndpoint { id, end, by, out } => connector_change(diagram, *id, |shape| {
                 shape.with_endpoint_moved(*end, *by, *out)
             }),
-            Self::ResetEndpoint { id, end } => {
-                touched(diagram, *id, |shape| shape.with_endpoint_reset(*end))
-            }
+            Self::ResetEndpoint { id, end } => match diagram.get(*id) {
+                None => Evaluation::Invalid(CommandError::ShapeNotFound(*id)),
+                Some(shape @ Shape::Connector { from, to, .. }) => {
+                    if matches!(endpoint(from, to, *end).at, EndpointAt::Absolute { .. }) {
+                        Evaluation::Invalid(CommandError::EndpointAlreadyAbsolute {
+                            id: *id,
+                            end: *end,
+                        })
+                    } else {
+                        applied_or_noop(diagram, *id, shape, shape.with_endpoint_reset(*end))
+                    }
+                }
+                Some(_) => Evaluation::Invalid(CommandError::IncompatibleShapeKind {
+                    id: *id,
+                    expected: "connector",
+                }),
+            },
             Self::SetEndpointTerminal { id, end, terminal } => {
-                let terminal = terminal.clone();
-                touched(diagram, *id, |shape| {
-                    shape.with_endpoint_terminal(*end, terminal)
+                connector_change(diagram, *id, |s| {
+                    s.with_endpoint_terminal(*end, terminal.clone())
                 })
             }
-            Self::DetachEndpoint { id, end } => touched(diagram, *id, |shape| {
-                shape.with_endpoint_detached(*end, diagram)
-            }),
-            Self::SetEndpointLeaving { id, end, leaving } => touched(diagram, *id, |shape| {
-                shape.with_endpoint_leaving(*end, *leaving)
-            }),
+            Self::DetachEndpoint { id, end } => match diagram.get(*id) {
+                None => Evaluation::Invalid(CommandError::ShapeNotFound(*id)),
+                Some(shape @ Shape::Connector { from, to, .. }) => {
+                    let targeted = endpoint(from, to, *end);
+                    if matches!(targeted.at, EndpointAt::Absolute { .. }) {
+                        Evaluation::Invalid(CommandError::EndpointAlreadyAbsolute {
+                            id: *id,
+                            end: *end,
+                        })
+                    } else if targeted.resolve(diagram).is_none() {
+                        Evaluation::Invalid(CommandError::UnresolvedReference {
+                            id: *id,
+                            end: *end,
+                        })
+                    } else {
+                        applied_or_noop(
+                            diagram,
+                            *id,
+                            shape,
+                            shape.with_endpoint_detached(*end, diagram),
+                        )
+                    }
+                }
+                Some(_) => Evaluation::Invalid(CommandError::IncompatibleShapeKind {
+                    id: *id,
+                    expected: "connector",
+                }),
+            },
+            Self::SetEndpointLeaving { id, end, leaving } => match diagram.get(*id) {
+                None => Evaluation::Invalid(CommandError::ShapeNotFound(*id)),
+                Some(shape @ Shape::Connector { from, to, .. }) => {
+                    if matches!(endpoint(from, to, *end).at, EndpointAt::Reference(_)) {
+                        Evaluation::Invalid(CommandError::EndpointIsReference {
+                            id: *id,
+                            end: *end,
+                        })
+                    } else {
+                        applied_or_noop(
+                            diagram,
+                            *id,
+                            shape,
+                            shape.with_endpoint_leaving(*end, *leaving),
+                        )
+                    }
+                }
+                Some(_) => Evaluation::Invalid(CommandError::IncompatibleShapeKind {
+                    id: *id,
+                    expected: "connector",
+                }),
+            },
             Self::SetEndpointPoint {
                 id,
                 end,
                 at,
                 leaving,
-            } => touched(diagram, *id, |shape| {
+            } => connector_change(diagram, *id, |shape| {
                 shape.with_endpoint_point(*end, *at, *leaving)
             }),
             Self::Hang {
@@ -278,31 +518,194 @@ impl Command {
                 end,
                 target,
                 anchor,
-            } => touched(diagram, *id, |shape| {
-                shape.with_endpoint_attached(
-                    *end,
-                    Reference::new(*target, *anchor, Delta::ZERO, 0),
-                    diagram,
-                )
-            }),
-            Self::Forward { id } => diagram
-                .can_forward(*id)
-                .then(|| (diagram.forward(*id), Affected::One(*id))),
-            Self::Backward { id } => diagram
-                .can_backward(*id)
-                .then(|| (diagram.backward(*id), Affected::One(*id))),
-            Self::ToFront { id } => diagram
-                .can_forward(*id)
-                .then(|| (diagram.to_front(*id), Affected::One(*id))),
-            Self::ToBack { id } => diagram
-                .can_backward(*id)
-                .then(|| (diagram.to_back(*id), Affected::One(*id))),
-            Self::Remove { id } => diagram
-                .get(*id)
-                .map(|_| (diagram.remove(*id), Affected::One(*id))),
-            Self::Import { diagram: source } => import(diagram, source),
-            Self::Clear => (diagram.shape_count() > 0).then(|| (diagram.clear(), Affected::Whole)),
+            } => match diagram.get(*id) {
+                None => Evaluation::Invalid(CommandError::ShapeNotFound(*id)),
+                Some(shape @ Shape::Connector { .. }) => {
+                    if diagram
+                        .get(*target)
+                        .and_then(|target| target.anchor(*anchor))
+                        .is_none()
+                    {
+                        Evaluation::Invalid(CommandError::InvalidTarget(*target))
+                    } else {
+                        applied_or_noop(
+                            diagram,
+                            *id,
+                            shape,
+                            shape.with_endpoint_attached(
+                                *end,
+                                Reference::new(*target, *anchor, Delta::ZERO, 0),
+                                diagram,
+                            ),
+                        )
+                    }
+                }
+                Some(_) => Evaluation::Invalid(CommandError::IncompatibleShapeKind {
+                    id: *id,
+                    expected: "connector",
+                }),
+            },
+            Self::Forward { id } => {
+                z_order(diagram, *id, diagram.can_forward(*id), |d| d.forward(*id))
+            }
+            Self::Backward { id } => {
+                z_order(diagram, *id, diagram.can_backward(*id), |d| d.backward(*id))
+            }
+            Self::ToFront { id } => {
+                z_order(diagram, *id, diagram.can_forward(*id), |d| d.to_front(*id))
+            }
+            Self::ToBack { id } => {
+                z_order(diagram, *id, diagram.can_backward(*id), |d| d.to_back(*id))
+            }
+            Self::Remove { id } => match diagram.get(*id) {
+                None => Evaluation::Invalid(CommandError::ShapeNotFound(*id)),
+                Some(_) => Evaluation::Applied {
+                    diagram: diagram.remove(*id),
+                    affected: Affected::One(*id),
+                },
+            },
+            Self::Import { diagram: source } => match import(diagram, source) {
+                Some((made, affected)) => Evaluation::Applied {
+                    diagram: made,
+                    affected,
+                },
+                None => Evaluation::Noop,
+            },
+            Self::Clear => {
+                if diagram.shape_count() > 0 {
+                    Evaluation::Applied {
+                        diagram: diagram.clear(),
+                        affected: Affected::Whole,
+                    }
+                } else {
+                    Evaluation::Noop
+                }
+            }
+            Self::Batch { commands } => evaluate_batch(commands, diagram, depth),
         }
+    }
+}
+
+/// The endpoint `end` of a connector's two endpoints.
+fn endpoint<'a>(from: &'a Endpoint, to: &'a Endpoint, end: End) -> &'a Endpoint {
+    match end {
+        End::From => from,
+        End::To => to,
+    }
+}
+
+/// The command's result once the figure it names exists: `Applied` when the changed figure differs
+/// from the one it found, `Noop` when it comes back equal.
+fn applied_or_noop(diagram: &Diagram, id: ShapeId, before: &Shape, after: Shape) -> Evaluation {
+    if after == *before {
+        Evaluation::Noop
+    } else {
+        Evaluation::Applied {
+            diagram: diagram.replace(id, after),
+            affected: Affected::One(id),
+        }
+    }
+}
+
+/// Applies `change` to the connector `id` names, answering `ShapeNotFound` for a missing figure
+/// and `IncompatibleShapeKind { expected: "connector" }` for any other kind.
+fn connector_change(
+    diagram: &Diagram,
+    id: ShapeId,
+    change: impl FnOnce(&Shape) -> Shape,
+) -> Evaluation {
+    match diagram.get(id) {
+        None => Evaluation::Invalid(CommandError::ShapeNotFound(id)),
+        Some(shape @ Shape::Connector { .. }) => applied_or_noop(diagram, id, shape, change(shape)),
+        Some(_) => Evaluation::Invalid(CommandError::IncompatibleShapeKind {
+            id,
+            expected: "connector",
+        }),
+    }
+}
+
+/// A z-order command naming `id`: `ShapeNotFound` when the diagram holds no such shape, `Noop` when
+/// the figure is already at the boundary the command moves it away from, and `Applied` otherwise.
+fn z_order(
+    diagram: &Diagram,
+    id: ShapeId,
+    would_move: bool,
+    change: impl FnOnce(&Diagram) -> Diagram,
+) -> Evaluation {
+    if diagram.get(id).is_none() {
+        Evaluation::Invalid(CommandError::ShapeNotFound(id))
+    } else if would_move {
+        Evaluation::Applied {
+            diagram: change(diagram),
+            affected: Affected::One(id),
+        }
+    } else {
+        Evaluation::Noop
+    }
+}
+
+/// Evaluates `commands` sequentially against `before` at nesting depth `depth`.
+///
+/// Any invalid subcommand aborts the whole batch with `BatchStepFailed { index, error }` and
+/// discards the intermediate diagram, so the caller sees no change. A batch that applied nothing,
+/// or applied two or more subcommands whose effect cancels out to the starting diagram, is a
+/// no-op; the net-zero check uses `shape_count()` and `shapes()`, since `Diagram` withholds
+/// equality on purpose.
+fn evaluate_batch(commands: &[Command], before: &Diagram, depth: usize) -> Evaluation {
+    if depth > MAX_BATCH_DEPTH {
+        return Evaluation::Invalid(CommandError::BatchDepthExceeded);
+    }
+
+    let mut current = before.clone();
+    let mut applied_count: usize = 0;
+    let mut affected: Option<Affected> = None;
+
+    for (index, command) in commands.iter().enumerate() {
+        match command.evaluate(&current, depth + 1) {
+            Evaluation::Applied {
+                diagram,
+                affected: step_affected,
+            } => {
+                applied_count += 1;
+                affected = Some(match affected {
+                    None => step_affected,
+                    Some(accumulated) => merge_affected(accumulated, step_affected),
+                });
+                current = diagram;
+            }
+            Evaluation::Noop => {}
+            Evaluation::Invalid(error) => {
+                return Evaluation::Invalid(CommandError::BatchStepFailed {
+                    index,
+                    error: Box::new(error),
+                });
+            }
+        }
+    }
+
+    let Some(affected) = affected else {
+        return Evaluation::Noop;
+    };
+
+    if applied_count >= 2
+        && before.shape_count() == current.shape_count()
+        && before.shapes().eq(current.shapes())
+    {
+        return Evaluation::Noop;
+    }
+
+    Evaluation::Applied {
+        diagram: current,
+        affected,
+    }
+}
+
+/// The scope a batch reports for two applied subcommands: `One(id)` only when both touched that
+/// same single figure, and `Whole` otherwise.
+fn merge_affected(accumulated: Affected, next: Affected) -> Affected {
+    match (accumulated, next) {
+        (Affected::One(a), Affected::One(b)) if a == b => Affected::One(a),
+        _ => Affected::Whole,
     }
 }
 
@@ -349,22 +752,4 @@ fn endpoint_in_set(at: EndpointAt, present: &HashSet<ShapeId>) -> bool {
         EndpointAt::Reference(reference) => present.contains(&reference.id),
         EndpointAt::Absolute { .. } => true,
     }
-}
-
-/// The diagram `change` leaves beside the figure `id` names, or `None` when it leaves that figure as
-/// it found it.
-///
-/// **A figure that is not there and a change that gives the same figure back are one answer**: the
-/// diagram a command leaves is the one it was given, and nothing above this line needs to tell the
-/// two apart. `Shape` compares by value, which is the diagram's own notion of the same figure and
-/// not a second one written here.
-fn touched(
-    diagram: &Diagram,
-    id: ShapeId,
-    change: impl FnOnce(&Shape) -> Shape,
-) -> Option<(Diagram, Affected)> {
-    let before = diagram.get(id)?;
-    let after = change(before);
-
-    (after != *before).then(|| (diagram.replace(id, after), Affected::One(id)))
 }
