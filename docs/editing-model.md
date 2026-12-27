@@ -65,10 +65,11 @@ of a blob handed to a method.
 **Each command says which operation or sequence of operations it becomes.** That mapping is the
 layer's work and it is not free: a command that re-strokes knows how to rebuild the figure at
 another stroke (`replace` with `Shape::with_stroke`), a command that resizes knows how to rebuild a
-figure at another size (`replace` with `Shape::resized_by`), resizing a connector leaves the figure
-unchanged, and `Import` composes `add` and `replace` (with `Shape::with_renamed_references`) so a
-merged drawing lands as one step. The diagram never has to answer those questions, because it is
-handed the finished figures and never asks what became of them.
+figure at another size (`replace` with `Shape::resized_by`) and rejects a connector as an
+incompatible shape kind, and `Import` composes `add` and `replace` (with
+`Shape::with_renamed_references`) so a merged drawing lands as one step. The diagram never has to
+answer those questions, because it is handed the finished figures and never asks what became of
+them.
 
 ### The initial set
 
@@ -288,15 +289,16 @@ unresolved_ says what is left to write.
 when the diagram changed, `Noop` when the command is applicable but leaves the diagram as it found
 it, and `Invalid(CommandError)` when a precondition of the diagram it was given fails. **Every
 `Noop` records no step and every `Invalid` records no step**: a change that gives back the figure it
-found — a box at its smallest shrunk again, a line at its shortest shrunk again, a connector
-resized, a figure brought forward or to the front at the front, backward or to the back at the back,
-a figure set to the stroke it already has, `MoveEndpoint` on an absolute endpoint with `out` alone,
-or `Clear` on an already empty diagram — is `Noop`, and a command naming a figure the diagram does
-not hold, a figure of the wrong kind, or an endpoint or target that violates its precondition is
-`Invalid` with the matching `CommandError` variant: `ShapeNotFound`, `IncompatibleShapeKind`,
-`InvalidTarget`, `EndpointAlreadyAbsolute`, `EndpointIsReference`, `UnresolvedReference`,
-`BatchStepFailed`, or `BatchDepthExceeded`. **A step is a change**, and a step that gives the same
-diagram back is one `Undo` presses past: a person who presses it once sees nothing happen.
+found — a box at its smallest shrunk again, a line at its shortest shrunk again, a figure brought
+forward or to the front at the front, backward or to the back at the back, a figure set to the
+stroke it already has, `MoveEndpoint` on an absolute endpoint with `out` alone, or `Clear` on an
+already empty diagram — is `Noop`, and a command naming a figure the diagram does not hold, a figure
+of the wrong kind (such as `Resize` on a connector), or an endpoint or target that violates its
+precondition is `Invalid` with the matching `CommandError` variant: `ShapeNotFound`,
+`IncompatibleShapeKind`, `InvalidTarget`, `EndpointAlreadyAbsolute`, `EndpointIsReference`,
+`UnresolvedReference`, `BatchStepFailed`, or `BatchDepthExceeded`. **A step is a change**, and a
+step that gives the same diagram back is one `Undo` presses past: a person who presses it once sees
+nothing happen.
 
 **What answers it is the command, and not the caller.** The session does not ask what was meant; it
 asks the command what it did, and `evaluate` answers with the diagram it leaves, `Noop`, or
@@ -425,10 +427,13 @@ drawing order (after dropping connectors naming figures outside the remaining se
   command's `id`, or for `Add` the identity the diagram assigned) and `Affected::Whole` for
   whole-diagram commands such as `Clear` — and a session answers `Some(scope)` for the step behind
   or ahead, distinct from `None` at either boundary, without walking either.
-- A command that changes nothing — a figure the diagram does not hold, a box at its smallest, a line
-  at its shortest shrunk again, a connector resized, a figure brought forward or to the front at the
-  front, backward or to the back at the back, or `Clear` on an already empty diagram — leaves the
-  diagram equal, records no step, and leaves what was ahead of the position ahead.
+- A command that is `Noop` — a box at its smallest, a line at its shortest shrunk again, a figure
+  brought forward or to the front at the front, backward or to the back at the back, or `Clear` on
+  an already empty diagram — leaves the diagram equal, records no step, and leaves what was ahead of
+  the position ahead.
+- A command that is `Invalid` — a figure the diagram does not hold, a figure of the wrong kind such
+  as `Resize` on a connector, or an endpoint or target failing its precondition — leaves the diagram
+  equal, records no step, and leaves what was ahead of the position ahead.
 - A command that changed the diagram, carried out after a step was given back, leaves nothing ahead
   of the position to give.
 - Each command becomes one of the diagram's eight operations or composes them (as `Import` composes
