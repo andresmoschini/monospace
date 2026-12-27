@@ -711,7 +711,7 @@ if (repeatedImportSession.describe().shapes.length !== 2) {
 }
 repeatedImportSession.free();
 
-// 07 §3 and §5.3: resolved geometry on both surfaces, the typed outcomes of
+// #493 and #491: resolved geometry on both surfaces, the typed outcomes of
 // `perform` and `preview`, `setEndpointPoint`, and the atomic `batch`.
 const geometrySession = MonospaceSession.open({
   next_id: 4,
