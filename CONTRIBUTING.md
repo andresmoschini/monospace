@@ -522,13 +522,19 @@ structural nor behavioral, which is most of the tooling in this repository.
 Write the body for someone who was not there. What the diff does is visible; why it does that is
 not.
 
-`footer-leading-blank` is disabled in [`.commitlintrc.json`](.commitlintrc.json).
-`conventional-commits-parser` reads any line starting with `word:` or `word #<issue>` as a footer
-token, so a prose body wrapped before a colon or an issue reference makes commitlint split the
-message mid-paragraph and warn that the footer lacks a leading blank line — printing that warning
-right beneath the session trailer even when the trailer itself has one. Since `commit-msg` stamps
-session trailers with `git interpret-trailers --in-place`, which writes the separating blank line
-itself, the rule produced false-positive noise on prose without protecting the trailer.
+`footer-leading-blank` is disabled and `no-control-chars` is defined in
+[`commitlint.config.mjs`](commitlint.config.mjs). `conventional-commits-parser` reads any line
+starting with `word:` or `word #<issue>` as a footer token, so a prose body wrapped before a colon
+or an issue reference makes commitlint split the message mid-paragraph and warn that the footer
+lacks a leading blank line — printing that warning right beneath the session trailer even when the
+trailer itself has one. Since `commit-msg` stamps session trailers with
+`git interpret-trailers --in-place`, which writes the separating blank line itself, the rule
+produced false-positive noise on prose without protecting the trailer. `no-control-chars` rejects
+ASCII control bytes other than LF (`0x0a`) and CR (`0x0d`).
+
+In Windows/PowerShell, double-quoted strings expand backtick escapes such as `` `t `` or `` `f ``
+into literal control characters before Git sees the message. Pass commit messages through a UTF-8
+file (`git commit -F <file>`) or a single-quoted here-string (`@' ... '@ | git commit -F -`).
 
 **Fixing a commit.** A correction that changed nothing for anyone — a typo, a wrong status line, a
 formatting slip — belongs in the commit that got it wrong. When something was actually wrong, in
@@ -574,6 +580,10 @@ Fill every section of [`.github/pull_request_template.md`](.github/pull_request_
 `None.` rather than deleting a section (`cargo xtask pr open` refuses any empty section). Any GitHub
 review or review reply published by an agent begins with `_Review by: <tool> (<model>)_` on its
 first line so human reviewers can tell which tool and model authored each pass.
+
+Pass pull request bodies and review payloads containing Markdown or backticks through UTF-8 files
+(`gh ... --body-file <file>`, `gh api --input <file.json>`) or single-quoted here-strings in
+PowerShell so double-quoted backtick escapes are not expanded into control characters.
 
 ## Cross-references
 

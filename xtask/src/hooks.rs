@@ -282,7 +282,9 @@ fn problem_with(hook: &HookEntry, root: &Path) -> Option<String> {
 mod tests {
     use super::*;
     use crate::process::command;
+    use std::io::Write as _;
     use std::path::PathBuf;
+    use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Scratch {
@@ -933,5 +935,81 @@ mod tests {
             const HOOKS_PATH = ".claude/git-hooks";
         "#;
         assert!(!opencode_source_installs_githooks(commented));
+    }
+
+    fn commitlint_output(message: &[u8]) -> (bool, String) {
+        let root = crate::workspace_root();
+        let program = crate::program_path(&root, "node_modules/.bin/commitlint");
+        let mut child = Command::new(&program)
+            .current_dir(&root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|error| panic!("commitlint should spawn: {error}"));
+        child
+            .stdin
+            .take()
+            .expect("commitlint stdin should be piped")
+            .write_all(message)
+            .expect("commit message should be written to commitlint");
+        let output = child.wait_with_output().expect("commitlint should finish");
+        let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
+        combined.push_str(&String::from_utf8_lossy(&output.stderr));
+        (output.status.success(), combined)
+    }
+
+    #[test]
+    fn commitlint_config_declares_no_control_chars_and_footer_leading_blank() {
+        let config = fs::read_to_string(crate::workspace_root().join("commitlint.config.mjs"))
+            .expect("commitlint.config.mjs should be readable");
+        assert!(config.contains("\"no-control-chars\""));
+        assert!(config.contains("\"footer-leading-blank\""));
+    }
+
+    #[test]
+    fn commitlint_accepts_clean_messages_without_output() {
+        let lf = "feat(commitlint): add `no-control-chars` rule\n\nFirst body line.\nNote: body \
+                  lines may hold `backticks`.\n";
+        let crlf = lf.replace('\n', "\r\n");
+        for message in [lf.to_string(), crlf] {
+            let (success, output) = commitlint_output(message.as_bytes());
+            assert!(success, "clean message should pass: {message:?}\n{output}");
+            assert!(
+                output.is_empty(),
+                "footer-leading-blank must stay silent: {output:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn commitlint_rejects_every_control_byte_in_subject() {
+        for byte in [0x00_u8, 0x07, 0x08, 0x09, 0x0b, 0x0c, 0x1b, 0x7f] {
+            let mut message = b"feat: bad ".to_vec();
+            message.push(byte);
+            message.extend_from_slice(b" subject\n");
+            let (success, output) = commitlint_output(&message);
+            let hex = format!("0x{byte:02x}");
+            assert!(!success, "control byte {hex} should fail:\n{output}");
+            assert!(
+                output.contains("no-control-chars"),
+                "{hex} should name the rule:\n{output}"
+            );
+            assert!(output.contains(&hex), "{hex} should be reported:\n{output}");
+        }
+    }
+
+    #[test]
+    fn commitlint_rejects_control_byte_in_body() {
+        let (success, output) = commitlint_output(b"feat: clean subject\n\nBody with \ttab.\n");
+        assert!(!success, "tab in body should fail:\n{output}");
+        assert!(
+            output.contains("no-control-chars"),
+            "body byte should name the rule:\n{output}"
+        );
+        assert!(
+            output.contains("0x09"),
+            "body byte should be reported as 0x09:\n{output}"
+        );
     }
 }
