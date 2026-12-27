@@ -308,21 +308,19 @@ impl Session {
     /// in place; the walk is where the cost of that choice is written down rather than paid
     /// silently here.
     ///
-    /// **A command that changed nothing records no step** (#285). The diagram's operations cannot
-    /// fail, so a command naming a figure it does not hold changes nothing, and neither does one
-    /// whose change gives the figure back as it was — a box at its smallest shrunk again, a line
-    /// at its shortest shrunk again, a connector resized, a figure brought forward or to the front
-    /// when it is already at the front, backward or to the back when it is already at the back, or
-    /// `Command::Clear` on an already empty diagram. **What comes back is this session**: the same
-    /// steps, the same position and the same diagram, so what was ahead of the position stays ahead
-    /// and a no-op discards no branch. Each command decides whether it changed anything and hands
-    /// back its recorded [`Affected`] scope when it did; nothing here compares two diagrams, which
-    /// a diagram has no way of doing.
-    ///
     /// **It delegates to [`try_perform`](Self::try_perform) and ignores `Noop` and `Invalid` alike**,
     /// returning this session unchanged in both cases. That keeps existing TUI and CLI callers
     /// working while a caller that needs to tell a no-op from a rejection asks
     /// [`try_perform`](Self::try_perform) directly.
+    ///
+    /// **A command that changed nothing records no step** (#285): a `Noop` whose change gives the
+    /// figure back as it was — a box at its smallest shrunk again, a line at its shortest shrunk
+    /// again, a figure brought forward or to the front when it is already at the front, backward or
+    /// to the back when it is already at the back, or `Command::Clear` on an already empty diagram —
+    /// and an `Invalid` naming a figure the diagram does not hold, a figure of the wrong kind, or a
+    /// violated endpoint or target precondition both leave the history untouched. **What comes back
+    /// is this session**: the same steps, the same position and the same diagram, so what was ahead
+    /// of the position stays ahead and neither a no-op nor a rejection discards a branch.
     #[must_use]
     pub fn perform(&self, command: Command) -> Self {
         match self.try_perform(command) {
