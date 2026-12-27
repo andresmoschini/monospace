@@ -953,6 +953,43 @@ impl Shape {
         }
     }
 
+    /// This figure with the targeted endpoint set to an absolute point.
+    ///
+    /// Non-connector figures come back unchanged. The targeted endpoint becomes
+    /// [`EndpointAt::Absolute`] at `at`, preserving its terminal style and leaving the other
+    /// endpoint untouched. Its leaving direction is `leaving` when given, and otherwise the one it
+    /// already leaves in ([`Endpoint::leaving`]) — which for an attached endpoint is derived from
+    /// its anchor rather than resolved against `diagram`, so even a reference to a figure the
+    /// diagram does not hold is rescued. An attached endpoint becomes an absolute one even when
+    /// `at` coincides with the cell it resolved to, so the shape differs from the one it was.
+    #[must_use]
+    pub fn with_endpoint_point(&self, end: End, at: Pos, leaving: Option<Direction>) -> Self {
+        let Self::Connector { from, to, stroke } = self else {
+            return self.clone();
+        };
+
+        let point_endpoint = |ep: &Endpoint| Endpoint {
+            at: EndpointAt::Absolute {
+                at,
+                leaving: leaving.unwrap_or_else(|| ep.leaving()),
+            },
+            terminal: ep.terminal.clone(),
+        };
+
+        match end {
+            End::From => Self::Connector {
+                from: point_endpoint(from),
+                to: to.clone(),
+                stroke: stroke.clone(),
+            },
+            End::To => Self::Connector {
+                from: from.clone(),
+                to: point_endpoint(to),
+                stroke: stroke.clone(),
+            },
+        }
+    }
+
     /// This figure with the departure direction of the targeted detached endpoint replaced.
     ///
     /// Non-connector figures, connectors with an attached targeted endpoint ([`EndpointAt::Reference`]),
@@ -3343,6 +3380,121 @@ mod tests {
         };
         assert_eq!(box_shape.with_renamed_references(&mapping), box_shape);
         assert_eq!(line_shape.with_renamed_references(&mapping), line_shape);
+    }
+
+    /// Setting an absolute endpoint replaces its point and keeps its current leaving direction when
+    /// `leaving` is `None`, while an explicit `leaving` replaces the direction.
+    #[test]
+    fn with_endpoint_point_sets_an_absolute_endpoint() {
+        let glyph = Terminal::Glyph {
+            glyph: Glyph::new("▶").expect("one glyph"),
+        };
+        let connector = Shape::Connector {
+            from: Endpoint::absolute(Pos { x: 2, y: 3 }, Direction::Right, Terminal::Arm),
+            to: Endpoint::absolute(Pos { x: 8, y: 3 }, Direction::Left, glyph.clone()),
+            stroke: light(),
+        };
+        let at = Pos { x: 4, y: 5 };
+
+        assert_eq!(
+            connector.with_endpoint_point(End::From, at, None),
+            Shape::Connector {
+                from: Endpoint::absolute(at, Direction::Right, Terminal::Arm),
+                to: Endpoint::absolute(Pos { x: 8, y: 3 }, Direction::Left, glyph.clone()),
+                stroke: light(),
+            },
+            "the from end keeps its leaving direction and the to end is untouched"
+        );
+        assert_eq!(
+            connector.with_endpoint_point(End::To, at, Some(Direction::Up)),
+            Shape::Connector {
+                from: Endpoint::absolute(Pos { x: 2, y: 3 }, Direction::Right, Terminal::Arm),
+                to: Endpoint::absolute(at, Direction::Up, glyph),
+                stroke: light(),
+            }
+        );
+    }
+
+    /// Setting an attached endpoint to a point converts it into an absolute one, preserving its
+    /// terminal and the other endpoint; with `leaving` absent it takes the anchor's leaving
+    /// direction, which needs no diagram and so rescues even a broken reference.
+    #[test]
+    fn with_endpoint_point_converts_a_reference_and_derives_leaving_from_its_anchor() {
+        let symbol = Terminal::Symbol {
+            style: monospace_core::SymbolStyleName::from("solid"),
+        };
+        let (diagram, box_id) = Diagram::new().add(box_at(0));
+        let attached = Endpoint::reference(
+            Reference::new(box_id, Anchor::Bottom, Delta { dx: 1, dy: 1 }, 2),
+            symbol.clone(),
+        );
+        let connector = Shape::Connector {
+            from: attached.clone(),
+            to: Endpoint::absolute(Pos { x: 8, y: 3 }, Direction::Left, Terminal::Arm),
+            stroke: light(),
+        };
+        let at = Pos { x: 4, y: 5 };
+
+        assert_eq!(
+            connector.with_endpoint_point(End::From, at, None),
+            Shape::Connector {
+                from: Endpoint::absolute(at, Direction::Down, symbol.clone()),
+                to: Endpoint::absolute(Pos { x: 8, y: 3 }, Direction::Left, Terminal::Arm),
+                stroke: light(),
+            }
+        );
+        assert_eq!(
+            connector.with_endpoint_point(End::From, at, Some(Direction::Left)),
+            Shape::Connector {
+                from: Endpoint::absolute(at, Direction::Left, symbol.clone()),
+                to: Endpoint::absolute(Pos { x: 8, y: 3 }, Direction::Left, Terminal::Arm),
+                stroke: light(),
+            }
+        );
+
+        // Converting to the very cell the reference resolved to still changes the shape, because
+        // a reference and a point are different positions.
+        let resolved = attached
+            .resolve(&diagram)
+            .expect("the reference names a box side");
+        assert_ne!(
+            connector.with_endpoint_point(End::From, resolved, None),
+            connector
+        );
+
+        // A reference to an identity the diagram does not hold is rescued all the same.
+        let missing = ShapeId::new(NonZeroU16::new(99).expect("no test names zero"));
+        let broken = Shape::Connector {
+            from: Endpoint::reference(
+                Reference::new(missing, Anchor::Top, Delta::ZERO, 0),
+                Terminal::Arm,
+            ),
+            to: Endpoint::absolute(Pos { x: 8, y: 3 }, Direction::Left, Terminal::Arm),
+            stroke: light(),
+        };
+        assert_eq!(
+            broken.with_endpoint_point(End::From, at, None),
+            Shape::Connector {
+                from: Endpoint::absolute(at, Direction::Up, Terminal::Arm),
+                to: Endpoint::absolute(Pos { x: 8, y: 3 }, Direction::Left, Terminal::Arm),
+                stroke: light(),
+            }
+        );
+    }
+
+    /// A box and a line have no endpoints to set, so they come back unchanged.
+    #[test]
+    fn with_endpoint_point_on_a_box_or_line_is_unchanged() {
+        let at = Pos { x: 1, y: 1 };
+
+        assert_eq!(
+            box_at(0).with_endpoint_point(End::From, at, Some(Direction::Up)),
+            box_at(0)
+        );
+        assert_eq!(
+            line_at(0).with_endpoint_point(End::To, at, None),
+            line_at(0)
+        );
     }
 
     /// A box answers its four anchors in the canonical `[Top, Right, Bottom, Left]` order, each
