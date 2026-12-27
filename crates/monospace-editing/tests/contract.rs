@@ -1309,6 +1309,97 @@ fn reattaching_an_already_attached_end_records_one_step() {
 }
 
 #[test]
+fn hanging_an_end_from_a_broken_reference_attaches_it_to_a_valid_target() {
+    let (diagram, box_id) = Diagram::new().add(small_box(ORIGIN));
+    let terminal = Terminal::Glyph {
+        glyph: Glyph::new("◆").expect("\"◆\" is one glyph"),
+    };
+    let broken = Shape::Connector {
+        from: Endpoint::reference(
+            Reference::new(id(99), Anchor::Right, Delta { dx: 1, dy: 1 }, 2),
+            terminal.clone(),
+        ),
+        to: Endpoint::absolute(Pos { x: 10, y: 3 }, Direction::Left, Terminal::Arm),
+        stroke: Stroke::from("light"),
+    };
+    let (diagram, connector_id) = diagram.add(broken.clone());
+    let session = Session::new(diagram);
+
+    let hung = session.perform(Command::Hang {
+        id: connector_id,
+        end: End::From,
+        target: box_id,
+        anchor: Anchor::Bottom,
+    });
+    assert!(hung.can_undo(), "attaching a broken end records one step");
+    assert_eq!(hung.affected_by_undo(), Some(Affected::One(connector_id)));
+
+    let Shape::Connector { from, to, stroke } = hung.diagram().get(connector_id).unwrap() else {
+        panic!("the figure must be a connector");
+    };
+    assert_eq!(
+        from.at,
+        EndpointAt::Reference(Reference::new(box_id, Anchor::Bottom, Delta::ZERO, 0)),
+        "the dangling reference is replaced with a valid one"
+    );
+    assert_eq!(from.terminal, terminal, "the terminal is preserved");
+    assert_eq!(
+        *to,
+        Endpoint::absolute(Pos { x: 10, y: 3 }, Direction::Left, Terminal::Arm),
+        "the other end is untouched"
+    );
+    assert_eq!(*stroke, Stroke::from("light"));
+
+    let undone = hung.undo();
+    assert_eq!(
+        undone.diagram().get(connector_id),
+        Some(&broken),
+        "one undo restores the dangling reference"
+    );
+}
+
+#[test]
+fn reattaching_an_attached_end_to_a_missing_or_connector_target_preserves_it() {
+    let session = Session::new(the_fixture());
+    let hung = session.perform(Command::Hang {
+        id: id(3),
+        end: End::From,
+        target: id(1),
+        anchor: Anchor::Bottom,
+    });
+    let held = hung.diagram().get(id(3)).cloned().expect("connector");
+
+    for (label, target) in [("missing", id(99)), ("connector", id(3))] {
+        let attempted = hung.perform(Command::Hang {
+            id: id(3),
+            end: End::From,
+            target,
+            anchor: Anchor::Top,
+        });
+        assert_eq!(
+            attempted.diagram().get(id(3)),
+            Some(&held),
+            "a {label} target preserves the already-attached reference"
+        );
+        let Shape::Connector { from, .. } = attempted.diagram().get(id(3)).unwrap() else {
+            panic!("the figure must be a connector");
+        };
+        assert_eq!(
+            from.at,
+            EndpointAt::Reference(Reference::new(id(1), Anchor::Bottom, Delta::ZERO, 0)),
+            "the held reference to the valid target is unchanged"
+        );
+
+        let undone = attempted.undo();
+        assert_eq!(
+            picture_in(undone.diagram(), FIXTURE),
+            picture_in(session.diagram(), FIXTURE),
+            "the invalid re-attach to a {label} target records no step"
+        );
+    }
+}
+
+#[test]
 fn hanging_an_end_with_a_nonzero_gap_resets_it_in_one_step() {
     let session = Session::new(the_fixture());
     let hung = session.perform(Command::Hang {
