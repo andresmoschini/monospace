@@ -12,11 +12,16 @@
 //! window: the smallest and largest coordinates the drawing stamps, or `null` when
 //! nothing was stamped.
 //!
-//! `MonospaceSession` is the stateful one: `open` reads description text or an object into
-//! `monospace_editing::Session`, `perform` and `add` change it, `undo` and `redo` walk
-//! its history, `serialize` writes description text, `describe` snapshots the diagram as
-//! an object, `render` draws a window of it, and `footprint` measures the diagram that
-//! stands now. The Rust session is replaced inside the
+//! `geometryDescription(description)` answers each figure's resolved geometry without
+//! a window: bounds, anchors, and connector endpoints, with `null` for an unresolved
+//! reference or a free point's anchor cell.
+//!
+//! `MonospaceSession` is the stateful one: `open` reads description text or an object
+//! into `monospace_editing::Session`, `perform` and `add` change it, `preview`
+//! simulates a command without changing it, `undo` and `redo` walk its history,
+//! `serialize` writes description text, `describe` snapshots the diagram as an object,
+//! `render` draws a window of it, `footprint` measures the diagram that stands now, and
+//! `geometry` answers its resolved geometry. The Rust session is replaced inside the
 //! object, so TypeScript sees a mutable session while the model still hands out no
 //! `&mut Session` and no `&mut Diagram`.
 //!
@@ -1670,8 +1675,10 @@ fn affected_to_js(affected: Option<Affected>) -> JsValue {
 }
 
 /// Serializes a value at this boundary with missing fields as `null`, not
-/// `undefined`: the facade promises `null` for an untouched owner, for an id that a
-/// call has none of, and for an empty footprint at the root of the answer.
+/// `undefined`: the facade promises `null` for an untouched owner, for an unresolved
+/// connector endpoint, for an `anchorCell` that has no reference anchor (a free
+/// point), for an id that a call has none of, and for an empty footprint at the root
+/// of the answer.
 fn to_js<T>(value: &T) -> Result<JsValue, JsValue>
 where
     T: Serialize,
