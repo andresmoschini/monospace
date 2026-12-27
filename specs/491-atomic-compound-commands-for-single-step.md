@@ -1,5 +1,7 @@
 ---
-status: draft
+status: implemented
+decided: "#507"
+implemented: "#507"
 date: 2026-12-27
 ---
 
@@ -289,7 +291,9 @@ All rules are verified by contract tests in `crates/monospace-editing/tests/cont
   `preview_returns_outcome_without_mutating_session_or_history`.
 - Rules 4–7: `try_perform_classifies_missing_id_and_incompatible_shape_kinds_as_invalid`,
   `try_perform_classifies_endpoint_and_target_precondition_failures_as_invalid`,
-  `try_perform_classifies_unchanged_applicable_commands_as_noop`.
+  `try_perform_classifies_unchanged_applicable_commands_as_noop`,
+  `try_perform_classifies_hanging_and_attached_end_noops`,
+  `try_perform_classifies_empty_clear_import_and_line_noops`.
 - Rules 8–11: `batch_applies_single_target_commands_as_one_undo_step_with_affected_one`,
   `batch_clear_and_import_records_one_whole_step`,
   `batch_across_multiple_shapes_records_affected_whole`,
