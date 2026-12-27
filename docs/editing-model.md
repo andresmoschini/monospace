@@ -98,6 +98,7 @@ command says, and one more meaning is one more arm.
 | `Clear`                                     | the diagram is emptied, preserving the counter                           | `clear`                                          |
 | `Import { diagram }`                        | retained figures appended in one step                                    | `add`, then `replace`                            |
 | `Remove { id }`                             | the figure is taken out                                                  | `remove`                                         |
+| `Batch { commands }`                        | subcommands run in order as one atomic step                              | each subcommand's own change                     |
 
 The commands above are what [`docs/model.md`](model.md) calls _The initial set_ for shapes: enough
 to work with, and no promise that this is the final number. `Hang` is the one that shows what the
@@ -180,8 +181,16 @@ the same `(target, anchor)` with zero offset and standoff, when `target` is abse
 when `target` is a connector, or when the result produces an equal shape (#285).
 
 `Backward`, `ToFront` and `ToBack` are the same mapping at the other end and at the absolute scale:
-each asks the diagram whether the figure would move and hands back `None` when it would not, so a
+each asks the diagram whether the figure would move and hands back `Noop` when it would not, so a
 figure already at the front or the back records no step (#285).
+
+`Batch { commands }` evaluates each subcommand in order against the diagram the previous one left,
+and records the final diagram as one step. If any subcommand at index `i` is `Invalid`, the whole
+batch is invalid with `BatchStepFailed { index: i, error }` and the session is untouched (atomic
+rollback). A batch whose applied subcommands cancel out to the starting diagram is `Noop`, and
+nesting beyond `MAX_BATCH_DEPTH = 8` (with the outermost batch at depth 1) fails atomically with
+`BatchDepthExceeded`. Its `Affected` is `One(id)` only when every applied subcommand touched that
+same single figure and `Whole` otherwise; `Noop` subcommands are ignored when accumulating it.
 
 ## 3. A command operates on the session
 
@@ -248,7 +257,7 @@ and it is why the command is stored rather than derived.
 **A step also records the scope its command touched, as `Affected::One(id)` for a single target or
 `Affected::Whole` for a whole-diagram command, and for one command that is not the command's to
 say.** Every command that carries an `id` names it there; `Add` carries no identity, because the
-diagram assigns one, so `apply_to` hands the identity back beside the diagram and the step records
+diagram assigns one, so `evaluate` hands the identity back beside the diagram and the step records
 it. **`Hang` names the connector whose end moved**, not the `target` it hangs from: what the step
 changed is the figure a walk over the history has to find. Whole-diagram commands (`Clear` and
 `Import`) record `Affected::Whole` when they actually change the diagram — even when only one figure
@@ -275,20 +284,48 @@ interpret: it holds what the command answered and what the diagram looked like a
 draws no conclusion from the pair. §3 says why that conclusion is available and _Deliberately
 unresolved_ says what is left to write.
 
-**A command that changes nothing records no step.** The diagram's operations cannot fail, so a
-command naming a figure the diagram does not hold changes nothing, and neither does one whose change
-gives back the figure it found — a box at its smallest shrunk again, a line at its shortest shrunk
-again, a connector resized, a figure brought forward or to the front when it is already at the
-front, or backward or to the back when it is already at the back, a figure set to the stroke it
-already has, or `Clear` on an already empty diagram. **A step is a change**, and a step that gives
-the same diagram back is one `Undo` presses past: a person who presses it once sees nothing happen.
+**Evaluation has three typed outcomes.** `Command::evaluate` answers `Applied { diagram, affected }`
+when the diagram changed, `Noop` when the command is applicable but leaves the diagram as it found
+it, and `Invalid(CommandError)` when a precondition of the diagram it was given fails. **Every
+`Noop` records no step and every `Invalid` records no step**: a change that gives back the figure it
+found — a box at its smallest shrunk again, a line at its shortest shrunk again, a connector
+resized, a figure brought forward or to the front at the front, backward or to the back at the back,
+a figure set to the stroke it already has, `MoveEndpoint` on an absolute endpoint with `out` alone,
+or `Clear` on an already empty diagram — is `Noop`, and a command naming a figure the diagram does
+not hold, a figure of the wrong kind, or an endpoint or target that violates its precondition is
+`Invalid` with the matching `CommandError` variant: `ShapeNotFound`, `IncompatibleShapeKind`,
+`InvalidTarget`, `EndpointAlreadyAbsolute`, `EndpointIsReference`, `UnresolvedReference`,
+`BatchStepFailed`, or `BatchDepthExceeded`. **A step is a change**, and a step that gives the same
+diagram back is one `Undo` presses past: a person who presses it once sees nothing happen.
 
 **What answers it is the command, and not the caller.** The session does not ask what was meant; it
-asks the command what it did, and `apply_to` answers with the diagram it leaves or with nothing at
-all. **Why not** recording the step and letting `Undo` skip it: the empty steps stay in the history,
-and `can_undo` stops being answerable without walking it. **Why not** comparing the two diagrams in
-the session: a diagram holds no equality of its own, and the command already knows whether it
-changed anything and what scope it touched.
+asks the command what it did, and `evaluate` answers with the diagram it leaves, `Noop`, or
+`Invalid(error)`. **Why not** recording the step and letting `Undo` skip it: the empty steps stay in
+the history, and `can_undo` stops being answerable without walking it. **Why not** comparing the two
+diagrams in the session: a diagram holds no equality of its own, and the command already knows
+whether it changed anything, what scope it touched, and why it was rejected.
+
+**`Session::try_perform` returns the typed outcome and `Session::perform` delegates to it**, giving
+back the new session on `Applied` and the unchanged session on `Noop` or `Invalid`; that keeps the
+fluent `session = session.perform(command)` chain for the TUI and CLI. **`Session::preview` runs the
+same evaluation over `&Command` and returns `PreviewOutcome`** — the diagram it would leave on
+`Applied`, or `Noop` or `Invalid(CommandError)` — without mutating the session, recording history,
+or discarding the redo branch, so a client can show what a command would do before committing to it.
+`CommandError` implements `Display` and `std::error::Error`, so a caller can surface its message
+directly.
+
+**A `Batch` is one step whose outcome is evaluated over the sequence.** It runs each subcommand
+against the diagram the previous one left and stops on the first `Invalid`, wrapping it as
+`BatchStepFailed { index, error }` with the diagram discarded (atomic rollback). A batch that
+applied nothing is `Noop`; one that applied two or more subcommands whose effect cancels out to the
+starting diagram — same `shape_count()` and equal `shapes()` in drawing order — is also `Noop`,
+without deriving `PartialEq` on `Diagram`. Its `Affected` is `One(id)` only when every applied
+subcommand touched that same one figure, and `Whole` otherwise; `Noop` subcommands are ignored when
+accumulating it. Nesting is bounded by `MAX_BATCH_DEPTH = 8` with the outermost `Batch` at depth 1,
+and a deeper entry returns `Invalid(BatchDepthExceeded)` atomically. **Why not** widen `Affected` to
+a list of identities: it stays `Copy` and shared across `perform`, `undo`, and `redo`. **Why not**
+treat any batch with an applied step as a change: a cancelling sequence would record a step that
+changes nothing.
 
 **A command that changes nothing leaves the history untouched, what was ahead included.** The
 position does not move, so a no-op between a give-back and a redo discards no branch. **A branch is
@@ -374,6 +411,15 @@ drawing order (after dropping connectors naming figures outside the remaining se
 ## 9. Properties worth testing
 
 - Giving back every step in order reaches the diagram the session was created over.
+- `Session::try_perform` records a step only on `Applied`; `Noop` and `Invalid` leave the diagram,
+  the history and the redo branch untouched, and `Session::perform` ignores both.
+- `Session::preview` returns the outcome for `&Command` without mutating the session, recording
+  history, or discarding pending redo steps.
+- A failing `Batch` rolls back atomically, reports the failing index and inner error, and preserves
+  the redo branch; an empty, all-`Noop` or net-zero cancelling `Batch` is `Noop`; a batch nested 8
+  levels deep applies and 9 levels deep is `Invalid(BatchDepthExceeded)`.
+- A batch's `Affected` is `One(id)` when every applied subcommand touched that same figure and
+  `Whole` otherwise.
 - Redoing them reaches the diagram the session held before any of it was given back.
 - A step records the scope its command touched — `Affected::One(id)` for single-target commands (the
   command's `id`, or for `Add` the identity the diagram assigned) and `Affected::Whole` for
