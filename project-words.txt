@@ -12,7 +12,7 @@ cdylib
 checksummed
 codegen
 COLORTERM
-commitlintrc
+commitlint
 crossterm
 ditaa
 doctests

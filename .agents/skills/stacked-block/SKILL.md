@@ -10,7 +10,7 @@ description: >-
 
 # Stacked Block Workflow
 
-> **Synced from:** `monospace-studio` commit `1daa4a8` (`monospace-studio` owns the canonical copy
+> **Synced from:** `monospace-studio` commit `c3a92a0` (`monospace-studio` owns the canonical copy
 > of this skill; adapted here to Monospace's `cargo xtask verify` / `cargo xtask check` gate
 > commands and native `specs/NNN-<slug>.md` / stacked-PR contracts).
 
