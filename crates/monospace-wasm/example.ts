@@ -863,6 +863,50 @@ assertInvalid(
   "preview of a missing figure",
 );
 
+// `preview` also preserves a pending redo step, and a malformed window throws naming
+// the field without changing the session or its redo stack.
+assertApplied(
+  geometrySession.perform({ kind: "move", id: 1, by: { dx: 1, dy: 0 } }),
+  1,
+  "move before preview with pending redo",
+);
+if (geometrySession.undo() !== 1 || !geometrySession.canRedo()) {
+  throw new Error("undo must leave a pending redo step for preview");
+}
+const previewRedoBefore = geometrySession.serialize();
+const previewRedoUndo = geometrySession.canUndo();
+assertApplied(
+  geometrySession.preview({ kind: "clear" }, previewWindow),
+  "whole",
+  "preview with pending redo",
+);
+if (
+  geometrySession.serialize() !== previewRedoBefore ||
+  geometrySession.canUndo() !== previewRedoUndo ||
+  !geometrySession.canRedo()
+) {
+  throw new Error("preview must keep a pending redo step and the session unchanged");
+}
+let refusedPreviewWindow = false;
+try {
+  geometrySession.preview({ kind: "clear" }, { x: 0, y: 0, width: -1, height: 4 });
+} catch (error) {
+  if (!(error instanceof Error) || !error.message.includes("`width`")) {
+    throw error;
+  }
+  refusedPreviewWindow = true;
+}
+if (!refusedPreviewWindow) {
+  throw new Error("preview must refuse a malformed window naming `width`");
+}
+if (
+  geometrySession.serialize() !== previewRedoBefore ||
+  geometrySession.canUndo() !== previewRedoUndo ||
+  !geometrySession.canRedo()
+) {
+  throw new Error("a refused preview window must leave the session and redo stack unchanged");
+}
+
 // `setEndpointPoint` moves a connector end to a free point in one step.
 const pointSession = MonospaceSession.open({
   next_id: 3,
