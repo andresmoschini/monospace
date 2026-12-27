@@ -238,6 +238,17 @@ and a side is the only one of the nine an endpoint has an unambiguous relationsh
 what keeps the question in _Attachment_ answerable, since a side has an outside and a corner does
 not.
 
+**The anchor queries are public.** `Shape::anchor` answers the cell of one side or `None` when the
+kind answers no anchor, and `Shape::anchors` answers the four side centers in canonical order
+`[Top, Right, Bottom, Left]` as `ResolvedAnchor` values pairing each cell with the leaving direction
+of its own side; a connector answers `None` to both. `Endpoint::resolve_geometry` resolves one
+endpoint to a `ResolvedEndpoint` whose `terminal_cell` includes the reference's `offset` and
+`effective_out` while `anchor_cell` is the base anchor cell on the target figure, or `None` for an
+absolute endpoint; a reference that does not resolve answers `None`. `Diagram::geometry` returns a
+`ShapeGeometry` for every figure in drawing order back to front, the same order `shapes` yields,
+with a box's or line's `size` equal to the extent its anchors are measured on and a connector's
+unresolved endpoints as `None` rather than an error.
+
 ## 6. Attachment
 
 A connector's endpoint is a position, the direction the connector leaves it in, and a terminal —
