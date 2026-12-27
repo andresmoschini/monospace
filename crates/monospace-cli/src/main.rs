@@ -553,9 +553,10 @@ fn demonstrate(diagram: Diagram, window: Window) -> String {
     out.push_str(&picture(session.diagram(), &catalog, window));
 
     // The arrow's `from` is already a reference to the box's right side in the shipped description.
-    // Because `Command::Hang` now only attaches detached endpoints, this command leaves the
-    // already-attached endpoint unchanged, changes nothing, and records no step (#285) — so the
-    // fifth picture opens on the same picture the fourth does.
+    // `Command::Hang` re-attaches an already-attached endpoint, so this command sets the end to the
+    // same side with zero offset and standoff it already holds; the shape comes back equal, changes
+    // nothing, and records no step (#285) — so the fifth picture opens on the same picture the
+    // fourth does.
     //
     // A description whose tenth entry is not a connector, one with no tenth entry at all, and one
     // whose record names nothing at `(14, 3)`, all have nothing to hang. Two of those the guard

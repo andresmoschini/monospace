@@ -141,6 +141,10 @@ pub enum Command {
         leaving: Option<Direction>,
     },
     /// One end of a connector hangs from one of `target`'s four sides.
+    ///
+    /// A detached or already-attached endpoint becomes a reference to `target`'s side with zero
+    /// offset and standoff, so re-attaching replaces target, anchor, offset and standoff; hanging
+    /// where the end already hangs is no change.
     Hang {
         /// The connector whose end is being hung.
         id: ShapeId,
