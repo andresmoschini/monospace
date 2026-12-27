@@ -86,6 +86,11 @@ Every branch follows this exact discipline:
    - **Stage new specs before running `verify`:** on any branch creating `specs/NNN-<slug>.md`, run
      `git add specs/...` before `cargo xtask verify` so `specs`, `numbering`, and `render` see the
      new file via `git ls-files`.
+   - **Windows/PowerShell commit hygiene:** never pass multiline commit messages or messages
+     containing backticks inside double-quoted `-m "..."` in PowerShell (PowerShell expands
+     `` `t ``/`` `f ``/`` `v ``/`` `n ``/`` `e `` into literal control characters). Always pass the
+     message through a UTF-8 file (`git commit -F <file>`) or a single-quoted here-string
+     (`@' ... '@ | git commit -F -`).
    - **Iterate fast, gate at every boundary:** use focused checks (such as
      `cargo xtask check [step...]`, `cargo check -p <crate>`, or `cargo test -p <crate>`) while
      iterating; run `cargo xtask verify` (runs `fix`, then `check`) at **every commit** and PR
