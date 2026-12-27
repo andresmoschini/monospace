@@ -698,7 +698,7 @@ enum CommandInput {
         id: NonZeroU16,
         end: EndTarget,
         at: PosDescription,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "leaving")]
         leaving: Option<Leaving>,
     },
     Batch {
@@ -2472,6 +2472,25 @@ mod tests {
             ),
         ];
         assert_refusals(cases);
+    }
+
+    /// A malformed `setEndpointPoint.leaving` is refused naming `leaving`, not as a
+    /// bare serde variant or type error.
+    #[test]
+    fn a_malformed_set_endpoint_point_leaving_is_refused_by_name() {
+        for leaving in [r#""diagonal""#, "123"] {
+            let wire = format!(
+                r#"{{ "kind": "setEndpointPoint", "id": 1, "end": "from",
+                     "at": {{ "x": 0, "y": 0 }}, "leaving": {leaving} }}"#
+            );
+            let error = serde_json::from_str::<CommandInput>(&wire)
+                .expect_err("a malformed leaving must be refused");
+            let message = error.to_string();
+            assert!(
+                message.contains("`leaving`"),
+                "error for {wire} did not name `leaving`: {message}"
+            );
+        }
     }
 
     /// Rule 8 — an unknown command kind, a missing field, a zero identity and an
