@@ -2493,6 +2493,88 @@ mod tests {
         }
     }
 
+    /// Malformed `setEndpointPoint` and `batch` commands are refused before any
+    /// session change, naming the offending field or subcommand.
+    #[test]
+    fn malformed_new_commands_are_refused() {
+        let session = object_session(
+            r#"{ "next_id": 2, "shapes": [{ "kind": "box", "id": 1,
+                "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 },
+                "stroke": "light" }] }"#,
+        );
+        let before = serialize_session(&session).expect("the session serializes");
+
+        for (wire, needle) in [
+            (
+                r#"{ "kind": "setEndpointPoint", "id": 0, "end": "from",
+                     "at": { "x": 0, "y": 0 } }"#,
+                "`id`",
+            ),
+            (
+                r#"{ "kind": "setEndpointPoint", "id": 1, "end": "from",
+                     "at": { "x": 0, "y": 0.5 } }"#,
+                "`y`",
+            ),
+            (
+                r#"{ "kind": "setEndpointPoint", "id": 1, "end": "from" }"#,
+                "missing field `at`",
+            ),
+            (
+                r#"{ "kind": "batch", "commands": {} }"#,
+                "expected a sequence",
+            ),
+            (
+                r#"{ "kind": "batch", "commands": [
+                     { "kind": "move", "id": 0, "by": { "dx": 1, "dy": 0 } }
+                   ] }"#,
+                "`id`",
+            ),
+            (
+                r#"{ "kind": "batch", "commands": [{ "kind": "teleport" }] }"#,
+                "teleport",
+            ),
+        ] {
+            let error = serde_json::from_str::<CommandInput>(wire)
+                .expect_err("a malformed command must be refused");
+            let message = error.to_string();
+            assert!(
+                message.contains(needle),
+                "error for {wire} did not name {needle}: {message}"
+            );
+        }
+
+        assert_eq!(
+            serialize_session(&session).expect("the session still serializes"),
+            before
+        );
+    }
+
+    /// `preview` refuses a malformed window naming the field before evaluating any
+    /// command, exactly as `render` does.
+    #[test]
+    fn preview_refuses_malformed_windows_by_field_name() {
+        for (window, needle) in [
+            (r#"{ "x": 0, "y": 0, "width": -1, "height": 3 }"#, "`width`"),
+            (
+                r#"{ "x": 0, "y": 0, "width": 4, "height": 1.5 }"#,
+                "`height`",
+            ),
+            (r#"{ "x": 40000, "y": 0, "width": 4, "height": 3 }"#, "`x`"),
+            (r#"{ "y": 0, "width": 4, "height": 3 }"#, "`x`"),
+        ] {
+            let error = match serde_json::from_str::<WindowRect>(window) {
+                Ok(rect) => rect
+                    .window()
+                    .expect_err("a malformed window must be refused"),
+                Err(error) => error.to_string(),
+            };
+            assert!(
+                error.contains(needle),
+                "window {window} did not name {needle}: {error}"
+            );
+        }
+    }
+
     /// Rule 8 — an unknown command kind, a missing field, a zero identity and an
     /// unknown shape kind are refused by the deserializer, and a session asked nothing
     /// is unchanged.
