@@ -783,6 +783,53 @@ if (
   );
 }
 
+// A connector referencing a missing figure resolves its broken endpoint to `null`
+// across serde_wasm_bindgen on both geometry surfaces.
+const unresolvedDescription: Description = {
+  next_id: 3,
+  shapes: [
+    {
+      kind: "connector",
+      id: 1,
+      from: {
+        at: { kind: "reference", shape: 99, anchor: "right" },
+        terminal: { kind: "arm" },
+      },
+      to: { at: { kind: "point", x: 4, y: 1 }, leaving: "left", terminal: { kind: "arm" } },
+      stroke: "light",
+    },
+    {
+      kind: "connector",
+      id: 2,
+      from: { at: { kind: "point", x: 0, y: 1 }, leaving: "right", terminal: { kind: "arm" } },
+      to: {
+        at: { kind: "reference", shape: 98, anchor: "left" },
+        terminal: { kind: "arm" },
+      },
+      stroke: "light",
+    },
+  ],
+};
+const unresolvedStatelessGeometry: ShapeGeometry[] = geometryDescription(unresolvedDescription);
+const unresolvedSession = MonospaceSession.open(unresolvedDescription);
+const unresolvedSessionGeometry: ShapeGeometry[] = unresolvedSession.geometry();
+for (const surface of [
+  { label: "geometryDescription", geometry: unresolvedStatelessGeometry },
+  { label: "session.geometry", geometry: unresolvedSessionGeometry },
+]) {
+  const missingFrom = surface.geometry[0];
+  const missingTo = surface.geometry[1];
+  if (missingFrom?.kind !== "connector" || missingTo?.kind !== "connector") {
+    throw new Error(`${surface.label} must answer connector geometry`);
+  }
+  assertNull(missingFrom.from, `${surface.label} unresolved from endpoint`);
+  assertNull(missingTo.to, `${surface.label} unresolved to endpoint`);
+  if (missingFrom.to === null || missingTo.from === null) {
+    throw new Error(`${surface.label} must resolve the point endpoints`);
+  }
+}
+unresolvedSession.free();
+
 // `preview` simulates without touching the session, its history or pending redo.
 const previewBefore = geometrySession.serialize();
 const previewWindow = { x: 0, y: 0, width: 12, height: 4 };
