@@ -3141,6 +3141,70 @@ mod tests {
         );
     }
 
+    /// A connector whose endpoint holds a reference to a figure the diagram does not hold can be
+    /// re-attached to a valid target: the dangling reference is replaced like any other, keeping
+    /// the terminal and the other endpoint.
+    #[test]
+    fn with_endpoint_attached_re_attaches_a_broken_reference_to_a_valid_target() {
+        let (diagram, box_id) = Diagram::new().add(box_at(0));
+        let missing = ShapeId::new(NonZeroU16::new(99).expect("no test names zero"));
+        let dangling = Reference::new(missing, Anchor::Right, Delta { dx: 1, dy: 1 }, 2);
+        let terminal = Terminal::Symbol {
+            style: monospace_core::SymbolStyleName::from("solid"),
+        };
+        let other_end = Endpoint::absolute(Pos { x: 20, y: 20 }, Direction::Left, Terminal::Arm);
+        let connector = Shape::Connector {
+            from: Endpoint::reference(dangling, terminal.clone()),
+            to: other_end.clone(),
+            stroke: light(),
+        };
+        let target_ref = Reference::new(box_id, Anchor::Bottom, Delta::ZERO, 0);
+
+        assert_eq!(
+            connector.with_endpoint_attached(End::From, target_ref, &diagram),
+            Shape::Connector {
+                from: Endpoint::reference(target_ref, terminal),
+                to: other_end,
+                stroke: light(),
+            }
+        );
+    }
+
+    /// An already-attached reference survives an attempt to re-attach it to a missing figure or to
+    /// a connector, on either end.
+    #[test]
+    fn with_endpoint_attached_preserves_an_attached_reference_for_a_missing_or_connector_target() {
+        let (diagram, box_id) = Diagram::new().add(box_at(0));
+        let (diagram, other_connector_id) = diagram.add(Shape::Connector {
+            from: Endpoint::absolute(Pos { x: 0, y: 4 }, Direction::Right, Terminal::Arm),
+            to: Endpoint::absolute(Pos { x: 5, y: 4 }, Direction::Left, Terminal::Arm),
+            stroke: light(),
+        });
+        let held_from = Reference::new(box_id, Anchor::Right, Delta { dx: 1, dy: 0 }, 2);
+        let held_to = Reference::new(box_id, Anchor::Left, Delta { dx: -1, dy: 0 }, 3);
+        let connector = Shape::Connector {
+            from: Endpoint::reference(held_from, Terminal::Arm),
+            to: Endpoint::reference(held_to, Terminal::Arm),
+            stroke: light(),
+        };
+        let missing = ShapeId::new(NonZeroU16::new(99).expect("no test names zero"));
+        let missing_ref = Reference::new(missing, Anchor::Top, Delta::ZERO, 0);
+        let connector_ref = Reference::new(other_connector_id, Anchor::Top, Delta::ZERO, 0);
+
+        for reference in [missing_ref, connector_ref] {
+            assert_eq!(
+                connector.with_endpoint_attached(End::From, reference, &diagram),
+                connector,
+                "the held from reference is preserved"
+            );
+            assert_eq!(
+                connector.with_endpoint_attached(End::To, reference, &diagram),
+                connector,
+                "the held to reference is preserved"
+            );
+        }
+    }
+
     #[test]
     fn with_endpoint_attached_on_non_connector_is_unchanged() {
         let mut diagram = Diagram::new();
