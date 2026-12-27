@@ -475,6 +475,26 @@ fn each_command_becomes_one_of_the_diagrams_eight_operations() {
     );
 
     assert_eq!(
+        after(&Command::SetEndpointPoint {
+            id: id(3),
+            end: End::From,
+            at: Pos { x: 3, y: 3 },
+            leaving: Some(Direction::Up),
+        }),
+        after_operating(|diagram| {
+            let updated = diagram.get(id(3)).map(|shape| {
+                shape.with_endpoint_point(End::From, Pos { x: 3, y: 3 }, Some(Direction::Up))
+            });
+            if let Some(updated) = updated {
+                diagram.replace(id(3), updated)
+            } else {
+                diagram.clone()
+            }
+        }),
+        "`SetEndpointPoint` is `replace` with the endpoint set to a point"
+    );
+
+    assert_eq!(
         after(&Command::Hang {
             id: id(3),
             end: End::From,
@@ -1487,6 +1507,67 @@ fn set_endpoint_point_rescues_a_broken_reference() {
         "the broken reference is rescued using its anchor's leaving direction"
     );
     assert_eq!(pointed.affected_by_undo(), Some(Affected::One(id(1))));
+}
+
+#[test]
+fn set_endpoint_point_that_changes_nothing_records_no_step() {
+    let session = Session::new(the_fixture());
+    let initial_pic = picture_in(session.diagram(), FIXTURE);
+
+    let same_leaving_absent = session.perform(Command::SetEndpointPoint {
+        id: id(3),
+        end: End::From,
+        at: Pos { x: 0, y: 4 },
+        leaving: None,
+    });
+    assert_eq!(
+        picture_in(same_leaving_absent.diagram(), FIXTURE),
+        initial_pic,
+        "setting an absolute endpoint to its own point with the same leaving direction changes nothing"
+    );
+    assert!(
+        !same_leaving_absent.can_undo(),
+        "an absolute endpoint already at the point with the same leaving direction records no step"
+    );
+
+    let same_leaving_given = session.perform(Command::SetEndpointPoint {
+        id: id(3),
+        end: End::From,
+        at: Pos { x: 0, y: 4 },
+        leaving: Some(Direction::Right),
+    });
+    assert_eq!(
+        picture_in(same_leaving_given.diagram(), FIXTURE),
+        initial_pic
+    );
+    assert!(
+        !same_leaving_given.can_undo(),
+        "an identical explicit leaving direction records no step"
+    );
+
+    let non_connector = session.perform(Command::SetEndpointPoint {
+        id: id(1),
+        end: End::From,
+        at: Pos { x: 9, y: 9 },
+        leaving: Some(Direction::Up),
+    });
+    assert_eq!(picture_in(non_connector.diagram(), FIXTURE), initial_pic);
+    assert!(
+        !non_connector.can_undo(),
+        "setting a point on a non-connector records no step"
+    );
+
+    let missing = session.perform(Command::SetEndpointPoint {
+        id: id(99),
+        end: End::From,
+        at: Pos { x: 9, y: 9 },
+        leaving: Some(Direction::Up),
+    });
+    assert_eq!(picture_in(missing.diagram(), FIXTURE), initial_pic);
+    assert!(
+        !missing.can_undo(),
+        "setting a point on a missing figure records no step"
+    );
 }
 
 #[test]
