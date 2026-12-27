@@ -67,8 +67,8 @@ use monospace_core::{
 };
 use monospace_description::{parse as parse_description, serialize as serialize_description};
 use monospace_diagram::{
-    Anchor, Delta, Diagram, End, Endpoint as DiagramEndpoint, Reference, Shape as DiagramShape,
-    ShapeId,
+    Anchor, Delta, Diagram, End, Endpoint as DiagramEndpoint, Reference, ResolvedAnchor,
+    ResolvedEndpoint, Shape as DiagramShape, ShapeGeometry, ShapeId,
 };
 use monospace_editing::{Affected, Command as EditingCommand, Session};
 use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
@@ -947,6 +947,132 @@ struct RenderedPicture {
     owners: Vec<Vec<Option<u16>>>,
 }
 
+/// The rectangle a figure reaches: origin plus size, the same shape the model holds.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+struct BoundsOutput {
+    x: i16,
+    y: i16,
+    width: u16,
+    height: u16,
+}
+
+/// One of a figure's four sides resolved to the cell it stands on and the direction a
+/// connector leaves it in.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+struct ResolvedAnchorOutput {
+    anchor: AnchorDescription,
+    cell: PosDescription,
+    leaving: Leaving,
+}
+
+impl From<ResolvedAnchor> for ResolvedAnchorOutput {
+    fn from(resolved: ResolvedAnchor) -> Self {
+        Self {
+            anchor: resolved.anchor.into(),
+            cell: resolved.cell.into(),
+            leaving: resolved.leaving.into(),
+        }
+    }
+}
+
+/// One connector endpoint resolved to the cells a client overlays: where its terminal
+/// stands, the base anchor cell (absent for a free point, spelled `null`), and the
+/// direction it leaves in.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct ResolvedEndpointOutput {
+    terminal_cell: PosDescription,
+    anchor_cell: Option<PosDescription>,
+    leaving: Leaving,
+}
+
+impl From<ResolvedEndpoint> for ResolvedEndpointOutput {
+    fn from(resolved: ResolvedEndpoint) -> Self {
+        Self {
+            terminal_cell: resolved.terminal_cell.into(),
+            anchor_cell: resolved.anchor_cell.map(Into::into),
+            leaving: resolved.leaving.into(),
+        }
+    }
+}
+
+/// One figure's resolved geometry, tagged by `kind`: a box or a line carries its bounds
+/// and its four cardinal anchors in `[top, right, bottom, left]` order, a connector
+/// carries both endpoints with `null` for a reference that does not resolve.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum ShapeGeometryOutput {
+    Box {
+        id: u16,
+        bounds: BoundsOutput,
+        anchors: [ResolvedAnchorOutput; 4],
+    },
+    Line {
+        id: u16,
+        bounds: BoundsOutput,
+        orientation: Orientation,
+        anchors: [ResolvedAnchorOutput; 4],
+    },
+    Connector {
+        id: u16,
+        from: Option<ResolvedEndpointOutput>,
+        to: Option<ResolvedEndpointOutput>,
+    },
+}
+
+impl From<ShapeGeometry> for ShapeGeometryOutput {
+    fn from(geometry: ShapeGeometry) -> Self {
+        match geometry {
+            ShapeGeometry::Box {
+                id,
+                at,
+                size,
+                anchors,
+            } => Self::Box {
+                id: ordinal_of(id),
+                bounds: bounds_of(at, size),
+                anchors: anchors.map(Into::into),
+            },
+            ShapeGeometry::Line {
+                id,
+                at,
+                size,
+                orientation,
+                anchors,
+            } => Self::Line {
+                id: ordinal_of(id),
+                bounds: bounds_of(at, size),
+                orientation: orientation.into(),
+                anchors: anchors.map(Into::into),
+            },
+            ShapeGeometry::Connector { id, from, to } => Self::Connector {
+                id: ordinal_of(id),
+                from: from.map(Into::into),
+                to: to.map(Into::into),
+            },
+        }
+    }
+}
+
+fn bounds_of(at: Pos, size: monospace_core::Size) -> BoundsOutput {
+    BoundsOutput {
+        x: at.x,
+        y: at.y,
+        width: size.width,
+        height: size.height,
+    }
+}
+
+/// The resolved geometry of every figure in `diagram`, in drawing order.
+fn geometry_of(diagram: &Diagram) -> Vec<ShapeGeometryOutput> {
+    diagram.geometry().into_iter().map(Into::into).collect()
+}
+
+/// The resolved geometry of the diagram a description object holds.
+fn geometry_description(description: Description) -> Vec<ShapeGeometryOutput> {
+    geometry_of(&description.into())
+}
+
 /// The ordinal an identity writes, read back out of its `Display` — the only door the
 /// core leaves open, and the one the file reader uses for the same answer.
 fn ordinal_of(id: ShapeId) -> u16 {
@@ -1048,6 +1174,20 @@ pub fn footprint_description_js(description: JsValue) -> Result<JsValue, JsValue
     let description: Description =
         serde_wasm_bindgen::from_value(description).map_err(|error| thrown(&error.to_string()))?;
     to_js(&footprint_description(description))
+}
+
+/// Answers the resolved geometry of every figure in a typed description object, in
+/// drawing order, or of a session by [`MonospaceSession::geometry`].
+///
+/// # Errors
+///
+/// Throws when the description is malformed, naming the field, exactly as
+/// `renderDescription` refuses the same malformed description.
+#[wasm_bindgen(js_name = geometryDescription)]
+pub fn geometry_description_js(description: JsValue) -> Result<JsValue, JsValue> {
+    let description: Description =
+        serde_wasm_bindgen::from_value(description).map_err(|error| thrown(&error.to_string()))?;
+    to_js(&geometry_description(description))
 }
 
 /// Renders a typed description object into the caller's window, answering the text
@@ -1233,6 +1373,16 @@ impl MonospaceSession {
     pub fn footprint(&self) -> Result<JsValue, JsValue> {
         to_js(&footprint_session(&self.session))
     }
+
+    /// The resolved geometry of every figure in the diagram that stands now, in
+    /// drawing order, independent of any window.
+    ///
+    /// # Errors
+    ///
+    /// Throws when the geometry could not be serialized to a JavaScript object.
+    pub fn geometry(&self) -> Result<JsValue, JsValue> {
+        to_js(&geometry_of(self.session.diagram()))
+    }
 }
 
 /// Opens description text as a session with an empty history.
@@ -1399,8 +1549,9 @@ mod tests {
     use monospace_editing::{Affected, Command as EditingCommand};
 
     use super::{
-        CommandInput, Description, FootprintDescription, RenderedPicture, ShapeInput, WindowRect,
-        add_shape, describe_session, footprint_description, footprint_session, open_description,
+        CommandInput, Description, FootprintDescription, RenderedPicture, ShapeGeometryOutput,
+        ShapeInput, WindowRect, add_shape, describe_session, footprint_description,
+        footprint_session, geometry_description, geometry_of, open_description,
         open_object_description, perform_command, redo_session, render_description, render_session,
         serialize_session, undo_session,
     };
@@ -3110,5 +3261,108 @@ mod tests {
                 "error for {wire} did not name {expected_field}: {message}"
             );
         }
+    }
+
+    /// 07 §5.3 — the resolved geometry spells the description's own enums, camel cases
+    /// `terminalCell` and `anchorCell`, spells a free point's missing anchor cell as
+    /// `null`, and keeps the four anchors in `[top, right, bottom, left]` order.
+    #[test]
+    fn geometry_description_spells_bounds_anchors_and_connector_endpoints() {
+        use serde_json::json;
+
+        let description: Description = serde_json::from_str(
+            r#"{
+                "next_id": 5,
+                "shapes": [
+                    { "kind": "box", "id": 1, "at": { "x": 0, "y": 0 },
+                      "size": { "width": 4, "height": 3 }, "stroke": "light" },
+                    { "kind": "line", "id": 2, "at": { "x": 6, "y": 0 }, "len": 3,
+                      "orientation": "vertical", "stroke": "light" },
+                    { "kind": "connector", "id": 3,
+                      "from": { "at": { "kind": "reference", "shape": 1, "anchor": "right",
+                                        "offset": { "dx": 1, "dy": 0 }, "out": 1 },
+                                "terminal": { "kind": "arm" } },
+                      "to": { "at": { "kind": "point", "x": 9, "y": 2 }, "leaving": "left",
+                              "terminal": { "kind": "arm" } },
+                      "stroke": "light" },
+                    { "kind": "connector", "id": 4,
+                      "from": { "at": { "kind": "reference", "shape": 99, "anchor": "top" },
+                                "terminal": { "kind": "arm" } },
+                      "to": { "at": { "kind": "point", "x": 0, "y": 5 }, "leaving": "up",
+                              "terminal": { "kind": "arm" } },
+                      "stroke": "light" }
+                ]
+            }"#,
+        )
+        .expect("the geometry fixture parses");
+        let geometry = geometry_description(description);
+        let value = serde_json::to_value(&geometry).expect("the geometry serializes");
+
+        assert_eq!(value[0]["kind"], "box");
+        assert_eq!(value[0]["id"], 1);
+        assert_eq!(
+            value[0]["bounds"],
+            json!({ "x": 0, "y": 0, "width": 4, "height": 3 })
+        );
+        let anchors = value[0]["anchors"].as_array().expect("four anchors");
+        assert_eq!(anchors.len(), 4);
+        let names: Vec<&str> = anchors
+            .iter()
+            .filter_map(|anchor| anchor["anchor"].as_str())
+            .collect();
+        assert_eq!(names, vec!["top", "right", "bottom", "left"]);
+        assert_eq!(
+            anchors[1],
+            json!({ "anchor": "right", "cell": { "x": 3, "y": 1 }, "leaving": "right" })
+        );
+
+        assert_eq!(value[1]["kind"], "line");
+        assert_eq!(value[1]["orientation"], "vertical");
+        assert_eq!(
+            value[1]["bounds"],
+            json!({ "x": 6, "y": 0, "width": 1, "height": 3 })
+        );
+        assert_eq!(
+            value[1]["anchors"][0],
+            json!({ "anchor": "top", "cell": { "x": 6, "y": 0 }, "leaving": "up" })
+        );
+
+        assert_eq!(value[2]["kind"], "connector");
+        assert_eq!(
+            value[2]["from"],
+            json!({
+                "terminalCell": { "x": 5, "y": 1 },
+                "anchorCell": { "x": 3, "y": 1 },
+                "leaving": "right"
+            })
+        );
+        assert_eq!(
+            value[2]["to"],
+            json!({
+                "terminalCell": { "x": 9, "y": 2 },
+                "anchorCell": null,
+                "leaving": "left"
+            })
+        );
+        assert_eq!(value[3]["from"], serde_json::Value::Null);
+        assert_eq!(
+            value[3]["to"],
+            json!({
+                "terminalCell": { "x": 0, "y": 5 },
+                "anchorCell": null,
+                "leaving": "up"
+            })
+        );
+
+        let session = object_session(
+            r#"{ "next_id": 2, "shapes": [{ "kind": "box", "id": 1,
+                "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 },
+                "stroke": "light" }] }"#,
+        );
+        let session_geometry: Vec<ShapeGeometryOutput> = geometry_of(session.diagram());
+        let session_value =
+            serde_json::to_value(&session_geometry).expect("the session geometry serializes");
+        assert_eq!(session_value[0]["kind"], "box");
+        assert_eq!(session_value[0]["bounds"]["width"], 4);
     }
 }
