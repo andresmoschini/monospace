@@ -122,6 +122,94 @@ export interface Delta {
   dy: number;
 }
 
+/** A cell coordinate in diagram space. */
+export interface Pos {
+  x: number;
+  y: number;
+}
+
+/** The rectangle a figure reaches: origin plus size. */
+export interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** One of a figure's four sides resolved to the cell it stands on and the direction a
+ * connector leaves it in. */
+export interface ResolvedAnchor {
+  anchor: Anchor;
+  cell: Pos;
+  leaving: Direction;
+}
+
+/** One connector endpoint resolved to the cells a client overlays: where its terminal
+ * stands (includes `offset` and the effective `out`), the base anchor cell on the
+ * target figure (without either gap), or `null` for a free point, and the direction it
+ * leaves in. */
+export interface ResolvedEndpoint {
+  terminalCell: Pos;
+  anchorCell: Pos | null;
+  leaving: Direction;
+}
+
+/** One figure's resolved geometry. A box or a line carries its bounds and its four
+ * cardinal anchors in canonical `[top, right, bottom, left]` order; a connector carries
+ * both endpoints, each `null` when the endpoint is a reference that does not resolve. */
+export type ShapeGeometry =
+  | {
+      id: number;
+      kind: "box";
+      bounds: Bounds;
+      /** Always 4 entries in canonical order: top, right, bottom, left. */
+      anchors: [ResolvedAnchor, ResolvedAnchor, ResolvedAnchor, ResolvedAnchor];
+    }
+  | {
+      id: number;
+      kind: "line";
+      bounds: Bounds;
+      orientation: "horizontal" | "vertical";
+      /** Always 4 entries in canonical order: top, right, bottom, left. */
+      anchors: [ResolvedAnchor, ResolvedAnchor, ResolvedAnchor, ResolvedAnchor];
+    }
+  | {
+      id: number;
+      kind: "connector";
+      /** `null` when the endpoint is an unresolved reference. */
+      from: ResolvedEndpoint | null;
+      /** `null` when the endpoint is an unresolved reference. */
+      to: ResolvedEndpoint | null;
+    };
+
+/** Answers the resolved geometry of every figure in a typed description object, in
+ * drawing order (back-to-front), without a window. Stateless: the same description
+ * answers the same geometry every call. Throws, naming the field, on the same
+ * malformed descriptions `renderDescription` refuses. */
+export declare function geometryDescription(description: Description): ShapeGeometry[];
+
+/** The scope a recorded step touched: a figure id, or `"whole"` for a whole-diagram
+ * step. */
+export type Affected = number | "whole";
+
+/** The answer of `perform`: the command applied and recorded one step, it is
+ * applicable but changed nothing, or it violates a precondition of the current
+ * diagram — the last naming its `reason`. */
+export type PerformResult =
+  { kind: "applied"; affected: Affected } | { kind: "noop" } | { kind: "invalid"; reason: string };
+
+/** The answer of `preview`: the same three outcomes as `perform`, with the picture
+ * of the window and the resolved geometry of the diagram the command would leave. */
+export type PreviewResult =
+  | {
+      kind: "applied";
+      affected: Affected;
+      picture: RenderedPicture;
+      geometry: ShapeGeometry[];
+    }
+  | { kind: "noop" }
+  | { kind: "invalid"; reason: string };
+
 /** One of a figure's four sides. There is no corner and no center. */
 export type Anchor = "top" | "right" | "bottom" | "left";
 
@@ -154,10 +242,11 @@ export interface RenderedPicture {
  *
  * `open` takes description text or a plain description object; `perform` and `add`
  * record steps; `undo` and `redo` walk the history. `serialize` writes description
- * text, `describe` snapshots the diagram as an object, and `render` draws a window
- * of it. Ids are the diagram's nonzero identities
- * carried as numbers, and a call that has no id to answer answers `null`, never
- * `undefined`. `free()` releases the object, and any call after it throws. */
+ * text, `describe` snapshots the diagram as an object, `render` draws a window of it,
+ * `geometry` answers the resolved geometry of every figure, and `preview` simulates a
+ * command without touching the session or its history. Ids are the diagram's nonzero
+ * identities carried as numbers, and a call that has no id to answer answers `null`,
+ * never `undefined`. `free()` releases the object, and any call after it throws. */
 export class MonospaceSession {
   private constructor();
 
@@ -170,11 +259,21 @@ export class MonospaceSession {
    * the field, when the description is malformed. */
   static open(description: Description): MonospaceSession;
 
-  /** Carries a command out and answers the id of the figure the recorded step
-   * touched, `"whole"` for a whole-diagram command, or `null` when the command
-   * changed nothing and recorded no step. Throws, naming what is wrong, on a
-   * malformed command and leaves the session untouched. */
-  perform(command: Command): number | "whole" | null;
+  /** Carries a command out and answers its outcome: `applied` with the scope the
+   * recorded step touched (a figure id, or `"whole"`), `noop` when the command is
+   * applicable but changes nothing, or `invalid` with the reason when it violates a
+   * precondition of the current diagram. `noop` and `invalid` leave the diagram,
+   * the history and any pending redo step untouched. Throws, naming what is wrong,
+   * on a malformed command (or a `batch` nested deeper than 64 levels) and leaves
+   * the session untouched. */
+  perform(command: Command): PerformResult;
+
+  /** Simulates a command against the current diagram without changing the session or
+   * its history, answering the same three outcomes as `perform`; on `applied` the
+   * answer also carries the picture of the window and the resolved geometry of the
+   * diagram the command would leave. Throws, naming what is wrong, on a malformed
+   * command or window (or a `batch` nested deeper than 64 levels). */
+  preview(command: Command, window: WindowRect): PreviewResult;
 
   /** Adds a figure to the front of the drawing order, records a step and answers the
    * id the diagram assigned. Throws, naming what is wrong, on a malformed shape. */
@@ -182,11 +281,11 @@ export class MonospaceSession {
 
   /** Gives the step behind the position back, answering the id it touched,
    * `"whole"` for a whole-diagram step, or `null` at the oldest position. */
-  undo(): number | "whole" | null;
+  undo(): Affected | null;
 
   /** Carries the step ahead of the position out again, answering the id it touched,
    * `"whole"` for a whole-diagram step, or `null` at the newest position. */
-  redo(): number | "whole" | null;
+  redo(): Affected | null;
 
   /** Whether there is a step behind the position. */
   canUndo(): boolean;
@@ -211,6 +310,10 @@ export class MonospaceSession {
    * each call, never cached. The span can be 65536 cells, which no `WindowRect`
    * holds. */
   footprint(): Footprint | null;
+
+  /** The resolved geometry of every figure in the diagram that stands now, in drawing
+   * order (back-to-front), independent of any window. */
+  geometry(): ShapeGeometry[];
 
   /** Releases the object; any call after it throws. */
   free(): void;
@@ -247,4 +350,6 @@ export type Command =
   | { kind: "add"; shape: ShapeInput }
   | { kind: "remove"; id: number }
   | { kind: "clear" }
-  | { kind: "import"; diagram: Description };
+  | { kind: "import"; diagram: Description }
+  | { kind: "setEndpointPoint"; id: number; end: End; at: Pos; leaving?: Direction }
+  | { kind: "batch"; commands: Command[] };

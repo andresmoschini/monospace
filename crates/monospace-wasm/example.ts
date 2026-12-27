@@ -6,13 +6,53 @@
  * The quality gate typechecks this file against the hand-written facade (`index.d.ts`).
  * The release smoke test also runs it against the packaged WebAssembly module.
  */
-import { MonospaceSession, footprintDescription, renderDescription } from "./index.js";
-import type { Command, Description, Footprint } from "./index.js";
+import {
+  MonospaceSession,
+  footprintDescription,
+  geometryDescription,
+  renderDescription,
+} from "./index.js";
+import type {
+  Affected,
+  Command,
+  Description,
+  Footprint,
+  PerformResult,
+  PreviewResult,
+  ShapeGeometry,
+} from "./index.js";
 
 // Typecheck the factory-only contract without executing the invalid constructor.
 if (false) {
   // @ts-expect-error Use MonospaceSession.open to create a session.
   new MonospaceSession();
+}
+
+/** Asserts a `perform` or `preview` answer is `applied` with the expected scope. */
+function assertApplied(
+  result: PerformResult | PreviewResult,
+  affected: Affected,
+  label: string,
+): void {
+  if (result.kind !== "applied" || result.affected !== affected) {
+    throw new Error(
+      `${label} must be applied with affected ${String(affected)}, got ${JSON.stringify(result)}`,
+    );
+  }
+}
+
+/** Asserts a `perform` or `preview` answer is `noop`. */
+function assertNoop(result: PerformResult | PreviewResult, label: string): void {
+  if (result.kind !== "noop") {
+    throw new Error(`${label} must be noop, got ${JSON.stringify(result)}`);
+  }
+}
+
+/** Asserts a `perform` or `preview` answer is `invalid` with a reason mentioning `needle`. */
+function assertInvalid(result: PerformResult | PreviewResult, needle: string, label: string): void {
+  if (result.kind !== "invalid" || !result.reason.includes(needle)) {
+    throw new Error(`${label} must be invalid mentioning ${needle}, got ${JSON.stringify(result)}`);
+  }
 }
 
 const drawing: Description = {
@@ -169,6 +209,7 @@ const commands: Command[] = [
   { kind: "detachEndpoint", id: 3, end: "from" },
   { kind: "setEndpointLeaving", id: 3, end: "from", leaving: "down" },
   { kind: "hang", id: 3, end: "from", target: 1, anchor: "right" },
+  { kind: "setEndpointPoint", id: 3, end: "from", at: { x: 5, y: 1 }, leaving: "right" },
   { kind: "forward", id: 1 },
   { kind: "backward", id: 1 },
   { kind: "toFront", id: 1 },
@@ -186,7 +227,10 @@ const commands: Command[] = [
 ];
 
 for (const command of commands) {
-  session.perform(command);
+  const outcome: PerformResult = session.perform(command);
+  if (outcome.kind === "invalid") {
+    throw new Error(`${command.kind} must not be invalid: ${outcome.reason}`);
+  }
 }
 
 if (!session.canUndo()) {
@@ -266,10 +310,12 @@ assertNull(
   emptySession.render({ x: 0, y: 0, width: 2, height: 2 }).owners[0]?.[0],
   "session.render untouched cell",
 );
-assertNull(
+assertInvalid(
   emptySession.perform({ kind: "move", id: 1, by: { dx: 0, dy: 0 } }),
-  "perform on a no-op command",
+  "shape 1",
+  "perform on a missing figure",
 );
+assertNoop(emptySession.perform({ kind: "clear" }), "clear on an empty diagram");
 assertNull(emptySession.undo(), "undo at the oldest position");
 assertNull(emptySession.redo(), "redo at the newest position");
 
@@ -292,9 +338,7 @@ const clearSession = MonospaceSession.open({
     },
   ],
 });
-if (clearSession.perform({ kind: "clear" }) !== "whole") {
-  throw new Error('clear of a nonempty diagram must answer "whole"');
-}
+assertApplied(clearSession.perform({ kind: "clear" }), "whole", "clear of a nonempty diagram");
 if (clearSession.describe().next_id !== 1 || clearSession.describe().shapes.length !== 0) {
   throw new Error("clear must empty the diagram and preserve next_id");
 }
@@ -316,9 +360,7 @@ if (clearSession.describe().next_id !== 1 || clearSession.describe().shapes.leng
   throw new Error("undo must restore the cleared diagram");
 }
 const canUndoBeforeNoOp = clearSession.canUndo();
-if (clearSession.perform({ kind: "clear" }) !== null) {
-  throw new Error("clear of an empty diagram must be a no-op");
-}
+assertNoop(clearSession.perform({ kind: "clear" }), "clear of an empty diagram");
 if (clearSession.canUndo() !== canUndoBeforeNoOp || !clearSession.canRedo()) {
   throw new Error("a no-op clear must leave canUndo and canRedo untouched");
 }
@@ -374,9 +416,7 @@ const attachedSession = MonospaceSession.open({
   ],
 });
 const beforeClear = attachedSession.serialize();
-if (attachedSession.perform({ kind: "clear" }) !== "whole") {
-  throw new Error('clear of the attached example must answer "whole"');
-}
+assertApplied(attachedSession.perform({ kind: "clear" }), "whole", "clear of the attached example");
 const clearedJson = attachedSession.serialize();
 if (attachedSession.undo() !== "whole") {
   throw new Error('undo of clear must answer "whole"');
@@ -387,13 +427,12 @@ if (attachedSession.serialize() !== beforeClear) {
 if (attachedSession.redo() !== "whole") {
   throw new Error('redo of clear must answer "whole"');
 }
-if (attachedSession.perform({ kind: "clear" }) !== null) {
-  throw new Error("a second clear on an empty diagram must answer null");
-}
+assertNoop(attachedSession.perform({ kind: "clear" }), "a second clear on an empty diagram");
 // Reopen the cleared description and confirm numbering continues from 3.
 const reopenedCleared = MonospaceSession.open(clearedJson);
-if (reopenedCleared.perform({ kind: "clear" }) !== null || reopenedCleared.canUndo()) {
-  throw new Error("clearing a fresh empty session must answer null and keep canUndo false");
+assertNoop(reopenedCleared.perform({ kind: "clear" }), "clear of a reopened empty diagram");
+if (reopenedCleared.canUndo()) {
+  throw new Error("clearing a fresh empty session must keep canUndo false");
 }
 if (
   reopenedCleared.add({
@@ -413,7 +452,12 @@ attachedSession.undo();
 if (!attachedSession.canRedo()) {
   throw new Error("undoing a move must leave redo available");
 }
-if (attachedSession.perform({ kind: "clear" }) !== "whole" || attachedSession.canRedo()) {
+assertApplied(
+  attachedSession.perform({ kind: "clear" }),
+  "whole",
+  "changing clear from behind the end",
+);
+if (attachedSession.canRedo()) {
   throw new Error("a changing clear from behind the end must discard redo");
 }
 attachedSession.free();
@@ -547,9 +591,11 @@ const importSource: Description = {
     },
   ],
 };
-if (importSession.perform({ kind: "import", diagram: importSource }) !== "whole") {
-  throw new Error('changing import must answer "whole"');
-}
+assertApplied(
+  importSession.perform({ kind: "import", diagram: importSource }),
+  "whole",
+  "changing import",
+);
 const afterImport = importSession.describe();
 const appendedIds = afterImport.shapes.slice(beforeImportCount).map((s) => s.id);
 if (afterImport.next_id !== 6 || JSON.stringify(appendedIds) !== JSON.stringify([3, 4, 5])) {
@@ -559,18 +605,18 @@ if (afterImport.next_id !== 6 || JSON.stringify(appendedIds) !== JSON.stringify(
 }
 const afterImportJson = importSession.serialize();
 
-// No-op imports right after a "whole" step still answer null.
-if (importSession.perform({ kind: "import", diagram: { next_id: 2, shapes: [] } }) !== null) {
-  throw new Error("empty import after whole step must answer null");
-}
-if (
+// No-op imports right after a "whole" step still answer noop.
+assertNoop(
+  importSession.perform({ kind: "import", diagram: { next_id: 2, shapes: [] } }),
+  "empty import after whole step",
+);
+assertNoop(
   importSession.perform({
     kind: "import",
     diagram: { next_id: 3, shapes: [importSource.shapes[1]] },
-  }) !== null
-) {
-  throw new Error("all-omitted import must answer null");
-}
+  }),
+  "all-omitted import",
+);
 
 // Undo leaves redo pending; verify malformed imports throw naming the offending field
 // and preserve both the snapshot and the pending redo result.
@@ -659,7 +705,224 @@ const repeatedAnswer = repeatedImportSession.perform({
     ],
   },
 });
-if (repeatedAnswer !== "whole" || repeatedImportSession.describe().shapes.length !== 2) {
+assertApplied(repeatedAnswer, "whole", "repeated source id import");
+if (repeatedImportSession.describe().shapes.length !== 2) {
   throw new Error("repeated source id replacement must apply before rule 3 omission");
 }
 repeatedImportSession.free();
+
+// 07 §3 and §5.3: resolved geometry on both surfaces, the typed outcomes of
+// `perform` and `preview`, `setEndpointPoint`, and the atomic `batch`.
+const geometrySession = MonospaceSession.open({
+  next_id: 4,
+  shapes: [
+    {
+      kind: "box",
+      id: 1,
+      at: { x: 0, y: 0 },
+      size: { width: 4, height: 3 },
+      stroke: "light",
+    },
+    {
+      kind: "connector",
+      id: 2,
+      from: {
+        at: { kind: "reference", shape: 1, anchor: "right" },
+        terminal: { kind: "arm" },
+      },
+      to: {
+        at: { kind: "point", x: 9, y: 1 },
+        leaving: "left",
+        terminal: { kind: "arm" },
+      },
+      stroke: "light",
+    },
+    {
+      kind: "line",
+      id: 3,
+      at: { x: 6, y: 0 },
+      len: 3,
+      orientation: "vertical",
+      stroke: "light",
+    },
+  ],
+});
+const descriptionGeometry: ShapeGeometry[] = geometryDescription(geometrySession.describe());
+const sessionGeometry: ShapeGeometry[] = geometrySession.geometry();
+if (JSON.stringify(descriptionGeometry) !== JSON.stringify(sessionGeometry)) {
+  throw new Error(
+    `geometryDescription and session.geometry disagree: ${JSON.stringify(descriptionGeometry)} vs ${JSON.stringify(sessionGeometry)}`,
+  );
+}
+const boxGeometry = sessionGeometry[0];
+if (boxGeometry?.kind !== "box") {
+  throw new Error("the first figure must be a box geometry");
+}
+if (JSON.stringify(boxGeometry.bounds) !== JSON.stringify({ x: 0, y: 0, width: 4, height: 3 })) {
+  throw new Error(`the box bounds are wrong: ${JSON.stringify(boxGeometry.bounds)}`);
+}
+if (boxGeometry.anchors.map((anchor) => anchor.anchor).join(",") !== "top,right,bottom,left") {
+  throw new Error(`the anchors are out of canonical order: ${JSON.stringify(boxGeometry.anchors)}`);
+}
+const connectorGeometry = sessionGeometry[1];
+if (
+  connectorGeometry?.kind !== "connector" ||
+  connectorGeometry.from === null ||
+  connectorGeometry.to === null
+) {
+  throw new Error(`the connector geometry is wrong: ${JSON.stringify(connectorGeometry)}`);
+}
+assertNull(connectorGeometry.to.anchorCell, "a free point endpoint's anchorCell");
+if (
+  connectorGeometry.from.anchorCell === null ||
+  connectorGeometry.from.anchorCell.x !== 3 ||
+  connectorGeometry.from.anchorCell.y !== 1
+) {
+  throw new Error(
+    `the attached endpoint's anchorCell is wrong: ${JSON.stringify(connectorGeometry.from)}`,
+  );
+}
+
+// `preview` simulates without touching the session, its history or pending redo.
+const previewBefore = geometrySession.serialize();
+const previewWindow = { x: 0, y: 0, width: 12, height: 4 };
+const previewMove: PreviewResult = geometrySession.preview(
+  { kind: "move", id: 1, by: { dx: 1, dy: 0 } },
+  previewWindow,
+);
+assertApplied(previewMove, 1, "preview of a move");
+if (previewMove.kind === "applied") {
+  if (previewMove.geometry[0]?.kind !== "box" || previewMove.geometry[0].bounds.x !== 1) {
+    throw new Error("preview geometry must describe the diagram the command would leave");
+  }
+  if (previewMove.picture.owners.length !== 4) {
+    throw new Error("preview picture must cover the requested window");
+  }
+}
+if (
+  geometrySession.serialize() !== previewBefore ||
+  geometrySession.canUndo() ||
+  geometrySession.canRedo()
+) {
+  throw new Error("preview must not change the diagram or history");
+}
+assertNoop(
+  geometrySession.preview({ kind: "move", id: 1, by: { dx: 0, dy: 0 } }, previewWindow),
+  "preview of a no-op move",
+);
+assertInvalid(
+  geometrySession.preview({ kind: "move", id: 99, by: { dx: 1, dy: 0 } }, previewWindow),
+  "shape 99",
+  "preview of a missing figure",
+);
+
+// `setEndpointPoint` moves a connector end to a free point in one step.
+const pointSession = MonospaceSession.open({
+  next_id: 3,
+  shapes: [
+    { kind: "box", id: 1, at: { x: 0, y: 0 }, size: { width: 4, height: 3 }, stroke: "light" },
+    {
+      kind: "connector",
+      id: 2,
+      from: {
+        at: { kind: "reference", shape: 1, anchor: "right" },
+        terminal: { kind: "arm" },
+      },
+      to: {
+        at: { kind: "point", x: 9, y: 1 },
+        leaving: "left",
+        terminal: { kind: "arm" },
+      },
+      stroke: "light",
+    },
+  ],
+});
+assertApplied(
+  pointSession.perform({ kind: "setEndpointPoint", id: 2, end: "from", at: { x: 7, y: 2 } }),
+  2,
+  "setEndpointPoint on an attached endpoint",
+);
+assertNoop(
+  pointSession.perform({ kind: "setEndpointPoint", id: 2, end: "from", at: { x: 7, y: 2 } }),
+  "setEndpointPoint on the same point",
+);
+if (pointSession.undo() !== 2) {
+  throw new Error("undo of setEndpointPoint must answer the connector id");
+}
+pointSession.free();
+
+// `batch` is one atomic step and reports the shared scope of its changes.
+const batchSession = MonospaceSession.open({
+  next_id: 3,
+  shapes: [
+    { kind: "box", id: 1, at: { x: 0, y: 0 }, size: { width: 4, height: 3 }, stroke: "light" },
+    { kind: "box", id: 2, at: { x: 8, y: 0 }, size: { width: 4, height: 3 }, stroke: "light" },
+  ],
+});
+assertApplied(
+  batchSession.perform({
+    kind: "batch",
+    commands: [
+      { kind: "move", id: 2, by: { dx: 1, dy: 0 } },
+      { kind: "resize", id: 2, by: { dx: 1, dy: 1 } },
+    ],
+  }),
+  2,
+  "batch touching one figure",
+);
+assertApplied(
+  batchSession.perform({
+    kind: "batch",
+    commands: [
+      { kind: "move", id: 1, by: { dx: 0, dy: 2 } },
+      { kind: "move", id: 2, by: { dx: 0, dy: 2 } },
+    ],
+  }),
+  "whole",
+  "batch touching two figures",
+);
+const beforeInvalidBatch = batchSession.serialize();
+assertInvalid(
+  batchSession.perform({
+    kind: "batch",
+    commands: [
+      { kind: "move", id: 1, by: { dx: 1, dy: 0 } },
+      { kind: "move", id: 99, by: { dx: 1, dy: 0 } },
+    ],
+  }),
+  "shape 99",
+  "batch with a failing step",
+);
+if (batchSession.serialize() !== beforeInvalidBatch) {
+  throw new Error("a failing batch must roll back every earlier step");
+}
+assertNoop(batchSession.perform({ kind: "batch", commands: [] }), "empty batch");
+
+// A batch nine levels deep parses at the wire and is `invalid` in the domain; one
+// level past the wire limit throws an Error instead of exhausting the stack.
+function nestedClear(depth: number): Command {
+  let command: Command = { kind: "clear" };
+  for (let level = 0; level < depth; level += 1) {
+    command = { kind: "batch", commands: [command] };
+  }
+  return command;
+}
+assertInvalid(
+  batchSession.perform(nestedClear(9)),
+  "batch nesting exceeds 8 levels",
+  "batch nine levels deep",
+);
+let refusedDeepBatch = false;
+try {
+  batchSession.perform(nestedClear(65));
+} catch (error) {
+  if (!(error instanceof Error) || !error.message.includes("wire limit")) {
+    throw error;
+  }
+  refusedDeepBatch = true;
+}
+if (!refusedDeepBatch) {
+  throw new Error("a batch 65 levels deep must throw a wire Error");
+}
+batchSession.free();
+geometrySession.free();
