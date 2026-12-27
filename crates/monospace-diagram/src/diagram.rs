@@ -5986,6 +5986,258 @@ mod tests {
         );
     }
 
+    /// An empty diagram reports no geometry at all.
+    #[test]
+    fn geometry_of_an_empty_diagram_is_empty() {
+        assert_eq!(Diagram::new().geometry(), Vec::<ShapeGeometry>::new());
+    }
+
+    /// Degenerate boxes keep their own size and collapse all four anchors onto their origin.
+    #[test]
+    fn geometry_reports_zero_by_zero_and_one_by_one_boxes() {
+        let at = Pos { x: 2, y: 3 };
+        let anchors = [
+            ResolvedAnchor {
+                anchor: Anchor::Top,
+                cell: at,
+                leaving: Direction::Up,
+            },
+            ResolvedAnchor {
+                anchor: Anchor::Right,
+                cell: at,
+                leaving: Direction::Right,
+            },
+            ResolvedAnchor {
+                anchor: Anchor::Bottom,
+                cell: at,
+                leaving: Direction::Down,
+            },
+            ResolvedAnchor {
+                anchor: Anchor::Left,
+                cell: at,
+                leaving: Direction::Left,
+            },
+        ];
+
+        for size in [
+            Size {
+                width: 0,
+                height: 0,
+            },
+            Size {
+                width: 1,
+                height: 1,
+            },
+        ] {
+            let (diagram, id) = Diagram::new().add(Shape::Box {
+                at,
+                size,
+                stroke: light(),
+                fill: None,
+                text: None,
+            });
+            assert_eq!(
+                diagram.geometry(),
+                vec![ShapeGeometry::Box {
+                    id,
+                    at,
+                    size,
+                    anchors,
+                }]
+            );
+        }
+    }
+
+    /// A zero-length line reports a flat box with zero extent along its orientation and collapses
+    /// every anchor onto its origin.
+    #[test]
+    fn geometry_reports_zero_length_lines_as_flat_boxes() {
+        let at = Pos { x: 2, y: 3 };
+        let anchors = [
+            ResolvedAnchor {
+                anchor: Anchor::Top,
+                cell: at,
+                leaving: Direction::Up,
+            },
+            ResolvedAnchor {
+                anchor: Anchor::Right,
+                cell: at,
+                leaving: Direction::Right,
+            },
+            ResolvedAnchor {
+                anchor: Anchor::Bottom,
+                cell: at,
+                leaving: Direction::Down,
+            },
+            ResolvedAnchor {
+                anchor: Anchor::Left,
+                cell: at,
+                leaving: Direction::Left,
+            },
+        ];
+
+        for (orientation, size) in [
+            (
+                Orientation::Horizontal,
+                Size {
+                    width: 0,
+                    height: 1,
+                },
+            ),
+            (
+                Orientation::Vertical,
+                Size {
+                    width: 1,
+                    height: 0,
+                },
+            ),
+        ] {
+            let (diagram, id) = Diagram::new().add(Shape::Line {
+                at,
+                len: 0,
+                orientation,
+                stroke: light(),
+            });
+            assert_eq!(
+                diagram.geometry(),
+                vec![ShapeGeometry::Line {
+                    id,
+                    at,
+                    size,
+                    orientation,
+                    anchors,
+                }]
+            );
+        }
+    }
+
+    /// Box geometry coordinates near `i16::MAX` saturate instead of wrapping into negative values.
+    #[test]
+    fn geometry_saturates_box_coordinates_near_i16_max() {
+        let at = Pos {
+            x: i16::MAX - 1,
+            y: i16::MAX - 1,
+        };
+        let (diagram, id) = Diagram::new().add(Shape::Box {
+            at,
+            size: Size {
+                width: 4,
+                height: 3,
+            },
+            stroke: light(),
+            fill: None,
+            text: None,
+        });
+
+        assert_eq!(
+            diagram.geometry(),
+            vec![ShapeGeometry::Box {
+                id,
+                at,
+                size: Size {
+                    width: 4,
+                    height: 3,
+                },
+                anchors: [
+                    ResolvedAnchor {
+                        anchor: Anchor::Top,
+                        cell: Pos {
+                            x: i16::MAX,
+                            y: i16::MAX - 1,
+                        },
+                        leaving: Direction::Up,
+                    },
+                    ResolvedAnchor {
+                        anchor: Anchor::Right,
+                        cell: Pos {
+                            x: i16::MAX,
+                            y: i16::MAX,
+                        },
+                        leaving: Direction::Right,
+                    },
+                    ResolvedAnchor {
+                        anchor: Anchor::Bottom,
+                        cell: Pos {
+                            x: i16::MAX,
+                            y: i16::MAX,
+                        },
+                        leaving: Direction::Down,
+                    },
+                    ResolvedAnchor {
+                        anchor: Anchor::Left,
+                        cell: Pos {
+                            x: i16::MAX - 1,
+                            y: i16::MAX,
+                        },
+                        leaving: Direction::Left,
+                    },
+                ],
+            }]
+        );
+    }
+
+    /// Line geometry coordinates near `i16::MAX` saturate instead of wrapping into negative values.
+    #[test]
+    fn geometry_saturates_line_coordinates_near_i16_max() {
+        let at = Pos {
+            x: i16::MAX - 1,
+            y: i16::MAX,
+        };
+        let (diagram, id) = Diagram::new().add(Shape::Line {
+            at,
+            len: 4,
+            orientation: Orientation::Horizontal,
+            stroke: light(),
+        });
+
+        assert_eq!(
+            diagram.geometry(),
+            vec![ShapeGeometry::Line {
+                id,
+                at,
+                size: Size {
+                    width: 4,
+                    height: 1,
+                },
+                orientation: Orientation::Horizontal,
+                anchors: [
+                    ResolvedAnchor {
+                        anchor: Anchor::Top,
+                        cell: Pos {
+                            x: i16::MAX,
+                            y: i16::MAX,
+                        },
+                        leaving: Direction::Up,
+                    },
+                    ResolvedAnchor {
+                        anchor: Anchor::Right,
+                        cell: Pos {
+                            x: i16::MAX,
+                            y: i16::MAX,
+                        },
+                        leaving: Direction::Right,
+                    },
+                    ResolvedAnchor {
+                        anchor: Anchor::Bottom,
+                        cell: Pos {
+                            x: i16::MAX,
+                            y: i16::MAX,
+                        },
+                        leaving: Direction::Down,
+                    },
+                    ResolvedAnchor {
+                        anchor: Anchor::Left,
+                        cell: Pos {
+                            x: i16::MAX - 1,
+                            y: i16::MAX,
+                        },
+                        leaving: Direction::Left,
+                    },
+                ],
+            }]
+        );
+    }
+
     /// A connector's geometry resolves each endpoint against the diagram, keeps an absolute
     /// endpoint's `anchor_cell` as `None`, and reports an unresolved reference as `None`.
     #[test]

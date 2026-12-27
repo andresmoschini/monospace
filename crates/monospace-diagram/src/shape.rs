@@ -3438,6 +3438,98 @@ mod tests {
         assert_eq!(connector(Terminal::Arm, Terminal::Arm).anchors(), None);
     }
 
+    /// Degenerate boxes and zero-length lines answer all four anchors without panicking, collapsing
+    /// every side onto the figure's origin.
+    #[test]
+    fn degenerate_boxes_and_zero_length_lines_answer_their_anchors() {
+        let expected = [
+            (Anchor::Top, Pos { x: 2, y: 3 }, Direction::Up),
+            (Anchor::Right, Pos { x: 2, y: 3 }, Direction::Right),
+            (Anchor::Bottom, Pos { x: 2, y: 3 }, Direction::Down),
+            (Anchor::Left, Pos { x: 2, y: 3 }, Direction::Left),
+        ];
+        let cells = |shape: &Shape| {
+            shape
+                .anchors()
+                .expect("a box or a line answers all four anchors")
+                .map(|resolved| (resolved.anchor, resolved.cell, resolved.leaving))
+        };
+
+        for size in [
+            Size {
+                width: 0,
+                height: 0,
+            },
+            Size {
+                width: 1,
+                height: 1,
+            },
+        ] {
+            let shape = Shape::Box {
+                at: Pos { x: 2, y: 3 },
+                size,
+                stroke: light(),
+                fill: None,
+                text: None,
+            };
+            assert_eq!(cells(&shape), expected, "{size:?} box");
+        }
+
+        for orientation in [Orientation::Horizontal, Orientation::Vertical] {
+            let shape = Shape::Line {
+                at: Pos { x: 2, y: 3 },
+                len: 0,
+                orientation,
+                stroke: light(),
+            };
+            assert_eq!(cells(&shape), expected, "zero-length {orientation:?} line");
+        }
+    }
+
+    /// Anchors near `i16::MAX` saturate instead of wrapping into negative coordinates.
+    #[test]
+    fn anchors_near_i16_max_saturate() {
+        let shape = Shape::Box {
+            at: Pos {
+                x: i16::MAX - 1,
+                y: i16::MAX - 1,
+            },
+            size: Size {
+                width: 4,
+                height: 3,
+            },
+            stroke: light(),
+            fill: None,
+            text: None,
+        };
+        let cells = shape
+            .anchors()
+            .expect("a box answers all four anchors")
+            .map(|resolved| resolved.cell);
+
+        assert_eq!(
+            cells,
+            [
+                Pos {
+                    x: i16::MAX,
+                    y: i16::MAX - 1,
+                },
+                Pos {
+                    x: i16::MAX,
+                    y: i16::MAX,
+                },
+                Pos {
+                    x: i16::MAX,
+                    y: i16::MAX,
+                },
+                Pos {
+                    x: i16::MAX - 1,
+                    y: i16::MAX,
+                },
+            ]
+        );
+    }
+
     /// An absolute endpoint resolves to its own point, with no anchor cell, and keeps its leaving
     /// direction — it asks the diagram nothing.
     #[test]
