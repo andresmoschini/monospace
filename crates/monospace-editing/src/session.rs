@@ -6,7 +6,44 @@ use monospace_diagram::{Diagram, Shape, ShapeId};
 use rpds::VectorSync;
 
 use crate::utilities::kept_first;
-use crate::{Affected, Command, Step};
+use crate::{Affected, Command, CommandError, Evaluation, Step};
+
+/// What [`Session::try_perform`] answers: the new session and the scope it touched, or why the
+/// command changed nothing.
+///
+/// **`Noop` and `Invalid` are different answers.** A command that is applicable but leaves the
+/// diagram as it found it is `Noop`; one that violates a precondition of the diagram it was given
+/// is `Invalid(CommandError)`. Neither records a step, mutates the diagram or discards the redo
+/// branch.
+pub enum PerformOutcome {
+    /// The command changed the diagram and recorded one step.
+    Applied {
+        /// The session standing over the diagram the command left.
+        session: Session,
+        /// The scope the command touched.
+        affected: Affected,
+    },
+    /// The command is applicable to the diagram but changes nothing.
+    Noop,
+    /// The command is invalid against the diagram it was given.
+    Invalid(CommandError),
+}
+
+/// What [`Session::preview`] answers: the diagram the command would leave, or why it would change
+/// nothing, without mutating the session or its history.
+pub enum PreviewOutcome {
+    /// The command would change the diagram.
+    Applied {
+        /// The diagram the command would leave.
+        diagram: Diagram,
+        /// The scope the command would touch.
+        affected: Affected,
+    },
+    /// The command is applicable to the diagram but would change nothing.
+    Noop,
+    /// The command is invalid against the diagram it was given.
+    Invalid(CommandError),
+}
 
 /// A diagram being edited, the steps behind and ahead of it, and a position among them.
 ///
@@ -243,7 +280,7 @@ impl Session {
     /// the answer at the end of the history a case of its own instead of a step like any other.
     ///
     /// **The diagram in hand is the one the step is handed, so no diagram is copied to record it.**
-    /// `apply_to` builds the state and hands it back, and that value is both what the step holds and
+    /// The command's evaluation builds the state and hands it back, and that value is both what the step holds and
     /// what the next call to [`diagram`](Session::diagram) reads — a whole diagram on the write
     /// path, which is what the other order would have cost, since a step written before the command
     /// it belongs to has to be handed a copy of what that command went on to replace.
@@ -281,19 +318,63 @@ impl Session {
     /// and a no-op discards no branch. Each command decides whether it changed anything and hands
     /// back its recorded [`Affected`] scope when it did; nothing here compares two diagrams, which
     /// a diagram has no way of doing.
+    ///
+    /// **It delegates to [`try_perform`](Self::try_perform) and ignores `Noop` and `Invalid` alike**,
+    /// returning this session unchanged in both cases. That keeps existing TUI and CLI callers
+    /// working while a caller that needs to tell a no-op from a rejection asks
+    /// [`try_perform`](Self::try_perform) directly.
     #[must_use]
     pub fn perform(&self, command: Command) -> Self {
-        let Some((made, affected)) = command.apply_to(self.diagram()) else {
-            return self.clone();
-        };
+        match self.try_perform(command) {
+            PerformOutcome::Applied { session, .. } => session,
+            PerformOutcome::Noop | PerformOutcome::Invalid(_) => self.clone(),
+        }
+    }
 
-        let mut steps = kept_first(&self.steps, self.position);
-        steps.push_back_mut(Step::new(command, affected, made));
+    /// Evaluates `command` against the diagram this session holds and hands back a typed
+    /// [`PerformOutcome`].
+    ///
+    /// On `Applied`, the redo branch ahead of `position` is truncated, one step holding the
+    /// resulting diagram, the command and the affected scope is pushed, and the new session comes
+    /// back in [`PerformOutcome::Applied`]. On `Noop` or `Invalid(error)` no step is recorded, this
+    /// session's diagram is unchanged, and the redo branch survives — the caller gets the variant
+    /// and, for `Invalid`, the [`CommandError`] naming the failed precondition.
+    #[must_use]
+    pub fn try_perform(&self, command: Command) -> PerformOutcome {
+        match command.evaluate(self.diagram(), 1) {
+            Evaluation::Applied { diagram, affected } => {
+                let mut steps = kept_first(&self.steps, self.position);
+                steps.push_back_mut(Step::new(command, affected, diagram));
 
-        Self {
-            initial_diagram: self.initial_diagram.clone(),
-            steps,
-            position: self.position + 1,
+                PerformOutcome::Applied {
+                    session: Self {
+                        initial_diagram: self.initial_diagram.clone(),
+                        steps,
+                        position: self.position + 1,
+                    },
+                    affected,
+                }
+            }
+            Evaluation::Noop => PerformOutcome::Noop,
+            Evaluation::Invalid(error) => PerformOutcome::Invalid(error),
+        }
+    }
+
+    /// Evaluates `command` against the diagram this session holds without mutating the session,
+    /// recording history or discarding the redo branch, and hands back a [`PreviewOutcome`].
+    ///
+    /// **A preview is the same evaluation a perform runs**, against the diagram the session stands
+    /// on now. `PreviewOutcome::Applied` carries the diagram the command would leave and the scope
+    /// it would touch; `Noop` and `Invalid(CommandError)` carry no diagram, exactly as
+    /// [`try_perform`](Self::try_perform) reports them.
+    #[must_use]
+    pub fn preview(&self, command: &Command) -> PreviewOutcome {
+        match command.evaluate(self.diagram(), 1) {
+            Evaluation::Applied { diagram, affected } => {
+                PreviewOutcome::Applied { diagram, affected }
+            }
+            Evaluation::Noop => PreviewOutcome::Noop,
+            Evaluation::Invalid(error) => PreviewOutcome::Invalid(error),
         }
     }
 

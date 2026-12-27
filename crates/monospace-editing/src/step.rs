@@ -47,8 +47,9 @@ pub(crate) struct Step {
     /// The scope the command touched, which is what a walk over the history reads.
     ///
     /// **Recorded rather than derived, because one command cannot name what it created.**
-    /// `Command::Add` has no identity to read — the diagram assigns one — so `Command::apply_to`
-    /// hands the [`Affected`] scope back beside the diagram for that command as for every other.
+    /// `Command::Add` has no identity to read — the diagram assigns one — so the command's
+    /// evaluation hands the [`Affected`] scope back beside the diagram for that command as for
+    /// every other.
     /// Single-target commands record `Affected::One(id)` (for `Hang`, the connector rather than the
     /// target it hangs from); whole-diagram commands (`Command::Clear`) record `Affected::Whole`.
     pub(crate) affected: Affected,

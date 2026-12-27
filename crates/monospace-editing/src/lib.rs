@@ -30,7 +30,8 @@ mod session;
 mod step;
 mod utilities;
 
-pub use command::{Affected, Command};
+pub(crate) use command::Evaluation;
+pub use command::{Affected, Command, CommandError, MAX_BATCH_DEPTH};
 pub use monospace_diagram::{Direction, End, Terminal};
-pub use session::Session;
+pub use session::{PerformOutcome, PreviewOutcome, Session};
 pub(crate) use step::Step;
