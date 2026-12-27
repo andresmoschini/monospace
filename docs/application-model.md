@@ -448,11 +448,11 @@ canvas focuses it without confirming). Digits `1..=4` confirm by selecting the a
 `Right`, `Bottom`, `Left`), dispatching `Command::Hang { id, end, target, anchor }`, and
 transitioning back to `SubMode::Endpoint(end)`. The attachment sets `offset = Delta::ZERO` and
 `out = 0`, preserves the terminal, and derives the leaving direction from `anchor.leaving()`.
-Exactly one step is recorded in the session unless the endpoint is already attached, the target is
-absent or is a connector, or the result produces an equal shape (#285), in which case no step is
-recorded. Pressing `Esc` cancels the selection, restores `SubMode::Endpoint(end)`, and records zero
-steps. While in `AttachSelect`, any key not offered is ignored (`Reply::Ignored`) and falls through
-to unclaimed universal shortcuts.
+Exactly one step is recorded in the session unless the endpoint already hangs from the same target
+and anchor with zero offset and standoff, the target is absent or is a connector, or the result
+produces an equal shape (#285), in which case no step is recorded. Pressing `Esc` cancels the
+selection, restores `SubMode::Endpoint(end)`, and records zero steps. While in `AttachSelect`, any
+key not offered is ignored (`Reply::Ignored`) and falls through to unclaimed universal shortcuts.
 
 **`SelectNext` and `SelectPrevious` cycle the selection without touching the session.** Offered in
 `IDLE` when `Condition::HasShapes` holds, in `MULTI_SELECTION` as
@@ -970,8 +970,9 @@ framework's buffer one at a time.
   click on an attachable canvas shape focuses it as `target` without confirming the attachment.
 - In `AttachSelect { end, target }`, keys `1..=4` dispatch `Command::Hang`, attach the endpoint to
   the chosen anchor face with zero offset and standoff, transition back to `SubMode::Endpoint(end)`,
-  and request a repaint. If the endpoint is already attached, the target is absent or is a
-  connector, or the target produces no change, zero steps are recorded (#285).
+  and request a repaint. If the endpoint already hangs from the same target and anchor with zero
+  offset and standoff, the target is absent or is a connector, or the target produces no change,
+  zero steps are recorded (#285).
 - In `AttachSelect { end, target }`, pressing `Esc` cancels the selection, transitions back to
   `SubMode::Endpoint(end)`, and requests a repaint without altering the attachment or recording
   history steps.

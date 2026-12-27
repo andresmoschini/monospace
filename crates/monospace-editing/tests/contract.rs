@@ -475,6 +475,26 @@ fn each_command_becomes_one_of_the_diagrams_eight_operations() {
     );
 
     assert_eq!(
+        after(&Command::SetEndpointPoint {
+            id: id(3),
+            end: End::From,
+            at: Pos { x: 3, y: 3 },
+            leaving: Some(Direction::Up),
+        }),
+        after_operating(|diagram| {
+            let updated = diagram.get(id(3)).map(|shape| {
+                shape.with_endpoint_point(End::From, Pos { x: 3, y: 3 }, Some(Direction::Up))
+            });
+            if let Some(updated) = updated {
+                diagram.replace(id(3), updated)
+            } else {
+                diagram.clone()
+            }
+        }),
+        "`SetEndpointPoint` is `replace` with the endpoint set to a point"
+    );
+
+    assert_eq!(
         after(&Command::Hang {
             id: id(3),
             end: End::From,
@@ -1240,7 +1260,7 @@ fn attaching_to_a_connector_records_no_step() {
 }
 
 #[test]
-fn attaching_an_already_attached_end_records_no_step() {
+fn reattaching_an_already_attached_end_records_one_step() {
     let session = Session::new(the_fixture());
 
     let hung = session.perform(Command::Hang {
@@ -1251,27 +1271,393 @@ fn attaching_an_already_attached_end_records_no_step() {
     });
     assert!(hung.can_undo());
 
-    // Attempting to attach an already-attached end to a different target or anchor records no step
-    let hung_again = hung.perform(Command::Hang {
+    // Re-attaching an already-attached end to a different target or anchor replaces the reference,
+    // resets offset and standoff to zero, and records one step (#493).
+    let reattached = hung.perform(Command::Hang {
         id: id(3),
         end: End::From,
         target: id(2),
         anchor: Anchor::Top,
     });
+    let Shape::Connector { from, to, .. } = reattached.diagram().get(id(3)).unwrap() else {
+        panic!("id(3) must be a connector");
+    };
     assert_eq!(
-        hung_again.diagram().get(id(3)),
+        from.at,
+        EndpointAt::Reference(Reference::new(id(2), Anchor::Top, Delta::ZERO, 0)),
+        "the end hangs from the new target and anchor with zero gap"
+    );
+    assert_eq!(from.terminal, Terminal::Arm, "the terminal is preserved");
+    assert!(
+        matches!(to.at, EndpointAt::Absolute { .. }),
+        "the other end is untouched"
+    );
+    assert_eq!(reattached.affected_by_undo(), Some(Affected::One(id(3))));
+
+    let undone = reattached.undo();
+    assert_eq!(
+        undone.diagram().get(id(3)),
         hung.diagram().get(id(3)),
-        "attaching an already attached end leaves shape unchanged"
+        "one undo returns to the first attachment"
     );
+    let undone_again = undone.undo();
     assert_eq!(
-        picture_in(hung_again.diagram(), FIXTURE),
-        picture_in(hung.diagram(), FIXTURE)
-    );
-    let undone = hung_again.undo();
-    assert_eq!(
-        picture_in(undone.diagram(), FIXTURE),
+        picture_in(undone_again.diagram(), FIXTURE),
         picture_in(session.diagram(), FIXTURE),
-        "only the first attach was recorded"
+        "each attach was one step"
+    );
+}
+
+#[test]
+fn hanging_an_end_from_a_broken_reference_attaches_it_to_a_valid_target() {
+    let (diagram, box_id) = Diagram::new().add(small_box(ORIGIN));
+    let terminal = Terminal::Glyph {
+        glyph: Glyph::new("◆").expect("\"◆\" is one glyph"),
+    };
+    let broken = Shape::Connector {
+        from: Endpoint::reference(
+            Reference::new(id(99), Anchor::Right, Delta { dx: 1, dy: 1 }, 2),
+            terminal.clone(),
+        ),
+        to: Endpoint::absolute(Pos { x: 10, y: 3 }, Direction::Left, Terminal::Arm),
+        stroke: Stroke::from("light"),
+    };
+    let (diagram, connector_id) = diagram.add(broken.clone());
+    let session = Session::new(diagram);
+
+    let hung = session.perform(Command::Hang {
+        id: connector_id,
+        end: End::From,
+        target: box_id,
+        anchor: Anchor::Bottom,
+    });
+    assert!(hung.can_undo(), "attaching a broken end records one step");
+    assert_eq!(hung.affected_by_undo(), Some(Affected::One(connector_id)));
+
+    let Shape::Connector { from, to, stroke } = hung.diagram().get(connector_id).unwrap() else {
+        panic!("the figure must be a connector");
+    };
+    assert_eq!(
+        from.at,
+        EndpointAt::Reference(Reference::new(box_id, Anchor::Bottom, Delta::ZERO, 0)),
+        "the dangling reference is replaced with a valid one"
+    );
+    assert_eq!(from.terminal, terminal, "the terminal is preserved");
+    assert_eq!(
+        *to,
+        Endpoint::absolute(Pos { x: 10, y: 3 }, Direction::Left, Terminal::Arm),
+        "the other end is untouched"
+    );
+    assert_eq!(*stroke, Stroke::from("light"));
+
+    let undone = hung.undo();
+    assert_eq!(
+        undone.diagram().get(connector_id),
+        Some(&broken),
+        "one undo restores the dangling reference"
+    );
+}
+
+#[test]
+fn reattaching_an_attached_end_to_a_missing_or_connector_target_preserves_it() {
+    let session = Session::new(the_fixture());
+    let hung = session.perform(Command::Hang {
+        id: id(3),
+        end: End::From,
+        target: id(1),
+        anchor: Anchor::Bottom,
+    });
+    let held = hung.diagram().get(id(3)).cloned().expect("connector");
+
+    for (label, target) in [("missing", id(99)), ("connector", id(3))] {
+        let attempted = hung.perform(Command::Hang {
+            id: id(3),
+            end: End::From,
+            target,
+            anchor: Anchor::Top,
+        });
+        assert_eq!(
+            attempted.diagram().get(id(3)),
+            Some(&held),
+            "a {label} target preserves the already-attached reference"
+        );
+        let Shape::Connector { from, .. } = attempted.diagram().get(id(3)).unwrap() else {
+            panic!("the figure must be a connector");
+        };
+        assert_eq!(
+            from.at,
+            EndpointAt::Reference(Reference::new(id(1), Anchor::Bottom, Delta::ZERO, 0)),
+            "the held reference to the valid target is unchanged"
+        );
+
+        let undone = attempted.undo();
+        assert_eq!(
+            picture_in(undone.diagram(), FIXTURE),
+            picture_in(session.diagram(), FIXTURE),
+            "the invalid re-attach to a {label} target records no step"
+        );
+    }
+}
+
+#[test]
+fn hanging_an_end_with_a_nonzero_gap_resets_it_in_one_step() {
+    let session = Session::new(the_fixture());
+    let hung = session.perform(Command::Hang {
+        id: id(3),
+        end: End::From,
+        target: id(1),
+        anchor: Anchor::Bottom,
+    });
+    let moved = hung.perform(Command::MoveEndpoint {
+        id: id(3),
+        end: End::From,
+        by: Delta { dx: 1, dy: 0 },
+        out: 2,
+    });
+    let Shape::Connector { from, .. } = moved.diagram().get(id(3)).unwrap() else {
+        panic!("id(3) must be a connector");
+    };
+    assert_eq!(
+        from.at,
+        EndpointAt::Reference(Reference::new(
+            id(1),
+            Anchor::Bottom,
+            Delta { dx: 1, dy: 0 },
+            2
+        )),
+        "the setup leaves a non-zero offset and standoff"
+    );
+
+    let rehung = moved.perform(Command::Hang {
+        id: id(3),
+        end: End::From,
+        target: id(1),
+        anchor: Anchor::Bottom,
+    });
+    assert_eq!(
+        rehung.diagram().get(id(3)),
+        hung.diagram().get(id(3)),
+        "hanging the same side again resets offset and standoff"
+    );
+    assert_eq!(rehung.affected_by_undo(), Some(Affected::One(id(3))));
+}
+
+#[test]
+fn set_endpoint_point_converts_an_attached_end_to_a_free_point() {
+    let session = Session::new(the_fixture());
+    let hung = session.perform(Command::Hang {
+        id: id(3),
+        end: End::From,
+        target: id(1),
+        anchor: Anchor::Bottom,
+    });
+
+    let at = Pos { x: 5, y: 3 };
+    let pointed = hung.perform(Command::SetEndpointPoint {
+        id: id(3),
+        end: End::From,
+        at,
+        leaving: None,
+    });
+    let Shape::Connector { from, to, .. } = pointed.diagram().get(id(3)).unwrap() else {
+        panic!("id(3) must be a connector");
+    };
+    assert_eq!(
+        from.at,
+        EndpointAt::Absolute {
+            at,
+            leaving: Direction::Down,
+        },
+        "the end becomes an absolute point keeping the anchor's leaving direction"
+    );
+    assert_eq!(from.terminal, Terminal::Arm, "the terminal is preserved");
+    assert_eq!(
+        to.at,
+        EndpointAt::Absolute {
+            at: Pos { x: 8, y: 4 },
+            leaving: Direction::Left,
+        },
+        "the other end is untouched"
+    );
+    assert_eq!(pointed.affected_by_undo(), Some(Affected::One(id(3))));
+
+    let undone = pointed.undo();
+    assert_eq!(undone.diagram().get(id(3)), hung.diagram().get(id(3)));
+}
+
+#[test]
+fn set_endpoint_point_at_the_resolved_cell_still_records_a_step() {
+    let session = Session::new(the_fixture());
+    let hung = session.perform(Command::Hang {
+        id: id(3),
+        end: End::From,
+        target: id(1),
+        anchor: Anchor::Bottom,
+    });
+
+    // Box 1 is 4x3 at the origin, so its bottom centre is (1, 2) — the cell the reference resolves
+    // to. Converting the reference to a point there still changes the shape and records one step.
+    let resolved = Pos { x: 1, y: 2 };
+    let pointed = hung.perform(Command::SetEndpointPoint {
+        id: id(3),
+        end: End::From,
+        at: resolved,
+        leaving: None,
+    });
+    let Shape::Connector { from, to, .. } = pointed.diagram().get(id(3)).unwrap() else {
+        panic!("id(3) must be a connector");
+    };
+    assert_eq!(
+        from.at,
+        EndpointAt::Absolute {
+            at: resolved,
+            leaving: Direction::Down,
+        }
+    );
+    assert_eq!(
+        to.at,
+        EndpointAt::Absolute {
+            at: Pos { x: 8, y: 4 },
+            leaving: Direction::Left,
+        }
+    );
+    assert_eq!(pointed.affected_by_undo(), Some(Affected::One(id(3))));
+}
+
+#[test]
+fn set_endpoint_point_sets_the_given_leaving_direction_and_keeps_the_terminal() {
+    let session = Session::new(the_fixture());
+    let at = Pos { x: 2, y: 5 };
+
+    let pointed = session.perform(Command::SetEndpointPoint {
+        id: id(3),
+        end: End::From,
+        at,
+        leaving: Some(Direction::Up),
+    });
+    let Shape::Connector { from, .. } = pointed.diagram().get(id(3)).unwrap() else {
+        panic!("id(3) must be a connector");
+    };
+    assert_eq!(
+        from.at,
+        EndpointAt::Absolute {
+            at,
+            leaving: Direction::Up,
+        }
+    );
+    assert_eq!(from.terminal, Terminal::Arm);
+
+    // An absolute `to` end keeps its leaving direction and glyph terminal when `leaving` is `None`.
+    let pointed_to = session.perform(Command::SetEndpointPoint {
+        id: id(3),
+        end: End::To,
+        at,
+        leaving: None,
+    });
+    let Shape::Connector { to, .. } = pointed_to.diagram().get(id(3)).unwrap() else {
+        panic!("id(3) must be a connector");
+    };
+    assert_eq!(
+        to.at,
+        EndpointAt::Absolute {
+            at,
+            leaving: Direction::Left,
+        }
+    );
+    assert!(matches!(to.terminal, Terminal::Glyph { .. }));
+}
+
+#[test]
+fn set_endpoint_point_rescues_a_broken_reference() {
+    let broken = Shape::Connector {
+        from: Endpoint::reference(
+            Reference::new(id(99), Anchor::Right, Delta::ZERO, 0),
+            Terminal::Arm,
+        ),
+        to: Endpoint::absolute(Pos { x: 8, y: 4 }, Direction::Left, Terminal::Arm),
+        stroke: Stroke::from("light"),
+    };
+    let session = Session::new(Diagram::new().add(broken).0);
+    let at = Pos { x: 3, y: 3 };
+
+    let pointed = session.perform(Command::SetEndpointPoint {
+        id: id(1),
+        end: End::From,
+        at,
+        leaving: None,
+    });
+    let Shape::Connector { from, .. } = pointed.diagram().get(id(1)).unwrap() else {
+        panic!("id(1) must be a connector");
+    };
+    assert_eq!(
+        from.at,
+        EndpointAt::Absolute {
+            at,
+            leaving: Direction::Right,
+        },
+        "the broken reference is rescued using its anchor's leaving direction"
+    );
+    assert_eq!(pointed.affected_by_undo(), Some(Affected::One(id(1))));
+}
+
+#[test]
+fn set_endpoint_point_that_changes_nothing_records_no_step() {
+    let session = Session::new(the_fixture());
+    let initial_pic = picture_in(session.diagram(), FIXTURE);
+
+    let same_leaving_absent = session.perform(Command::SetEndpointPoint {
+        id: id(3),
+        end: End::From,
+        at: Pos { x: 0, y: 4 },
+        leaving: None,
+    });
+    assert_eq!(
+        picture_in(same_leaving_absent.diagram(), FIXTURE),
+        initial_pic,
+        "setting an absolute endpoint to its own point with the same leaving direction changes nothing"
+    );
+    assert!(
+        !same_leaving_absent.can_undo(),
+        "an absolute endpoint already at the point with the same leaving direction records no step"
+    );
+
+    let same_leaving_given = session.perform(Command::SetEndpointPoint {
+        id: id(3),
+        end: End::From,
+        at: Pos { x: 0, y: 4 },
+        leaving: Some(Direction::Right),
+    });
+    assert_eq!(
+        picture_in(same_leaving_given.diagram(), FIXTURE),
+        initial_pic
+    );
+    assert!(
+        !same_leaving_given.can_undo(),
+        "an identical explicit leaving direction records no step"
+    );
+
+    let non_connector = session.perform(Command::SetEndpointPoint {
+        id: id(1),
+        end: End::From,
+        at: Pos { x: 9, y: 9 },
+        leaving: Some(Direction::Up),
+    });
+    assert_eq!(picture_in(non_connector.diagram(), FIXTURE), initial_pic);
+    assert!(
+        !non_connector.can_undo(),
+        "setting a point on a non-connector records no step"
+    );
+
+    let missing = session.perform(Command::SetEndpointPoint {
+        id: id(99),
+        end: End::From,
+        at: Pos { x: 9, y: 9 },
+        leaving: Some(Direction::Up),
+    });
+    assert_eq!(picture_in(missing.diagram(), FIXTURE), initial_pic);
+    assert!(
+        !missing.can_undo(),
+        "setting a point on a missing figure records no step"
     );
 }
 
@@ -2407,9 +2793,9 @@ fn affected_by_undo_and_redo_name_the_figure_each_step_touched() {
 
 /// Every command that names the figure it touches, beside the identity it names.
 ///
-/// **A table rather than fourteen cases**, so "every command that names one" is a list a reader can
+/// **A table rather than fifteen cases**, so "every command that names one" is a list a reader can
 /// check against the enum rather than an argument made by repetition.
-fn commands_that_name_their_figure() -> [(Command, ShapeId); 14] {
+fn commands_that_name_their_figure() -> [(Command, ShapeId); 15] {
     let text = Text::new("hi").expect("\"hi\" holds no control character");
 
     [
@@ -2468,6 +2854,15 @@ fn commands_that_name_their_figure() -> [(Command, ShapeId); 14] {
             id(3),
         ),
         (
+            Command::SetEndpointPoint {
+                id: id(3),
+                end: End::To,
+                at: Pos { x: 5, y: 5 },
+                leaving: Some(Direction::Up),
+            },
+            id(3),
+        ),
+        (
             Command::Hang {
                 id: id(3),
                 end: End::From,
@@ -2503,6 +2898,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::SetEndpointTerminal { .. } => "SetEndpointTerminal",
         Command::DetachEndpoint { .. } => "DetachEndpoint",
         Command::SetEndpointLeaving { .. } => "SetEndpointLeaving",
+        Command::SetEndpointPoint { .. } => "SetEndpointPoint",
         Command::Hang { .. } => "Hang",
         Command::Forward { .. } => "Forward",
         Command::Backward { .. } => "Backward",

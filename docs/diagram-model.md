@@ -572,14 +572,23 @@ a detached targeted endpoint is changed; a connector with an attached endpoint a
 figures come back unchanged. Setting an endpoint to the leaving direction it already carries
 produces an equal shape value.
 
-Attaching a connector's detached endpoint is a replacement too: `with_endpoint_attached` produces a
-new connector with the targeted endpoint (`End::From` or `End::To`) attached to `target` at
-`anchor`, leaving its terminal style and the other endpoint untouched. Only a connector with a
-detached targeted endpoint (`EndpointAt::Absolute`) is changed; the target must be a `Box` or `Line`
-that answers `anchor`. The attachment reference is initialized with `Delta::ZERO` offset and
-standoff `out = 0`, and its departure direction is derived from `anchor.leaving()`. When the
-targeted endpoint is already attached, the target is absent or does not answer the anchor, or the
-figure is not a connector, the shape comes back unchanged.
+Attaching a connector's endpoint is a replacement too: `with_endpoint_attached` produces a new
+connector with the targeted endpoint (`End::From` or `End::To`) attached to `target` at `anchor`,
+leaving its terminal style and the other endpoint untouched. A detached or already-attached endpoint
+becomes a reference to `target` at `anchor` with the reference's `offset` and standoff `out`, so
+re-attaching an attached endpoint replaces its target, anchor, offset and standoff in one change;
+the target must be a `Box` or `Line` that answers `anchor`. The departure direction is derived from
+`anchor.leaving()`. Attaching to the reference the endpoint already holds produces an equal shape;
+when the target is absent or does not answer the anchor, or the figure is not a connector, the shape
+comes back unchanged.
+
+Setting a connector's endpoint to a point is a replacement too: `with_endpoint_point` produces a new
+connector with the targeted endpoint (`End::From` or `End::To`) standing at the absolute point `at`
+with the given `leaving`, or with the direction it already leaves in when `leaving` is `None` —
+derived from its anchor for an attached endpoint without asking the diagram, so a reference the
+diagram cannot resolve is rescued as well. An attached endpoint becomes an absolute one even when
+`at` is the cell it resolved to, because a reference and a point are different positions. The
+terminal style and the other endpoint are preserved, and a box or line comes back unchanged.
 
 Renaming references on a figure is a replacement too: `with_renamed_references` takes a slice of
 `(old, new)` identity pairs and produces a copy whose connector reference endpoints are renamed
@@ -592,8 +601,9 @@ Together, `Shape::displaced_by`, `Shape::resized_by`, `Shape::with_rotated_orien
 `Shape::with_stroke`, `Shape::with_text`, `Shape::with_inverted_terminals`,
 `Shape::with_endpoint_moved`, `Shape::with_endpoint_reset`, `Shape::with_endpoint_terminal`,
 `Shape::with_endpoint_detached`, `Shape::with_endpoint_leaving`, `Shape::with_endpoint_attached`,
-and `Shape::with_renamed_references` are the thirteen figure mutations: each produces a new shape
-value, so looking up a figure and replacing it with the modified copy is the complete operation.
+`Shape::with_endpoint_point`, and `Shape::with_renamed_references` are the fourteen figure
+mutations: each produces a new shape value, so looking up a figure and replacing it with the
+modified copy is the complete operation.
 
 Removing a shape freezes what hung from it, which _Positions_ states: every reference naming it
 becomes the absolute point it was resolving to, and nothing else about the diagram is rewritten. A

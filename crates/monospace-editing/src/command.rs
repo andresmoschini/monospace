@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use monospace_diagram::{
-    Anchor, Delta, Diagram, Direction, End, EndpointAt, Reference, Shape, ShapeId, Stroke,
+    Anchor, Delta, Diagram, Direction, End, EndpointAt, Pos, Reference, Shape, ShapeId, Stroke,
     Terminal, Text,
 };
 
@@ -125,7 +125,26 @@ pub enum Command {
         /// The direction the connector leaves the endpoint in.
         leaving: Direction,
     },
+    /// The connector's endpoint specified by `end` is set to the absolute point `at`.
+    ///
+    /// Works on a detached or an attached endpoint; an attached endpoint becomes an absolute point
+    /// at `at`. When `leaving` is `None` the endpoint keeps the direction it leaves in — derived
+    /// from its anchor for an attached endpoint — and otherwise it leaves in `leaving`.
+    SetEndpointPoint {
+        /// The connector whose endpoint is being set.
+        id: ShapeId,
+        /// Which endpoint is targeted (`From` or `To`).
+        end: End,
+        /// The point on the canvas where the endpoint stands.
+        at: Pos,
+        /// The direction the connector leaves the endpoint in, or `None` to keep the current one.
+        leaving: Option<Direction>,
+    },
     /// One end of a connector hangs from one of `target`'s four sides.
+    ///
+    /// A detached or already-attached endpoint becomes a reference to `target`'s side with zero
+    /// offset and standoff, so re-attaching replaces target, anchor, offset and standoff; hanging
+    /// where the end already hangs is no change.
     Hang {
         /// The connector whose end is being hung.
         id: ShapeId,
@@ -245,6 +264,14 @@ impl Command {
             }),
             Self::SetEndpointLeaving { id, end, leaving } => touched(diagram, *id, |shape| {
                 shape.with_endpoint_leaving(*end, *leaving)
+            }),
+            Self::SetEndpointPoint {
+                id,
+                end,
+                at,
+                leaving,
+            } => touched(diagram, *id, |shape| {
+                shape.with_endpoint_point(*end, *at, *leaving)
             }),
             Self::Hang {
                 id,

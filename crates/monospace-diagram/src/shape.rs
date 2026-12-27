@@ -904,14 +904,15 @@ impl Shape {
         }
     }
 
-    /// This figure with the targeted detached endpoint attached to `reference`.
+    /// This figure with the targeted endpoint attached to `reference`.
     ///
-    /// Non-connector figures, connectors whose targeted endpoint is already attached
-    /// ([`EndpointAt::Reference`]), and connectors whose `reference` names no figure or a figure
-    /// that answers no anchor come back unchanged. When the targeted endpoint is detached
-    /// ([`EndpointAt::Absolute`]), it becomes [`EndpointAt::Reference`] at `reference`,
-    /// preserving its terminal style and leaving the other endpoint untouched. The leaving
-    /// direction is `reference.anchor.leaving()` by construction.
+    /// Non-connector figures and connectors whose `reference` names no figure or a figure that
+    /// answers no anchor come back unchanged. Whichever kind the targeted endpoint was — detached
+    /// ([`EndpointAt::Absolute`]) or already attached ([`EndpointAt::Reference`]) — it becomes
+    /// [`EndpointAt::Reference`] at `reference`, replacing any previous target, anchor, offset and
+    /// `out` with the ones `reference` carries, preserving its terminal style and leaving the other
+    /// endpoint untouched. The leaving direction is `reference.anchor.leaving()` by construction.
+    /// Attaching to the reference the endpoint already holds produces an equal shape.
     #[must_use]
     pub fn with_endpoint_attached(
         &self,
@@ -931,12 +932,9 @@ impl Shape {
             return self.clone();
         }
 
-        let attach_endpoint = |ep: &Endpoint| match ep.at {
-            EndpointAt::Absolute { .. } => Endpoint {
-                at: EndpointAt::Reference(reference),
-                terminal: ep.terminal.clone(),
-            },
-            EndpointAt::Reference(_) => ep.clone(),
+        let attach_endpoint = |ep: &Endpoint| Endpoint {
+            at: EndpointAt::Reference(reference),
+            terminal: ep.terminal.clone(),
         };
 
         match end {
@@ -948,6 +946,43 @@ impl Shape {
             End::To => Self::Connector {
                 from: from.clone(),
                 to: attach_endpoint(to),
+                stroke: stroke.clone(),
+            },
+        }
+    }
+
+    /// This figure with the targeted endpoint set to an absolute point.
+    ///
+    /// Non-connector figures come back unchanged. The targeted endpoint becomes
+    /// [`EndpointAt::Absolute`] at `at`, preserving its terminal style and leaving the other
+    /// endpoint untouched. Its leaving direction is `leaving` when given, and otherwise the one it
+    /// already leaves in ([`Endpoint::leaving`]) — which for an attached endpoint is derived from
+    /// its anchor rather than resolved against `diagram`, so even a reference to a figure the
+    /// diagram does not hold is rescued. An attached endpoint becomes an absolute one even when
+    /// `at` coincides with the cell it resolved to, so the shape differs from the one it was.
+    #[must_use]
+    pub fn with_endpoint_point(&self, end: End, at: Pos, leaving: Option<Direction>) -> Self {
+        let Self::Connector { from, to, stroke } = self else {
+            return self.clone();
+        };
+
+        let point_endpoint = |ep: &Endpoint| Endpoint {
+            at: EndpointAt::Absolute {
+                at,
+                leaving: leaving.unwrap_or_else(|| ep.leaving()),
+            },
+            terminal: ep.terminal.clone(),
+        };
+
+        match end {
+            End::From => Self::Connector {
+                from: point_endpoint(from),
+                to: to.clone(),
+                stroke: stroke.clone(),
+            },
+            End::To => Self::Connector {
+                from: from.clone(),
+                to: point_endpoint(to),
                 stroke: stroke.clone(),
             },
         }
@@ -3011,7 +3046,7 @@ mod tests {
     }
 
     #[test]
-    fn with_endpoint_attached_on_an_attached_endpoint_is_unchanged() {
+    fn with_endpoint_attached_on_an_attached_endpoint_replaces_the_reference() {
         let mut diagram = Diagram::new();
         let (d1, box1) = diagram.add(Shape::Box {
             at: Pos { x: 0, y: 0 },
@@ -3035,10 +3070,8 @@ mod tests {
         });
         diagram = d2;
 
-        let attached_endpoint = Endpoint::reference(
-            Reference::new(box1, Anchor::Right, Delta::ZERO, 0),
-            Terminal::Arm,
-        );
+        let already_held = Reference::new(box1, Anchor::Right, Delta { dx: 2, dy: 1 }, 4);
+        let attached_endpoint = Endpoint::reference(already_held, Terminal::Arm);
         let connector = Shape::Connector {
             from: attached_endpoint.clone(),
             to: attached_endpoint.clone(),
@@ -3048,11 +3081,25 @@ mod tests {
         let target_ref = Reference::new(box2, Anchor::Left, Delta::ZERO, 0);
         assert_eq!(
             connector.with_endpoint_attached(End::From, target_ref, &diagram),
-            connector
+            Shape::Connector {
+                from: Endpoint::reference(target_ref, Terminal::Arm),
+                to: attached_endpoint.clone(),
+                stroke: light(),
+            },
+            "re-attaching replaces the target, anchor, offset and out"
         );
         assert_eq!(
             connector.with_endpoint_attached(End::To, target_ref, &diagram),
-            connector
+            Shape::Connector {
+                from: attached_endpoint,
+                to: Endpoint::reference(target_ref, Terminal::Arm),
+                stroke: light(),
+            }
+        );
+        assert_eq!(
+            connector.with_endpoint_attached(End::From, already_held, &diagram),
+            connector,
+            "attaching to the reference it already holds is unchanged"
         );
     }
 
@@ -3092,6 +3139,70 @@ mod tests {
             connector.with_endpoint_attached(End::To, connector_ref, &diagram),
             connector
         );
+    }
+
+    /// A connector whose endpoint holds a reference to a figure the diagram does not hold can be
+    /// re-attached to a valid target: the dangling reference is replaced like any other, keeping
+    /// the terminal and the other endpoint.
+    #[test]
+    fn with_endpoint_attached_re_attaches_a_broken_reference_to_a_valid_target() {
+        let (diagram, box_id) = Diagram::new().add(box_at(0));
+        let missing = ShapeId::new(NonZeroU16::new(99).expect("no test names zero"));
+        let dangling = Reference::new(missing, Anchor::Right, Delta { dx: 1, dy: 1 }, 2);
+        let terminal = Terminal::Symbol {
+            style: monospace_core::SymbolStyleName::from("solid"),
+        };
+        let other_end = Endpoint::absolute(Pos { x: 20, y: 20 }, Direction::Left, Terminal::Arm);
+        let connector = Shape::Connector {
+            from: Endpoint::reference(dangling, terminal.clone()),
+            to: other_end.clone(),
+            stroke: light(),
+        };
+        let target_ref = Reference::new(box_id, Anchor::Bottom, Delta::ZERO, 0);
+
+        assert_eq!(
+            connector.with_endpoint_attached(End::From, target_ref, &diagram),
+            Shape::Connector {
+                from: Endpoint::reference(target_ref, terminal),
+                to: other_end,
+                stroke: light(),
+            }
+        );
+    }
+
+    /// An already-attached reference survives an attempt to re-attach it to a missing figure or to
+    /// a connector, on either end.
+    #[test]
+    fn with_endpoint_attached_preserves_an_attached_reference_for_a_missing_or_connector_target() {
+        let (diagram, box_id) = Diagram::new().add(box_at(0));
+        let (diagram, other_connector_id) = diagram.add(Shape::Connector {
+            from: Endpoint::absolute(Pos { x: 0, y: 4 }, Direction::Right, Terminal::Arm),
+            to: Endpoint::absolute(Pos { x: 5, y: 4 }, Direction::Left, Terminal::Arm),
+            stroke: light(),
+        });
+        let held_from = Reference::new(box_id, Anchor::Right, Delta { dx: 1, dy: 0 }, 2);
+        let held_to = Reference::new(box_id, Anchor::Left, Delta { dx: -1, dy: 0 }, 3);
+        let connector = Shape::Connector {
+            from: Endpoint::reference(held_from, Terminal::Arm),
+            to: Endpoint::reference(held_to, Terminal::Arm),
+            stroke: light(),
+        };
+        let missing = ShapeId::new(NonZeroU16::new(99).expect("no test names zero"));
+        let missing_ref = Reference::new(missing, Anchor::Top, Delta::ZERO, 0);
+        let connector_ref = Reference::new(other_connector_id, Anchor::Top, Delta::ZERO, 0);
+
+        for reference in [missing_ref, connector_ref] {
+            assert_eq!(
+                connector.with_endpoint_attached(End::From, reference, &diagram),
+                connector,
+                "the held from reference is preserved"
+            );
+            assert_eq!(
+                connector.with_endpoint_attached(End::To, reference, &diagram),
+                connector,
+                "the held to reference is preserved"
+            );
+        }
     }
 
     #[test]
@@ -3184,9 +3295,21 @@ mod tests {
         let attached_twice = attached_once.with_endpoint_attached(End::From, ref1, &diagram);
         assert_eq!(attached_once, attached_twice);
 
-        // Attempting to attach to a different reference also leaves it unchanged
+        // Re-attaching to a different reference replaces the endpoint, and attaching to that same
+        // reference again leaves it unchanged.
         let reattached = attached_once.with_endpoint_attached(End::From, ref2, &diagram);
-        assert_eq!(attached_once, reattached);
+        assert_eq!(
+            reattached,
+            Shape::Connector {
+                from: Endpoint::reference(ref2, Terminal::Arm),
+                to: Endpoint::absolute(Pos { x: 15, y: 5 }, Direction::Left, Terminal::Arm),
+                stroke: light(),
+            }
+        );
+        assert_eq!(
+            reattached.with_endpoint_attached(End::From, ref2, &diagram),
+            reattached
+        );
     }
 
     #[test]
@@ -3343,6 +3466,121 @@ mod tests {
         };
         assert_eq!(box_shape.with_renamed_references(&mapping), box_shape);
         assert_eq!(line_shape.with_renamed_references(&mapping), line_shape);
+    }
+
+    /// Setting an absolute endpoint replaces its point and keeps its current leaving direction when
+    /// `leaving` is `None`, while an explicit `leaving` replaces the direction.
+    #[test]
+    fn with_endpoint_point_sets_an_absolute_endpoint() {
+        let glyph = Terminal::Glyph {
+            glyph: Glyph::new("▶").expect("one glyph"),
+        };
+        let connector = Shape::Connector {
+            from: Endpoint::absolute(Pos { x: 2, y: 3 }, Direction::Right, Terminal::Arm),
+            to: Endpoint::absolute(Pos { x: 8, y: 3 }, Direction::Left, glyph.clone()),
+            stroke: light(),
+        };
+        let at = Pos { x: 4, y: 5 };
+
+        assert_eq!(
+            connector.with_endpoint_point(End::From, at, None),
+            Shape::Connector {
+                from: Endpoint::absolute(at, Direction::Right, Terminal::Arm),
+                to: Endpoint::absolute(Pos { x: 8, y: 3 }, Direction::Left, glyph.clone()),
+                stroke: light(),
+            },
+            "the from end keeps its leaving direction and the to end is untouched"
+        );
+        assert_eq!(
+            connector.with_endpoint_point(End::To, at, Some(Direction::Up)),
+            Shape::Connector {
+                from: Endpoint::absolute(Pos { x: 2, y: 3 }, Direction::Right, Terminal::Arm),
+                to: Endpoint::absolute(at, Direction::Up, glyph),
+                stroke: light(),
+            }
+        );
+    }
+
+    /// Setting an attached endpoint to a point converts it into an absolute one, preserving its
+    /// terminal and the other endpoint; with `leaving` absent it takes the anchor's leaving
+    /// direction, which needs no diagram and so rescues even a broken reference.
+    #[test]
+    fn with_endpoint_point_converts_a_reference_and_derives_leaving_from_its_anchor() {
+        let symbol = Terminal::Symbol {
+            style: monospace_core::SymbolStyleName::from("solid"),
+        };
+        let (diagram, box_id) = Diagram::new().add(box_at(0));
+        let attached = Endpoint::reference(
+            Reference::new(box_id, Anchor::Bottom, Delta { dx: 1, dy: 1 }, 2),
+            symbol.clone(),
+        );
+        let connector = Shape::Connector {
+            from: attached.clone(),
+            to: Endpoint::absolute(Pos { x: 8, y: 3 }, Direction::Left, Terminal::Arm),
+            stroke: light(),
+        };
+        let at = Pos { x: 4, y: 5 };
+
+        assert_eq!(
+            connector.with_endpoint_point(End::From, at, None),
+            Shape::Connector {
+                from: Endpoint::absolute(at, Direction::Down, symbol.clone()),
+                to: Endpoint::absolute(Pos { x: 8, y: 3 }, Direction::Left, Terminal::Arm),
+                stroke: light(),
+            }
+        );
+        assert_eq!(
+            connector.with_endpoint_point(End::From, at, Some(Direction::Left)),
+            Shape::Connector {
+                from: Endpoint::absolute(at, Direction::Left, symbol.clone()),
+                to: Endpoint::absolute(Pos { x: 8, y: 3 }, Direction::Left, Terminal::Arm),
+                stroke: light(),
+            }
+        );
+
+        // Converting to the very cell the reference resolved to still changes the shape, because
+        // a reference and a point are different positions.
+        let resolved = attached
+            .resolve(&diagram)
+            .expect("the reference names a box side");
+        assert_ne!(
+            connector.with_endpoint_point(End::From, resolved, None),
+            connector
+        );
+
+        // A reference to an identity the diagram does not hold is rescued all the same.
+        let missing = ShapeId::new(NonZeroU16::new(99).expect("no test names zero"));
+        let broken = Shape::Connector {
+            from: Endpoint::reference(
+                Reference::new(missing, Anchor::Top, Delta::ZERO, 0),
+                Terminal::Arm,
+            ),
+            to: Endpoint::absolute(Pos { x: 8, y: 3 }, Direction::Left, Terminal::Arm),
+            stroke: light(),
+        };
+        assert_eq!(
+            broken.with_endpoint_point(End::From, at, None),
+            Shape::Connector {
+                from: Endpoint::absolute(at, Direction::Up, Terminal::Arm),
+                to: Endpoint::absolute(Pos { x: 8, y: 3 }, Direction::Left, Terminal::Arm),
+                stroke: light(),
+            }
+        );
+    }
+
+    /// A box and a line have no endpoints to set, so they come back unchanged.
+    #[test]
+    fn with_endpoint_point_on_a_box_or_line_is_unchanged() {
+        let at = Pos { x: 1, y: 1 };
+
+        assert_eq!(
+            box_at(0).with_endpoint_point(End::From, at, Some(Direction::Up)),
+            box_at(0)
+        );
+        assert_eq!(
+            line_at(0).with_endpoint_point(End::To, at, None),
+            line_at(0)
+        );
     }
 
     /// A box answers its four anchors in the canonical `[Top, Right, Bottom, Left]` order, each

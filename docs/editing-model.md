@@ -88,6 +88,7 @@ command says, and one more meaning is one more arm.
 | `SetEndpointTerminal { id, end, terminal }` | an endpoint's terminal style is set                                      | `replace` with `Shape::with_endpoint_terminal`   |
 | `DetachEndpoint { id, end }`                | an attached endpoint is detached to open canvas                          | `replace` with `Shape::with_endpoint_detached`   |
 | `SetEndpointLeaving { id, end, leaving }`   | a detached endpoint's leaving direction is set                           | `replace` with `Shape::with_endpoint_leaving`    |
+| `SetEndpointPoint { id, end, at, leaving }` | an endpoint is set to an absolute point                                  | `replace` with `Shape::with_endpoint_point`      |
 | `Hang { id, end, target, anchor }`          | one end of a connector hangs from a figure's side                        | `replace` with `Shape::with_endpoint_attached`   |
 | `Forward { id }`                            | one place toward the front of the order                                  | `forward`                                        |
 | `Backward { id }`                           | one place toward the back of the order                                   | `backward`                                       |
@@ -100,9 +101,9 @@ command says, and one more meaning is one more arm.
 
 The commands above are what [`docs/model.md`](model.md) calls _The initial set_ for shapes: enough
 to work with, and no promise that this is the final number. `Hang` is the one that shows what the
-layer is for — it reads the connector that is there, keeps what it does not change, attaches a
-detached endpoint to a figure's side with zero offset and standoff, and leaves an already-attached
-endpoint intact, which is logic a caller otherwise writes and gets subtly wrong.
+layer is for — it reads the connector that is there, keeps what it does not change, attaches an
+endpoint to a figure's side with zero offset and standoff, and re-attaches an already-attached
+endpoint to the new side, which is logic a caller otherwise writes and gets subtly wrong.
 
 `Move` asks the shape to displace itself by `by`. A box or a line moves through its own position; a
 **connector moves through its fixed endpoints only**, leaving every attached endpoint exactly where
@@ -161,12 +162,22 @@ and records no step when the endpoint is already absolute, does not resolve in `
 records one step when `leaving` changed, and records no step when the endpoint already carried the
 direction or when the targeted endpoint is attached (#285).
 
+`SetEndpointPoint` asks the shape to set the targeted endpoint (`End::From` or `End::To`) to the
+absolute point `at` via `Shape::with_endpoint_point`, with `leaving` as the new departure direction
+or, when `None`, the direction the endpoint already leaves in. An attached endpoint becomes an
+absolute point even when `at` is the cell it resolved to, so converting a reference records a step
+and rescues a reference the diagram cannot resolve; the terminal style and the other endpoint are
+preserved. It records one step when the shape changed, and records no step when an absolute endpoint
+already stands at `at` with the same leaving direction or when `id` is not a connector (#285).
+
 `Hang` asks the shape to attach the targeted endpoint (`End::From` or `End::To`) to `target` at
-`anchor` via `Shape::with_endpoint_attached`. It acts only when the endpoint is detached
-(`EndpointAt::Absolute`), leaving its terminal style and the other endpoint untouched. It records
-one step when the endpoint attaches to the target shape, and records no step when the targeted
-endpoint is already attached, when `target` is absent from the diagram, when `target` is a
-connector, or when the result produces an equal shape (#285).
+`anchor` via `Shape::with_endpoint_attached`. It applies whether the endpoint is detached
+(`EndpointAt::Absolute`) or already attached: the endpoint becomes a reference to `target` at
+`anchor` with zero `offset` and zero `out`, replacing any previous target, anchor, offset and
+standoff in one step, leaving its terminal style and the other endpoint untouched. It records one
+step when the endpoint changes, and records no step when the targeted endpoint already hangs from
+the same `(target, anchor)` with zero offset and standoff, when `target` is absent from the diagram,
+when `target` is a connector, or when the result produces an equal shape (#285).
 
 `Backward`, `ToFront` and `ToBack` are the same mapping at the other end and at the absolute scale:
 each asks the diagram whether the figure would move and hands back `None` when it would not, so a
