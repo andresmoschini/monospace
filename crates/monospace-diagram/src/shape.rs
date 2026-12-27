@@ -904,14 +904,15 @@ impl Shape {
         }
     }
 
-    /// This figure with the targeted detached endpoint attached to `reference`.
+    /// This figure with the targeted endpoint attached to `reference`.
     ///
-    /// Non-connector figures, connectors whose targeted endpoint is already attached
-    /// ([`EndpointAt::Reference`]), and connectors whose `reference` names no figure or a figure
-    /// that answers no anchor come back unchanged. When the targeted endpoint is detached
-    /// ([`EndpointAt::Absolute`]), it becomes [`EndpointAt::Reference`] at `reference`,
-    /// preserving its terminal style and leaving the other endpoint untouched. The leaving
-    /// direction is `reference.anchor.leaving()` by construction.
+    /// Non-connector figures and connectors whose `reference` names no figure or a figure that
+    /// answers no anchor come back unchanged. Whichever kind the targeted endpoint was — detached
+    /// ([`EndpointAt::Absolute`]) or already attached ([`EndpointAt::Reference`]) — it becomes
+    /// [`EndpointAt::Reference`] at `reference`, replacing any previous target, anchor, offset and
+    /// `out` with the ones `reference` carries, preserving its terminal style and leaving the other
+    /// endpoint untouched. The leaving direction is `reference.anchor.leaving()` by construction.
+    /// Attaching to the reference the endpoint already holds produces an equal shape.
     #[must_use]
     pub fn with_endpoint_attached(
         &self,
@@ -931,12 +932,9 @@ impl Shape {
             return self.clone();
         }
 
-        let attach_endpoint = |ep: &Endpoint| match ep.at {
-            EndpointAt::Absolute { .. } => Endpoint {
-                at: EndpointAt::Reference(reference),
-                terminal: ep.terminal.clone(),
-            },
-            EndpointAt::Reference(_) => ep.clone(),
+        let attach_endpoint = |ep: &Endpoint| Endpoint {
+            at: EndpointAt::Reference(reference),
+            terminal: ep.terminal.clone(),
         };
 
         match end {
@@ -3048,7 +3046,7 @@ mod tests {
     }
 
     #[test]
-    fn with_endpoint_attached_on_an_attached_endpoint_is_unchanged() {
+    fn with_endpoint_attached_on_an_attached_endpoint_replaces_the_reference() {
         let mut diagram = Diagram::new();
         let (d1, box1) = diagram.add(Shape::Box {
             at: Pos { x: 0, y: 0 },
@@ -3072,10 +3070,8 @@ mod tests {
         });
         diagram = d2;
 
-        let attached_endpoint = Endpoint::reference(
-            Reference::new(box1, Anchor::Right, Delta::ZERO, 0),
-            Terminal::Arm,
-        );
+        let already_held = Reference::new(box1, Anchor::Right, Delta { dx: 2, dy: 1 }, 4);
+        let attached_endpoint = Endpoint::reference(already_held, Terminal::Arm);
         let connector = Shape::Connector {
             from: attached_endpoint.clone(),
             to: attached_endpoint.clone(),
@@ -3085,11 +3081,25 @@ mod tests {
         let target_ref = Reference::new(box2, Anchor::Left, Delta::ZERO, 0);
         assert_eq!(
             connector.with_endpoint_attached(End::From, target_ref, &diagram),
-            connector
+            Shape::Connector {
+                from: Endpoint::reference(target_ref, Terminal::Arm),
+                to: attached_endpoint.clone(),
+                stroke: light(),
+            },
+            "re-attaching replaces the target, anchor, offset and out"
         );
         assert_eq!(
             connector.with_endpoint_attached(End::To, target_ref, &diagram),
-            connector
+            Shape::Connector {
+                from: attached_endpoint,
+                to: Endpoint::reference(target_ref, Terminal::Arm),
+                stroke: light(),
+            }
+        );
+        assert_eq!(
+            connector.with_endpoint_attached(End::From, already_held, &diagram),
+            connector,
+            "attaching to the reference it already holds is unchanged"
         );
     }
 
@@ -3221,9 +3231,21 @@ mod tests {
         let attached_twice = attached_once.with_endpoint_attached(End::From, ref1, &diagram);
         assert_eq!(attached_once, attached_twice);
 
-        // Attempting to attach to a different reference also leaves it unchanged
+        // Re-attaching to a different reference replaces the endpoint, and attaching to that same
+        // reference again leaves it unchanged.
         let reattached = attached_once.with_endpoint_attached(End::From, ref2, &diagram);
-        assert_eq!(attached_once, reattached);
+        assert_eq!(
+            reattached,
+            Shape::Connector {
+                from: Endpoint::reference(ref2, Terminal::Arm),
+                to: Endpoint::absolute(Pos { x: 15, y: 5 }, Direction::Left, Terminal::Arm),
+                stroke: light(),
+            }
+        );
+        assert_eq!(
+            reattached.with_endpoint_attached(End::From, ref2, &diagram),
+            reattached
+        );
     }
 
     #[test]

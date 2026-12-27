@@ -1240,7 +1240,7 @@ fn attaching_to_a_connector_records_no_step() {
 }
 
 #[test]
-fn attaching_an_already_attached_end_records_no_step() {
+fn reattaching_an_already_attached_end_records_one_step() {
     let session = Session::new(the_fixture());
 
     let hung = session.perform(Command::Hang {
@@ -1251,28 +1251,84 @@ fn attaching_an_already_attached_end_records_no_step() {
     });
     assert!(hung.can_undo());
 
-    // Attempting to attach an already-attached end to a different target or anchor records no step
-    let hung_again = hung.perform(Command::Hang {
+    // Re-attaching an already-attached end to a different target or anchor replaces the reference,
+    // resets offset and standoff to zero, and records one step (#493).
+    let reattached = hung.perform(Command::Hang {
         id: id(3),
         end: End::From,
         target: id(2),
         anchor: Anchor::Top,
     });
+    let Shape::Connector { from, to, .. } = reattached.diagram().get(id(3)).unwrap() else {
+        panic!("id(3) must be a connector");
+    };
     assert_eq!(
-        hung_again.diagram().get(id(3)),
+        from.at,
+        EndpointAt::Reference(Reference::new(id(2), Anchor::Top, Delta::ZERO, 0)),
+        "the end hangs from the new target and anchor with zero gap"
+    );
+    assert_eq!(from.terminal, Terminal::Arm, "the terminal is preserved");
+    assert!(
+        matches!(to.at, EndpointAt::Absolute { .. }),
+        "the other end is untouched"
+    );
+    assert_eq!(reattached.affected_by_undo(), Some(Affected::One(id(3))));
+
+    let undone = reattached.undo();
+    assert_eq!(
+        undone.diagram().get(id(3)),
         hung.diagram().get(id(3)),
-        "attaching an already attached end leaves shape unchanged"
+        "one undo returns to the first attachment"
     );
+    let undone_again = undone.undo();
     assert_eq!(
-        picture_in(hung_again.diagram(), FIXTURE),
-        picture_in(hung.diagram(), FIXTURE)
-    );
-    let undone = hung_again.undo();
-    assert_eq!(
-        picture_in(undone.diagram(), FIXTURE),
+        picture_in(undone_again.diagram(), FIXTURE),
         picture_in(session.diagram(), FIXTURE),
-        "only the first attach was recorded"
+        "each attach was one step"
     );
+}
+
+#[test]
+fn hanging_an_end_with_a_nonzero_gap_resets_it_in_one_step() {
+    let session = Session::new(the_fixture());
+    let hung = session.perform(Command::Hang {
+        id: id(3),
+        end: End::From,
+        target: id(1),
+        anchor: Anchor::Bottom,
+    });
+    let moved = hung.perform(Command::MoveEndpoint {
+        id: id(3),
+        end: End::From,
+        by: Delta { dx: 1, dy: 0 },
+        out: 2,
+    });
+    let Shape::Connector { from, .. } = moved.diagram().get(id(3)).unwrap() else {
+        panic!("id(3) must be a connector");
+    };
+    assert_eq!(
+        from.at,
+        EndpointAt::Reference(Reference::new(
+            id(1),
+            Anchor::Bottom,
+            Delta { dx: 1, dy: 0 },
+            2
+        )),
+        "the setup leaves a non-zero offset and standoff"
+    );
+
+    let rehung = moved.perform(Command::Hang {
+        id: id(3),
+        end: End::From,
+        target: id(1),
+        anchor: Anchor::Bottom,
+    });
+    assert_eq!(
+        rehung.diagram().get(id(3)),
+        hung.diagram().get(id(3)),
+        "hanging the same side again resets offset and standoff"
+    );
+    assert_eq!(rehung.affected_by_undo(), Some(Affected::One(id(3))));
 }
 
 #[test]
