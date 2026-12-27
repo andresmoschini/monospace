@@ -65,24 +65,6 @@ impl EndpointAt {
         }
     }
 
-    /// Where this endpoint stands now in `diagram` given its `terminal`, or `None` when it does not resolve.
-    #[must_use]
-    pub(crate) fn resolve(self, diagram: &Diagram, terminal: &Terminal) -> Option<Pos> {
-        match self {
-            Self::Absolute { at, .. } => Some(at),
-            Self::Reference(reference) => {
-                let shape = diagram.get(reference.id)?;
-                let point = shape.anchor(reference.anchor)?;
-                Some(
-                    reference
-                        .offset
-                        .grow(reference.anchor.outward(self.effective_out(terminal)))
-                        .apply(point),
-                )
-            }
-        }
-    }
-
     /// The effective outward cell count for this endpoint position given its terminal.
     ///
     /// Non-arm terminals (`Symbol`, `Glyph`) attached to a reference stand one cell outward by default
@@ -184,7 +166,8 @@ impl Endpoint {
     /// or `None` when it does not resolve.
     #[must_use]
     pub fn resolve(&self, diagram: &Diagram) -> Option<Pos> {
-        self.at.resolve(diagram, &self.terminal)
+        self.resolve_geometry(diagram)
+            .map(|resolved| resolved.terminal_cell)
     }
 
     /// This endpoint resolved to absolute cells against `diagram`, or `None` when it does not
