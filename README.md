@@ -180,15 +180,15 @@ Two boards carry the plan, both built from the open issues:
   what is in flight: the ones under `Now` and the ones marked `In Progress`.
 
 **Where it stands.** The stages are the core library, a minimal CLI, the interactive TUI,
-WebAssembly, then the web app, each on a working foundation from the one before it. The terminal
-application is the stage being built; `wasm` and `web` are the two stages after it. The horizons say
-what comes next, not when: nothing on the board is a promise of a date.
+WebAssembly (`monospace-wasm`), and the web app, each built on a working foundation from the one
+before it. Core, CLI, TUI, and WebAssembly are all shipped in the current release and continue to
+evolve in parallel — new primitives, editing commands, and TUI polish land alongside the browser
+work. The horizons say what comes next, not when: nothing on the board is a promise of a date.
 
-**The web stage has begun.**
+**The web stage is live and in progress.**
 [Monospace Studio](https://monospace-studio.andresmoschini.workers.dev/) is its first app: it lives
-in [andresmoschini/monospace-studio](https://github.com/andresmoschini/monospace-studio), renders
-diagrams in the browser through `monospace-wasm`, and shipped for
-[Merry Shipmas ’26](https://merryshipmas.com/).
+in [andresmoschini/monospace-studio](https://github.com/andresmoschini/monospace-studio) and renders
+and edits diagrams directly in the browser through `monospace-wasm`.
 
 **Why the CLI comes before the TUI.** The CLI is the smallest consumer that can prove the domain
 works end to end: it has no editing surface, no state and no event loop, so what it exercises is the
@@ -404,6 +404,14 @@ into it — you can sponsor or support the work through GitHub Sponsors or Ko-fi
 
 Supporting the project is optional and buys no priority, no private access and no say in the
 roadmap: issues and pull requests are the contribution path, and they stay open to everyone.
+
+## How it's built
+
+Monospace is developed through **human-reviewed agentic engineering** backed by a strict **harness**
+(`cargo xtask check` in pre-commit and CI), **lightweight spec-driven development** for
+hard-to-reverse decisions, and **Kent Beck's _Tidy First?_** commit discipline. See
+[`docs/workflow.md`](docs/workflow.md) for the end-to-end change flow and
+[`CONTRIBUTING.md`](CONTRIBUTING.md) for the quality gate and contributor rules.
 
 ## License
 
