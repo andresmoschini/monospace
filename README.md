@@ -71,8 +71,8 @@ If the diagram should be computed from a compact description, Mermaid's automati
 better tool. Monospace is for the case where the picture is the artifact and its exact cells matter:
 architecture sketches, sequence flows and annotated notes that a person places and then edits.
 
-The project is early — the terminal editor is the stage being built — and this section names what it
-is good at now, not what it will grow into.
+The project is early — the terminal editor is still evolving alongside the web app — and this
+section names what it is good at now, not what it will grow into.
 
 More pictures are in the [gallery](https://andresmoschini.github.io/monospace/#gallery), and
 pre-built binaries on the [project page](https://andresmoschini.github.io/monospace/).
