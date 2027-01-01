@@ -44,11 +44,11 @@ monospace-core.workspace = true
 # The nine glyph tables the drawing is rendered with, shared with the command line.
 monospace-glyph-sets.workspace = true
 # The event loop, the terminal and its restoration.
-rat-salsa = "=4.1.0"
+rat-salsa = "=5.0.1"
 # The palette and the styles the chrome is drawn in.
-rat-theme4 = "=4.5.5"
+rat-theme4 = "=5.0.2"
 # The menu bar, the drop-down it opens and the status line.
-rat-widget = "=3.6.0"
+rat-widget = "=4.0.2"
 # The buffer, the layout and the styles the drawing is made of.
 ratatui-core = "=0.1.2"
 # The event type the loop's poll hands over. It carries the one `crossterm` of the tree.
