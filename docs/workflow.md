@@ -14,6 +14,29 @@ one-stage change, and nothing in the flow requires an agent at all.
 Read the shape your change has and skip the rest. **The one-stage form is the two-stage form with
 the first stage collapsed**, and the delta is five lines.
 
+## Engineering model
+
+If you are mapping this workflow to common AI-assisted engineering terminology, Monospace combines
+five practices:
+
+- **Harness Engineering:** a single deterministic quality gate (`cargo xtask check` and
+  `cargo xtask verify`), pinned toolchains, automated Git hooks across AI clients, and linear
+  history enforce invariants mechanically rather than relying on prompts alone. See
+  [`CONTRIBUTING.md`](../CONTRIBUTING.md) for the live gate definition and rules.
+- **Risk-Tiered / Spec-Anchored SDD (Two-Speed):** _Two-Way Doors_ use a lightweight single-stage
+  branch (`NNN-slug`) with no spec file; only _One-Way Doors_ require an upfront spec
+  (`NNN-slug-deciding` → `NNN-slug-building`). Plans and decision interviews start outside Git as
+  ephemeral drafts before anything enters `specs/`.
+- **Human-Reviewed Agentic Engineering:** agents draft specs, code, tests, and PR bodies, while the
+  maintainer owns architectural decisions, code review, dependency approval, and merges.
+- **Kent Beck's _Tidy First?_ & Characterization Snapshots:** structural refactors stay in separate
+  green commits from behavioral changes, and large rendering surfaces are pinned with snapshot
+  tests.
+- **Stacked Blocks & Cross-Tool Review:** multi-PR waves can be coordinated via the `stacked-block`
+  skill (`.agents/skills/stacked-block/`, one fresh single-writer subagent per branch on a linear
+  stack), and pull requests are often cross-reviewed across different AI tools and models
+  (attributed on line 1 of each review).
+
 ## The one question
 
 > **Is this change a One-Way Door — a hard-to-reverse contract or choice between defensible answers
