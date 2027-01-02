@@ -164,6 +164,13 @@ pub(crate) enum Action {
     /// session untouched**, overwriting any existing file without confirmation.
     ExportTextFile(String),
 
+    /// Copies the current diagram's rendered footprint as a fenced Markdown code block via the
+    /// configured clipboard sink (`global_clipboard()` and OSC-52 in production).
+    ///
+    /// **Silent on an empty diagram or on success**, leaving the session, selection, and history
+    /// untouched; any rendering, clipboard, or OSC-52 error is reported via [`Self::ShowError`].
+    CopyMarkdown,
+
     /// The error dialog is opened over this text, and the frame is owed.
     ///
     /// **The text is whoever failed's**, so it is owned and not a word of a table. Like

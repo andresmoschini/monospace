@@ -111,7 +111,8 @@ impl<'a> MenuStructure<'a> for Menu {
                     .item_parsed("_Undo|Ctrl+Z")
                     .disabled(!self.flags.can_undo)
                     .item_parsed("_Redo|Ctrl+Shift+Z")
-                    .disabled(!self.flags.can_redo);
+                    .disabled(!self.flags.can_redo)
+                    .item_parsed("_Copy as Markdown|Ctrl+Shift+M");
             }
             VIEW => {
                 submenu
@@ -168,6 +169,9 @@ const UNDO: usize = 0;
 
 /// The entry that gives back the step ahead.
 const REDO: usize = 1;
+
+/// The entry that copies the rendered diagram as fenced Markdown.
+const COPY_MARKDOWN: usize = 2;
 
 /// The label of the viewport navigation commands.
 const VIEW: usize = 2;
@@ -450,6 +454,7 @@ fn meaning(label: usize, entry: usize) -> Reply {
         (FILE, QUIT) => Reply::quit(),
         (EDIT, UNDO) => Reply::Act(Action::Undo),
         (EDIT, REDO) => Reply::Act(Action::Redo),
+        (EDIT, COPY_MARKDOWN) => Reply::Act(Action::CopyMarkdown),
         (VIEW, CENTER_VIEW) => Reply::Act(Action::CenterView),
         (VIEW, PAN_UP) => Reply::Act(Action::Pan {
             dx: 0,
@@ -1246,10 +1251,9 @@ mod tests {
         );
     }
 
-    /// **The Edit menu holds Undo and Redo with their shortcuts**: Undo and Redo, each with the
-    /// shortcut the table answers to (rule 9).
+    /// **The Edit menu holds Undo, Redo, and Copy as Markdown with their shortcuts** (rule 9).
     #[test]
-    fn the_edit_menu_shows_undo_and_redo_with_their_shortcuts() {
+    fn the_edit_menu_shows_undo_redo_and_copy_markdown_with_their_shortcuts() {
         let mut chrome = drawn();
         open_with(&mut chrome, 'e');
 
@@ -1264,6 +1268,10 @@ mod tests {
             "the Edit menu offers no redo: {frame:?}"
         );
         assert!(
+            frame.contains("Copy as Markdown"),
+            "the Edit menu offers no Copy as Markdown: {frame:?}"
+        );
+        assert!(
             frame.contains("Ctrl+Z"),
             "the undo entry shows no shortcut: {frame:?}"
         );
@@ -1271,15 +1279,25 @@ mod tests {
             frame.contains("Ctrl+Shift+Z"),
             "the redo entry shows no shortcut: {frame:?}"
         );
+        assert!(
+            frame.contains("Ctrl+Shift+M"),
+            "the copy as markdown entry shows no shortcut: {frame:?}"
+        );
 
         let undo = frame.find("Undo").expect("the undo entry is on the frame");
         let redo = frame.find("Redo").expect("the redo entry is on the frame");
+        let copy_md = frame
+            .find("Copy as Markdown")
+            .expect("the copy as markdown entry is on the frame");
 
-        assert!(undo < redo, "the entries are not Undo, Redo: {frame:?}");
+        assert!(
+            undo < redo && redo < copy_md,
+            "the entries are not Undo, Redo, Copy as Markdown: {frame:?}"
+        );
     }
 
     #[test]
-    fn the_edit_menu_shows_undo_and_redo_and_nothing_else() {
+    fn the_edit_menu_excludes_delete() {
         let mut chrome = drawn();
         open_with(&mut chrome, 'e');
 
@@ -1297,6 +1315,40 @@ mod tests {
             !frame.contains("Del"),
             "the Edit menu still shows Del: {frame:?}"
         );
+    }
+
+    #[test]
+    fn taking_the_copy_as_markdown_entry_mints_copy_markdown() {
+        let mut chrome = drawn();
+        open_with(&mut chrome, 'e');
+
+        let outcome = take(&mut chrome, "Copy as Markdown");
+
+        assert!(
+            matches!(outcome, Reply::Act(Action::CopyMarkdown)),
+            "the entry did not mint CopyMarkdown"
+        );
+        assert!(
+            !chrome.popup_active(),
+            "the drop-down stayed open behind it"
+        );
+    }
+
+    #[test]
+    fn alt_m_does_not_open_the_menu_bar() {
+        let mut chrome = drawn();
+
+        let outcome = handle(
+            &key_with(KeyCode::Char('m'), KeyModifiers::ALT),
+            &mut chrome,
+        );
+
+        assert!(
+            matches!(outcome, Reply::Ignored),
+            "Alt+M was claimed by the menu bar"
+        );
+        assert_eq!(chrome.leaf(), Focus::Region);
+        assert!(!chrome.popup_active());
     }
 
     #[test]
@@ -1404,9 +1456,10 @@ mod tests {
             let mut edit = MenuBuilder::new();
             menu.submenu(EDIT, &mut edit);
             let edit_items = edit.items();
-            assert_eq!(edit_items.len(), 2);
+            assert_eq!(edit_items.len(), 3);
             assert_eq!(edit_items[UNDO].disabled, !can_undo);
             assert_eq!(edit_items[REDO].disabled, !can_redo);
+            assert!(!edit_items[COPY_MARKDOWN].disabled);
 
             for submenu_index in [FILE, VIEW, HELP] {
                 let mut builder = MenuBuilder::new();
@@ -1508,19 +1561,21 @@ mod tests {
     }
 
     #[test]
-    fn initial_selection_lands_on_first_enabled_entry_or_none() {
-        // Neither Undo nor Redo enabled -> None, no cell reversed in either row.
+    fn initial_selection_lands_on_first_enabled_entry() {
+        // Undo and Redo disabled, Copy as Markdown enabled -> Some(COPY_MARKDOWN) reversed.
         let mut both_off = drawn();
         let none_flags = flags(false, false);
         open_with_flags(&mut both_off, 'e', none_flags);
         let buf = draw_flags(&mut both_off, none_flags);
-        assert_eq!(both_off.menu().popup.selected(), None);
+        assert_eq!(both_off.menu().popup.selected(), Some(COPY_MARKDOWN));
         for idx in [UNDO, REDO] {
             let area = both_off.menu().popup.item_areas[idx];
             assert!(!reversed(&buf, area.left(), area.y));
         }
+        let copy_area = both_off.menu().popup.item_areas[COPY_MARKDOWN];
+        assert!(reversed(&buf, copy_area.left(), copy_area.y));
 
-        // Only Undo enabled -> Some(0), Undo reversed.
+        // Only Undo (and Copy as Markdown) enabled -> Some(UNDO), Undo reversed.
         let mut undo_only = drawn();
         let undo_flags = flags(true, false);
         open_with_flags(&mut undo_only, 'e', undo_flags);
@@ -1531,7 +1586,7 @@ mod tests {
         assert!(reversed(&buf, undo_area.left(), undo_area.y));
         assert!(!reversed(&buf, redo_area.left(), redo_area.y));
 
-        // Only Redo enabled -> Some(1), Redo reversed and Undo not reversed.
+        // Redo (and Copy as Markdown) enabled -> Some(REDO), Redo reversed and Undo not reversed.
         let mut redo_only = drawn();
         let redo_flags = flags(false, true);
         open_with_flags(&mut redo_only, 'e', redo_flags);
@@ -1566,65 +1621,69 @@ mod tests {
 
     #[test]
     fn arrows_home_and_end_respect_disabled_entries_and_keep_menu_open() {
-        // Both disabled -> Up, Down, Home, End keep selection None and return Consumed.
-        let mut none_enabled = drawn();
+        // Only Copy as Markdown enabled -> Up, Down, Home, End stay on Some(COPY_MARKDOWN).
+        let mut copy_only = drawn();
         let none_flags = flags(false, false);
-        open_with_flags(&mut none_enabled, 'e', none_flags);
+        open_with_flags(&mut copy_only, 'e', none_flags);
+        assert_eq!(copy_only.menu().popup.selected(), Some(COPY_MARKDOWN));
         for code in [KeyCode::Up, KeyCode::Down, KeyCode::Home, KeyCode::End] {
-            let reply = on_the_bar(&key(code), &mut none_enabled);
-            assert!(matches!(reply, Reply::Consumed), "{code:?} on all-disabled");
-            assert!(none_enabled.popup_active(), "{code:?} closed menu");
+            let reply = on_the_bar(&key(code), &mut copy_only);
+            assert!(
+                matches!(reply, Reply::Consumed),
+                "{code:?} on sole Copy as Markdown"
+            );
+            assert!(copy_only.popup_active(), "{code:?} closed menu");
             assert_eq!(
-                none_enabled.menu().popup.selected(),
-                None,
+                copy_only.menu().popup.selected(),
+                Some(COPY_MARKDOWN),
                 "{code:?} selected disabled entry"
             );
         }
 
-        // Only Redo enabled -> Up, Down, Home, End stay on Some(REDO) with Consumed.
-        let mut redo_only = drawn();
+        // Redo and Copy as Markdown enabled -> Home lands on Redo, End lands on Copy as Markdown.
+        let mut redo_and_copy = drawn();
         let redo_flags = flags(false, true);
-        open_with_flags(&mut redo_only, 'e', redo_flags);
-        assert_eq!(redo_only.menu().popup.selected(), Some(REDO));
-        for code in [KeyCode::Up, KeyCode::Down, KeyCode::Home, KeyCode::End] {
-            let reply = on_the_bar(&key(code), &mut redo_only);
-            assert!(matches!(reply, Reply::Consumed), "{code:?} on sole Redo");
-            assert!(redo_only.popup_active(), "{code:?} closed menu");
-            assert_eq!(
-                redo_only.menu().popup.selected(),
-                Some(REDO),
-                "{code:?} moved off sole enabled Redo"
-            );
-        }
+        open_with_flags(&mut redo_and_copy, 'e', redo_flags);
+        assert_eq!(redo_and_copy.menu().popup.selected(), Some(REDO));
+        assert!(matches!(
+            on_the_bar(&key(KeyCode::End), &mut redo_and_copy),
+            Reply::Repaint
+        ));
+        assert_eq!(redo_and_copy.menu().popup.selected(), Some(COPY_MARKDOWN));
+        assert!(matches!(
+            on_the_bar(&key(KeyCode::Home), &mut redo_and_copy),
+            Reply::Repaint
+        ));
+        assert_eq!(redo_and_copy.menu().popup.selected(), Some(REDO));
 
-        // Only Undo enabled -> Up, Down, Home, End stay on Some(UNDO) with Consumed.
-        let mut undo_only = drawn();
+        // Undo and Copy as Markdown enabled -> Home lands on Undo, End lands on Copy as Markdown.
+        let mut undo_and_copy = drawn();
         let undo_flags = flags(true, false);
-        open_with_flags(&mut undo_only, 'e', undo_flags);
-        assert_eq!(undo_only.menu().popup.selected(), Some(UNDO));
-        for code in [KeyCode::Up, KeyCode::Down, KeyCode::Home, KeyCode::End] {
-            let reply = on_the_bar(&key(code), &mut undo_only);
-            assert!(matches!(reply, Reply::Consumed), "{code:?} on sole Undo");
-            assert!(undo_only.popup_active(), "{code:?} closed menu");
-            assert_eq!(
-                undo_only.menu().popup.selected(),
-                Some(UNDO),
-                "{code:?} moved off sole enabled Undo"
-            );
-        }
+        open_with_flags(&mut undo_and_copy, 'e', undo_flags);
+        assert_eq!(undo_and_copy.menu().popup.selected(), Some(UNDO));
+        assert!(matches!(
+            on_the_bar(&key(KeyCode::End), &mut undo_and_copy),
+            Reply::Repaint
+        ));
+        assert_eq!(undo_and_copy.menu().popup.selected(), Some(COPY_MARKDOWN));
+        assert!(matches!(
+            on_the_bar(&key(KeyCode::Home), &mut undo_and_copy),
+            Reply::Repaint
+        ));
+        assert_eq!(undo_and_copy.menu().popup.selected(), Some(UNDO));
     }
 
     #[test]
     fn enter_and_nav_keys_do_not_activate_disabled_entries() {
-        // Both disabled: Enter, 'u', and 'r' all return Consumed and keep popup open.
+        // Both Undo and Redo disabled: 'u' and 'r' return Consumed and keep popup open.
         let mut none_enabled = drawn();
         let none_flags = flags(false, false);
         open_with_flags(&mut none_enabled, 'e', none_flags);
-        for code in [KeyCode::Enter, KeyCode::Char('u'), KeyCode::Char('r')] {
+        for code in [KeyCode::Char('u'), KeyCode::Char('r')] {
             let reply = on_the_bar(&key(code), &mut none_enabled);
-            assert!(matches!(reply, Reply::Consumed), "{code:?} on all-disabled");
+            assert!(matches!(reply, Reply::Consumed), "{code:?} on disabled");
             assert!(none_enabled.popup_active(), "{code:?} closed menu");
-            assert_eq!(none_enabled.menu().popup.selected(), None);
+            assert_eq!(none_enabled.menu().popup.selected(), Some(COPY_MARKDOWN));
         }
 
         // Only Redo enabled: 'u' is consumed without closing or changing selection; 'r' activates.
@@ -1664,7 +1723,7 @@ mod tests {
 
     #[test]
     fn mouse_hover_and_click_on_disabled_entries_stay_consumed_and_open() {
-        // Both disabled (selected == None): hover and click on Undo and Redo stay Consumed and do not panic.
+        // Undo and Redo disabled (selected == Some(COPY_MARKDOWN)): hover and click on Undo and Redo stay Consumed.
         let mut none_enabled = drawn();
         let none_flags = flags(false, false);
         open_with_flags(&mut none_enabled, 'e', none_flags);
@@ -1674,13 +1733,13 @@ mod tests {
                 on_the_bar(&moved(area.left(), area.y), &mut none_enabled),
                 Reply::Consumed
             ));
-            assert_eq!(none_enabled.menu().popup.selected(), None);
+            assert_eq!(none_enabled.menu().popup.selected(), Some(COPY_MARKDOWN));
             assert!(matches!(
                 on_the_bar(&click(area.left(), area.y), &mut none_enabled),
                 Reply::Consumed
             ));
             assert!(none_enabled.popup_active());
-            assert_eq!(none_enabled.menu().popup.selected(), None);
+            assert_eq!(none_enabled.menu().popup.selected(), Some(COPY_MARKDOWN));
         }
 
         // Only Redo enabled (selected == Some(REDO)): hover and click on disabled Undo do not activate Redo.
@@ -1712,12 +1771,12 @@ mod tests {
             on_the_bar(&key(KeyCode::End), &mut chrome),
             Reply::Repaint
         ));
-        assert_eq!(chrome.menu().popup.selected(), Some(REDO));
+        assert_eq!(chrome.menu().popup.selected(), Some(COPY_MARKDOWN));
         assert!(matches!(
             on_the_bar(&key(KeyCode::End), &mut chrome),
             Reply::Consumed
         ));
-        assert_eq!(chrome.menu().popup.selected(), Some(REDO));
+        assert_eq!(chrome.menu().popup.selected(), Some(COPY_MARKDOWN));
 
         assert!(matches!(
             on_the_bar(&key(KeyCode::Home), &mut chrome),

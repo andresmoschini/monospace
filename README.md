@@ -290,6 +290,8 @@ keyboard:
 | `Ctrl+Z`       | Undoes                                              |
 | `Ctrl+Shift+Z` | Redoes                                              |
 | `Ctrl+Y`       | Redoes                                              |
+| `Ctrl+Shift+M` | Copies the diagram as fenced Markdown               |
+| `Alt+M`        | Copies the diagram as fenced Markdown               |
 | `Ctrl+F`       | Centers the view on the diagram                     |
 | `Alt+↑`        | Pans the view up (1 row)                            |
 | `Alt+↓`        | Pans the view down (1 row)                          |

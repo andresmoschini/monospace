@@ -69,7 +69,7 @@ pub(crate) fn render(
 pub(crate) fn event(
     event: &AppEvent,
     state: &mut AppState,
-    _global: &mut AppGlobal,
+    global: &mut AppGlobal,
 ) -> Result<Control<AppEvent>, AppError> {
     Ok(match event {
         // The loop reporting on itself: the frame it painted is the whole of the answer.
@@ -98,7 +98,7 @@ pub(crate) fn event(
             // time.** What owes the frame is the meaning having been said, not the state having
             // changed, which is why the cleanup and the paint are here rather than in `apply`.
             Reply::Act(action) => {
-                apply(&action, state);
+                apply(&action, state, global);
                 cleanup(state);
                 Control::Changed
             }
@@ -201,10 +201,10 @@ fn target_of(event: &Event, state: &AppState) -> Option<Target> {
 
 /// Performs `command` on the active session and reports any precondition failure via
 /// [`Action::ShowError`].
-fn perform_command(command: Command, state: &mut AppState) -> PerformResult {
+fn perform_command(command: Command, state: &mut AppState, global: &AppGlobal) -> PerformResult {
     let result = state.diagram_mut().perform(command);
     if let PerformResult::Invalid(ref error) = result {
-        apply(&Action::ShowError(error.to_string()), state);
+        apply(&Action::ShowError(error.to_string()), state, global);
     }
     result
 }
@@ -219,7 +219,7 @@ fn perform_command(command: Command, state: &mut AppState) -> PerformResult {
 /// `Undo` with nothing behind walks nothing; every action is applied all the same. **What leaves
 /// the keyboard on the region is the carrying out and not the action** (rule 13 of #189), so it is
 /// said once in [`event`], beside the paint.
-fn apply(action: &Action, state: &mut AppState) {
+fn apply(action: &Action, state: &mut AppState, global: &AppGlobal) {
     match action {
         // **The walks are the session's** (D2 of #181): each gives back one step and keeps no copy
         // of where the walk stands. At either end the session answers with itself.
@@ -237,7 +237,7 @@ fn apply(action: &Action, state: &mut AppState) {
         }
 
         Action::Command(command) => {
-            let _ = perform_command(command.clone(), state);
+            let _ = perform_command(command.clone(), state, global);
         }
 
         Action::Duplicate => match state.diagram_mut().duplicate_selected() {
@@ -248,27 +248,14 @@ fn apply(action: &Action, state: &mut AppState) {
                         "Cannot duplicate a connector with attached endpoints".to_owned(),
                     ),
                     state,
+                    global,
                 );
             }
         },
 
         // **The editor is opened over the selected box and records no step.** The identity and the text
         // are read together, so the title and the buffer cannot name different figures.
-        Action::EditText => {
-            let opened = state
-                .diagram()
-                .selected_entry()
-                .and_then(|(id, shape)| match shape {
-                    Shape::Box { text, .. } => Some((id, text.clone())),
-                    _ => None,
-                });
-
-            if let Some((id, text)) = opened {
-                state
-                    .text_mut()
-                    .show(TextEditorState::new(id, text.as_ref()));
-            }
-        }
+        Action::EditText => open_text_editor(state),
 
         // **The custom glyph dialog is opened over the active connector endpoint and records no
         // step.** Validation runs inline inside `GlyphDialogState` before `SetEndpointGlyph` is
@@ -285,7 +272,10 @@ fn apply(action: &Action, state: &mut AppState) {
                     glyph: glyph.clone(),
                 },
             };
-            if !matches!(perform_command(command, state), PerformResult::Invalid(_)) {
+            if !matches!(
+                perform_command(command, state, global),
+                PerformResult::Invalid(_)
+            ) {
                 state
                     .diagram_mut()
                     .set_sub_mode(Some(SubMode::Endpoint(*end)));
@@ -308,15 +298,8 @@ fn apply(action: &Action, state: &mut AppState) {
         // step (`Batch([Clear, Import])`), resetting the scroll origin to `(0, 0)` and centering
         // on the footprint if it falls completely outside the initial viewport.
         Action::OpenFile(path) => match crate::load_diagram(path) {
-            Ok(diagram) => {
-                let batch = Command::Batch {
-                    commands: vec![Command::Clear, Command::Import { diagram }],
-                };
-                if !matches!(perform_command(batch, state), PerformResult::Invalid(_)) {
-                    state.diagram_mut().position_after_open();
-                }
-            }
-            Err(error) => apply(&Action::ShowError(error.to_string()), state),
+            Ok(diagram) => replace_diagram(diagram, state, global),
+            Err(error) => apply(&Action::ShowError(error.to_string()), state, global),
         },
 
         // **Clears the active diagram via `Command::Clear`** so `File > New` and `Ctrl+N`
@@ -324,7 +307,7 @@ fn apply(action: &Action, state: &mut AppState) {
         // no-op on the session when already empty. Always resets the scroll origin to `(0, 0)`.
         Action::New => {
             if !matches!(
-                perform_command(Command::Clear, state),
+                perform_command(Command::Clear, state, global),
                 PerformResult::Invalid(_)
             ) {
                 state.diagram_mut().reset_origin();
@@ -336,15 +319,8 @@ fn apply(action: &Action, state: &mut AppState) {
         // `(0, 0)` and centering on the footprint if it falls completely outside the viewport. On
         // failure, the active session stays intact and reports via `ShowError`.
         Action::OpenDemo => match crate::demo_diagram() {
-            Ok(diagram) => {
-                let batch = Command::Batch {
-                    commands: vec![Command::Clear, Command::Import { diagram }],
-                };
-                if !matches!(perform_command(batch, state), PerformResult::Invalid(_)) {
-                    state.diagram_mut().position_after_open();
-                }
-            }
-            Err(error) => apply(&Action::ShowError(error.to_string()), state),
+            Ok(diagram) => replace_diagram(diagram, state, global),
+            Err(error) => apply(&Action::ShowError(error.to_string()), state, global),
         },
 
         // **The save dialog is the chrome's own too**, and opening it changes no session.
@@ -355,7 +331,7 @@ fn apply(action: &Action, state: &mut AppState) {
         // leaves the session untouched and reports through ShowError.
         Action::SaveFile(path) => {
             if let Err(error) = crate::save(path, state.diagram().session()) {
-                apply(&Action::ShowError(error.to_string()), state);
+                apply(&Action::ShowError(error.to_string()), state, global);
             }
         }
 
@@ -366,10 +342,65 @@ fn apply(action: &Action, state: &mut AppState) {
         // and D5 of #352): on success the file is written and the current session is untouched;
         // on any error it leaves the session untouched and reports through ShowError.
         Action::ExportTextFile(path) => {
-            if let Err(error) = crate::export_text(path, state.diagram().session()) {
-                apply(&Action::ShowError(error.to_string()), state);
+            if let Err(error) = crate::export_text(path, state.diagram().session(), &global.catalog)
+            {
+                apply(&Action::ShowError(error.to_string()), state, global);
             }
         }
+
+        Action::CopyMarkdown => copy_markdown(state, global),
+    }
+}
+
+/// Copies the current diagram's rendered footprint as fenced Markdown through `global`'s clipboard
+/// sink. Empty canvases and successful copies are silent; rendering, clipboard, or OSC-52 errors
+/// open the message dialog via [`Action::ShowError`].
+fn copy_markdown(state: &mut AppState, global: &AppGlobal) {
+    let text = match crate::render_session_text(state.diagram().session(), &global.catalog) {
+        Ok(text) => text,
+        Err(error) => {
+            apply(&Action::ShowError(error.to_string()), state, global);
+            return;
+        }
+    };
+
+    if text.is_empty() {
+        return;
+    }
+
+    let markdown = crate::clipboard::format_markdown_fence(&text);
+    if let Err(error) = global.copy_to_clipboard(&markdown) {
+        apply(&Action::ShowError(error.to_string()), state, global);
+    }
+}
+
+/// Replaces the active diagram atomically via `Batch([Clear, Import])` and positions the viewport.
+fn replace_diagram(diagram: monospace_diagram::Diagram, state: &mut AppState, global: &AppGlobal) {
+    let batch = Command::Batch {
+        commands: vec![Command::Clear, Command::Import { diagram }],
+    };
+    if !matches!(
+        perform_command(batch, state, global),
+        PerformResult::Invalid(_)
+    ) {
+        state.diagram_mut().position_after_open();
+    }
+}
+
+/// Opens the text editor over the selected box, if a box is selected.
+fn open_text_editor(state: &mut AppState) {
+    let opened = state
+        .diagram()
+        .selected_entry()
+        .and_then(|(id, shape)| match shape {
+            Shape::Box { text, .. } => Some((id, text.clone())),
+            _ => None,
+        });
+
+    if let Some((id, text)) = opened {
+        state
+            .text_mut()
+            .show(TextEditorState::new(id, text.as_ref()));
     }
 }
 
@@ -460,9 +491,21 @@ mod tests {
         AppState::new(crate::empty_session())
     }
 
-    /// The configuration the application starts with.
+    /// The configuration the application starts with, backed by an in-memory recording clipboard
+    /// sink so unit tests never touch `global_clipboard()` or `stdout`.
     fn a_global() -> AppGlobal {
-        AppGlobal::new(Config::default(), monospace_glyph_sets::all())
+        AppGlobal::with_clipboard(
+            Config::default(),
+            monospace_glyph_sets::all(),
+            crate::clipboard::RecordingClipboardSink::new(),
+        )
+    }
+
+    /// Builds an `AppGlobal` backed by a caller-owned recording clipboard sink.
+    fn a_global_with_clipboard(
+        clipboard: std::sync::Arc<crate::clipboard::RecordingClipboardSink>,
+    ) -> AppGlobal {
+        AppGlobal::with_clipboard(Config::default(), monospace_glyph_sets::all(), clipboard)
     }
 
     /// A description whose only shape is a light 4×3 box at `(2, 1)` of the window.
@@ -714,7 +757,13 @@ mod tests {
 
     /// Hands an event to the application, the way the loop does.
     fn send(raw: &Event, state: &mut AppState) -> Control<AppEvent> {
-        event(&AppEvent::Terminal(raw.clone()), state, &mut a_global())
+        send_with(raw, state, &mut a_global())
+    }
+
+    /// Hands an event to the application using a caller-owned `AppGlobal` so tests can inspect
+    /// injected clipboard sink calls.
+    fn send_with(raw: &Event, state: &mut AppState, global: &mut AppGlobal) -> Control<AppEvent> {
+        event(&AppEvent::Terminal(raw.clone()), state, global)
             .expect("the event reached the application")
     }
 
@@ -903,7 +952,11 @@ mod tests {
         let mut state = a_drawn_state_over(A_BOX);
         open_the_about_dialog(&mut state);
 
-        apply(&Action::ShowError("Something failed".into()), &mut state);
+        apply(
+            &Action::ShowError("Something failed".into()),
+            &mut state,
+            &a_global(),
+        );
 
         assert!(state.dialog().is_up(), "the error left the dialog down");
 
@@ -1634,6 +1687,7 @@ mod tests {
         apply(
             &Action::Command(Command::Remove { id: missing }),
             &mut state,
+            &a_global(),
         );
 
         assert!(
@@ -2933,6 +2987,7 @@ mod tests {
                 by: (1, 0).into(),
             }),
             &mut state,
+            &a_global(),
         );
 
         assert_eq!(state.diagram().selected(), selected);
@@ -4777,7 +4832,7 @@ mod tests {
 
     /// **A disabled entry with nothing to give back keeps the drop-down open and changes nothing**
     /// (#231, D5): clicking disabled `Undo` or `Redo` returns `Control::Continue`, leaves the menu
-    /// open with `selected == None`, and records no step either way.
+    /// open with `selected == Some(2)` (`Copy as Markdown`), and records no step either way.
     #[test]
     fn taking_an_entry_with_nothing_to_give_back_changes_nothing() {
         let mut state = a_drawn_state_over(A_BOX);
@@ -4790,7 +4845,7 @@ mod tests {
             state.chrome().popup_active(),
             "clicking disabled Undo closed the menu"
         );
-        assert_eq!(state.chrome().menu().popup.selected(), None);
+        assert_eq!(state.chrome().menu().popup.selected(), Some(2));
         assert!(!state.diagram().can_undo(), "the entry recorded a step");
         assert!(!state.diagram().can_redo(), "the entry left a step ahead");
 
@@ -4812,7 +4867,7 @@ mod tests {
             state.chrome().popup_active(),
             "clicking disabled Redo closed the menu"
         );
-        assert_eq!(state.chrome().menu().popup.selected(), None);
+        assert_eq!(state.chrome().menu().popup.selected(), Some(2));
         assert!(
             !state.diagram().can_undo(),
             "the redo entry recorded a step"
@@ -5821,6 +5876,7 @@ mod tests {
                 glyph: monospace_core::Glyph::new("◆").expect("valid glyph"),
             },
             &mut state,
+            &a_global(),
         );
 
         assert!(
@@ -6096,5 +6152,193 @@ mod tests {
             Pos { x: 0, y: 0 },
             "New must keep origin at (0, 0)"
         );
+    }
+
+    #[test]
+    fn edit_copy_as_markdown_writes_fenced_markdown_via_sink_silently() {
+        let mut state = a_drawn_state_over(A_BOX_WITH_TEXT);
+        let sink = std::sync::Arc::new(crate::clipboard::RecordingClipboardSink::new());
+        let mut global = a_global_with_clipboard(std::sync::Arc::clone(&sink));
+
+        open_the_drop_down(&mut state, 'e');
+        let buffer = draw(&mut state);
+        let (column, row) = crate::frame::cell_of(&buffer, "Copy as Markdown");
+        let _ = send_with(&moved(column, row), &mut state, &mut global);
+        let outcome = send_with(&click(column, row), &mut state, &mut global);
+
+        let expected = "```text\n┌──┐\n│hi│\n└──┘\n```";
+        let expected_osc52 = format!(
+            "\x1b]52;c;{}\x07",
+            crate::clipboard::encode_base64(expected.as_bytes())
+        );
+
+        assert!(matches!(outcome, Control::Changed));
+        assert!(!state.chrome().popup_active());
+        assert_eq!(state.chrome().leaf(), Focus::Region);
+        assert!(!state.dialog().is_up());
+        assert!(!state.diagram().can_undo());
+        assert_eq!(sink.copied(), vec![expected.to_owned()]);
+        assert_eq!(sink.osc52(), vec![expected_osc52.into_bytes()]);
+    }
+
+    #[test]
+    fn ctrl_shift_m_and_alt_m_copy_diagram_as_fenced_markdown_silently() {
+        let shortcuts = [
+            key_with(
+                KeyCode::Char('M'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ),
+            key_with(KeyCode::Char('m'), KeyModifiers::ALT),
+        ];
+
+        let expected = "```text\n┌──┐\n│hi│\n└──┘\n```";
+        let expected_osc52 = format!(
+            "\x1b]52;c;{}\x07",
+            crate::clipboard::encode_base64(expected.as_bytes())
+        );
+
+        for shortcut in shortcuts {
+            let mut state = a_drawn_state_over(A_BOX_WITH_TEXT);
+            let id1 = ShapeId::new(NonZeroU16::new(1).expect("1 is non-zero"));
+            state.diagram_mut().select(Some(id1));
+            let sink = std::sync::Arc::new(crate::clipboard::RecordingClipboardSink::new());
+            let mut global = a_global_with_clipboard(std::sync::Arc::clone(&sink));
+
+            let outcome = send_with(&shortcut, &mut state, &mut global);
+
+            assert!(matches!(outcome, Control::Changed));
+            assert_eq!(state.chrome().leaf(), Focus::Region);
+            assert!(!state.chrome().popup_active());
+            assert!(!state.dialog().is_up());
+            assert_eq!(state.diagram().selected(), Some(id1));
+            assert!(!state.diagram().can_undo());
+            assert_eq!(sink.copied(), vec![expected.to_owned()]);
+            assert_eq!(sink.osc52(), vec![expected_osc52.clone().into_bytes()]);
+        }
+    }
+
+    #[test]
+    fn copy_as_markdown_on_empty_diagram_is_silent_and_does_not_touch_sink() {
+        for shortcut in [
+            key_with(
+                KeyCode::Char('M'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ),
+            key_with(KeyCode::Char('m'), KeyModifiers::ALT),
+        ] {
+            let mut state = a_drawn_state();
+            let sink = std::sync::Arc::new(crate::clipboard::RecordingClipboardSink::new());
+            let mut global = a_global_with_clipboard(std::sync::Arc::clone(&sink));
+
+            let outcome = send_with(&shortcut, &mut state, &mut global);
+
+            assert!(matches!(outcome, Control::Changed));
+            assert!(!state.dialog().is_up());
+            assert_eq!(sink.copied(), Vec::<String>::new());
+            assert_eq!(sink.osc52(), Vec::<Vec<u8>>::new());
+        }
+    }
+
+    #[test]
+    fn copy_as_markdown_escapes_triple_backticks_in_diagram_text() {
+        let json = r#"{
+            "next_id": 2,
+            "shapes": [ { "kind": "box", "id": 1, "at": { "x": 0, "y": 0 },
+                          "size": { "width": 5, "height": 3 }, "stroke": "light",
+                          "text": "```" } ]
+        }"#;
+        let mut state = a_drawn_state_over(json);
+        let sink = std::sync::Arc::new(crate::clipboard::RecordingClipboardSink::new());
+        let mut global = a_global_with_clipboard(std::sync::Arc::clone(&sink));
+
+        let outcome = send_with(
+            &key_with(
+                KeyCode::Char('M'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ),
+            &mut state,
+            &mut global,
+        );
+
+        assert!(matches!(outcome, Control::Changed));
+        assert!(!state.dialog().is_up());
+        let expected = "````text\n┌───┐\n│```│\n└───┘\n````";
+        assert_eq!(sink.copied(), vec![expected.to_owned()]);
+        let expected_osc52 = format!(
+            "\x1b]52;c;{}\x07",
+            crate::clipboard::encode_base64(expected.as_bytes())
+        );
+        assert_eq!(sink.osc52(), vec![expected_osc52.into_bytes()]);
+    }
+
+    #[test]
+    fn copy_as_markdown_reports_clipboard_and_osc52_errors_via_msg_dialog() {
+        for message in [
+            "Clipboard error: unavailable",
+            "OSC-52 clipboard error: broken pipe",
+        ] {
+            let mut state = a_drawn_state_over(A_BOX_WITH_TEXT);
+            let sink =
+                std::sync::Arc::new(crate::clipboard::RecordingClipboardSink::failing(message));
+            let mut global = a_global_with_clipboard(std::sync::Arc::clone(&sink));
+
+            let outcome = send_with(
+                &key_with(
+                    KeyCode::Char('M'),
+                    KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+                ),
+                &mut state,
+                &mut global,
+            );
+
+            assert!(matches!(outcome, Control::Changed));
+            assert!(
+                state.dialog().is_up(),
+                "error {message:?} must open MsgDialogState"
+            );
+            assert!(!state.diagram().can_undo());
+            assert_eq!(sink.copied(), Vec::<String>::new());
+
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 60, 12));
+            crate::dialog::draw(
+                Rect::new(0, 1, 60, 10),
+                &mut buffer,
+                state.dialog_mut(),
+                &Config::default().theme,
+            );
+            let rendered: String = (0..12)
+                .map(|row| row_of(&buffer, row))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                rendered.contains(message),
+                "dialog did not display {message:?}: {rendered:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn copy_as_markdown_shortcuts_are_blocked_while_a_modal_is_open() {
+        let mut state = a_drawn_state_over(A_BOX_WITH_TEXT);
+        let sink = std::sync::Arc::new(crate::clipboard::RecordingClipboardSink::new());
+        let mut global = a_global_with_clipboard(std::sync::Arc::clone(&sink));
+
+        open_the_about_dialog(&mut state);
+        let _ = send_with(
+            &key_with(
+                KeyCode::Char('M'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ),
+            &mut state,
+            &mut global,
+        );
+        let _ = send_with(
+            &key_with(KeyCode::Char('m'), KeyModifiers::ALT),
+            &mut state,
+            &mut global,
+        );
+
+        assert!(state.dialog().is_up());
+        assert_eq!(sink.copied(), Vec::<String>::new());
     }
 }
