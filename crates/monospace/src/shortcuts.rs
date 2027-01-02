@@ -20,6 +20,7 @@
 
 use ratatui_crossterm::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::camera;
 use crate::vocabulary::{Action, Reply};
 
 /// How far a shortcut reaches into the order the handlers are asked in.
@@ -64,6 +65,9 @@ impl KeyChord {
         if self.modifiers.contains(KeyModifiers::CONTROL) {
             text.push_str("Ctrl+");
         }
+        if self.modifiers.contains(KeyModifiers::ALT) {
+            text.push_str("Alt+");
+        }
         if self.modifiers.contains(KeyModifiers::SHIFT) {
             text.push_str("Shift+");
         }
@@ -72,7 +76,23 @@ impl KeyChord {
                 text.push(character.to_ascii_uppercase());
                 text
             }
-            _ => panic!("a shortcut that is not a character has no notation yet"),
+            KeyCode::Up => {
+                text.push('↑');
+                text
+            }
+            KeyCode::Down => {
+                text.push('↓');
+                text
+            }
+            KeyCode::Left => {
+                text.push('←');
+                text
+            }
+            KeyCode::Right => {
+                text.push('→');
+                text
+            }
+            _ => panic!("a shortcut that is not a character or arrow has no notation yet"),
         }
     }
 }
@@ -174,6 +194,48 @@ const SHORTCUTS: &[Shortcut] = &[
         ),
         aliases: &[KeyChord::new(KeyCode::Char('y'), KeyModifiers::CONTROL)],
         reply: Reply::Act(Action::Redo),
+        reach: Reach::Unclaimed,
+    },
+    Shortcut {
+        primary: KeyChord::new(KeyCode::Char('f'), KeyModifiers::CONTROL),
+        aliases: &[],
+        reply: Reply::Act(Action::CenterView),
+        reach: Reach::Unclaimed,
+    },
+    Shortcut {
+        primary: KeyChord::new(KeyCode::Up, KeyModifiers::ALT),
+        aliases: &[],
+        reply: Reply::Act(Action::Pan {
+            dx: 0,
+            dy: -camera::PAN_STEP_Y,
+        }),
+        reach: Reach::Unclaimed,
+    },
+    Shortcut {
+        primary: KeyChord::new(KeyCode::Down, KeyModifiers::ALT),
+        aliases: &[],
+        reply: Reply::Act(Action::Pan {
+            dx: 0,
+            dy: camera::PAN_STEP_Y,
+        }),
+        reach: Reach::Unclaimed,
+    },
+    Shortcut {
+        primary: KeyChord::new(KeyCode::Left, KeyModifiers::ALT),
+        aliases: &[],
+        reply: Reply::Act(Action::Pan {
+            dx: -camera::PAN_STEP_X,
+            dy: 0,
+        }),
+        reach: Reach::Unclaimed,
+    },
+    Shortcut {
+        primary: KeyChord::new(KeyCode::Right, KeyModifiers::ALT),
+        aliases: &[],
+        reply: Reply::Act(Action::Pan {
+            dx: camera::PAN_STEP_X,
+            dy: 0,
+        }),
         reach: Reach::Unclaimed,
     },
 ];
@@ -417,6 +479,11 @@ mod tests {
                 "Ctrl+Q",
                 "Ctrl+Z",
                 "Ctrl+Shift+Z",
+                "Ctrl+F",
+                "Alt+↑",
+                "Alt+↓",
+                "Alt+←",
+                "Alt+→",
             ]
         );
     }
@@ -435,8 +502,45 @@ mod tests {
                 "Ctrl+Z",
                 "Ctrl+Shift+Z",
                 "Ctrl+Y",
+                "Ctrl+F",
+                "Alt+↑",
+                "Alt+↓",
+                "Alt+←",
+                "Alt+→",
             ]
         );
+    }
+
+    #[test]
+    fn view_shortcuts_are_unclaimed_and_carry_expected_steps() {
+        assert!(matches!(
+            handle_unclaimed(&key(KeyCode::Char('f'), KeyModifiers::CONTROL)),
+            Reply::Act(Action::CenterView)
+        ));
+        assert!(matches!(
+            handle_always(&key(KeyCode::Char('f'), KeyModifiers::CONTROL)),
+            Reply::Ignored
+        ));
+
+        for (code, expected_dx, expected_dy) in [
+            (KeyCode::Up, 0, -camera::PAN_STEP_Y),
+            (KeyCode::Down, 0, camera::PAN_STEP_Y),
+            (KeyCode::Left, -camera::PAN_STEP_X, 0),
+            (KeyCode::Right, camera::PAN_STEP_X, 0),
+        ] {
+            let event = key(code, KeyModifiers::ALT);
+            assert!(
+                matches!(
+                    handle_unclaimed(&event),
+                    Reply::Act(Action::Pan { dx, dy }) if dx == expected_dx && dy == expected_dy
+                ),
+                "Alt+{code:?} did not produce expected Pan({expected_dx}, {expected_dy})"
+            );
+            assert!(
+                matches!(handle_always(&event), Reply::Ignored),
+                "Alt+{code:?} must not fire at Reach::Always"
+            );
+        }
     }
 
     #[test]

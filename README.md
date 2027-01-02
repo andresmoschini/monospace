@@ -264,9 +264,8 @@ Behind that, and all of it enforced rather than merely intended:
 
 Still missing, and named here rather than implied: choosing a box's fill from the keyboard, which
 the description sets and the application does not
-([#306](https://github.com/andresmoschini/monospace/issues/306)); keys that move the view, which the
-wheel and the bars already do ([#237](https://github.com/andresmoschini/monospace/issues/237)); and
-a status line too long for the screen, which is truncated rather than wrapped
+([#306](https://github.com/andresmoschini/monospace/issues/306)); and a status line too long for the
+screen, which is truncated rather than wrapped
 ([#280](https://github.com/andresmoschini/monospace/issues/280)).
 
 ## Keys
@@ -291,6 +290,11 @@ keyboard:
 | `Ctrl+Z`       | Undoes                                              |
 | `Ctrl+Shift+Z` | Redoes                                              |
 | `Ctrl+Y`       | Redoes                                              |
+| `Ctrl+F`       | Centers the view on the diagram                     |
+| `Alt+↑`        | Pans the view up (1 row)                            |
+| `Alt+↓`        | Pans the view down (1 row)                          |
+| `Alt+←`        | Pans the view left (2 columns)                      |
+| `Alt+→`        | Pans the view right (2 columns)                     |
 | `Ctrl+Shift+Q` | Quits whatever is holding the keyboard, no question |
 
 In the diagram, where the third column says when a key applies:
@@ -320,9 +324,10 @@ In the diagram, where the third column says when a key applies:
 | `Esc`        | Deselects                               | a shape is selected             |
 
 The menu bar is the other keyboard: `F10` opens it, `Alt` plus the underlined character of a label
-(`Alt+F`, `Alt+E`, `Alt+H`) opens that one, the arrows and `Home`/`End` move inside it, `Enter`
-takes the entry, and `Esc` closes it. A click does the same thing at the same places, and a click in
-the diagram selects the shape under the pointer, with `Ctrl+Click` adding to a multi-selection.
+(`Alt+F`, `Alt+E`, `Alt+V`, `Alt+H`) opens that one, the arrows and `Home`/`End` move inside it,
+`Enter` takes the entry, and `Esc` closes it. A click does the same thing at the same places, and a
+click in the diagram selects the shape under the pointer, with `Ctrl+Click` adding to a
+multi-selection.
 
 A sub-mode is a second row of keys while it lasts: `1`–`5` pick a stroke, `1`–`8` pick a terminal
 style (`9` enters a custom glyph), `Home`/`End` and `PgUp`/`PgDn` move a shape through the order,

@@ -32,6 +32,7 @@ use ratatui_crossterm::crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
 
+use crate::camera;
 use crate::chrome::Chrome;
 use crate::vocabulary::{Action, Reply};
 
@@ -44,13 +45,14 @@ use crate::vocabulary::{Action, Reply};
 /// **An entry whose precondition the session can answer is disabled while it does not hold**
 /// (D1 of #231): `Edit > Undo` and `Edit > Redo` take [`MenuFlags`] on every frame, keep their
 /// labels and positions, and are drawn dimmed while they cannot give a step back or forward.
-/// Every `File` and `Help` entry stays enabled.
+/// Every `File`, `View`, and `Help` entry stays enabled.
 ///
 /// **The label's navigation character is the letter after its `_`**, and it is the only table of
 /// names: `Alt` reaches the same character here that a bare press answers when the bar holds the
-/// keyboard (D4 of #189). Help is last, so adding it leaves File and Edit where they were.
+/// keyboard (D4 of #189). Help is last, so adding View between Edit and Help leaves File and Edit
+/// where they were.
 /// The top-level labels on the bar, in display order.
-const TOP_LABELS: [&str; 3] = ["_File", "_Edit", "_Help"];
+const TOP_LABELS: [&str; 4] = ["_File", "_Edit", "_View", "_Help"];
 
 /// Per-frame flags saying which conditional menu entries are active.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -111,6 +113,14 @@ impl<'a> MenuStructure<'a> for Menu {
                     .item_parsed("_Redo|Ctrl+Shift+Z")
                     .disabled(!self.flags.can_redo);
             }
+            VIEW => {
+                submenu
+                    .item_parsed("_Center View|Ctrl+F")
+                    .item_parsed("Pan _Up|Alt+↑")
+                    .item_parsed("Pan _Down|Alt+↓")
+                    .item_parsed("Pan _Left|Alt+←")
+                    .item_parsed("Pan _Right|Alt+→");
+            }
             HELP => {
                 submenu.item_parsed("_About");
             }
@@ -127,7 +137,7 @@ impl<'a> MenuStructure<'a> for Menu {
 ///
 /// **Edit entries reflect [`MenuFlags`] on every frame while keeping the same labels and
 /// positions**: `Edit > Undo` is disabled when `!can_undo` and `Edit > Redo` is disabled when
-/// `!can_redo`. All `File` and `Help` entries remain enabled.
+/// `!can_redo`. All `File`, `View`, and `Help` entries remain enabled.
 ///
 /// The label of the way out.
 const FILE: usize = 0;
@@ -159,8 +169,26 @@ const UNDO: usize = 0;
 /// The entry that gives back the step ahead.
 const REDO: usize = 1;
 
+/// The label of the viewport navigation commands.
+const VIEW: usize = 2;
+
+/// The entry that centers the viewport on the diagram footprint.
+const CENTER_VIEW: usize = 0;
+
+/// The entry that pans the viewport up by one row.
+const PAN_UP: usize = 1;
+
+/// The entry that pans the viewport down by one row.
+const PAN_DOWN: usize = 2;
+
+/// The entry that pans the viewport left by two columns.
+const PAN_LEFT: usize = 3;
+
+/// The entry that pans the viewport right by two columns.
+const PAN_RIGHT: usize = 4;
+
 /// The label of the dialog.
-const HELP: usize = 2;
+const HELP: usize = 3;
 
 /// The entry that says what the application is.
 const ABOUT: usize = 0;
@@ -422,6 +450,23 @@ fn meaning(label: usize, entry: usize) -> Reply {
         (FILE, QUIT) => Reply::quit(),
         (EDIT, UNDO) => Reply::Act(Action::Undo),
         (EDIT, REDO) => Reply::Act(Action::Redo),
+        (VIEW, CENTER_VIEW) => Reply::Act(Action::CenterView),
+        (VIEW, PAN_UP) => Reply::Act(Action::Pan {
+            dx: 0,
+            dy: -camera::PAN_STEP_Y,
+        }),
+        (VIEW, PAN_DOWN) => Reply::Act(Action::Pan {
+            dx: 0,
+            dy: camera::PAN_STEP_Y,
+        }),
+        (VIEW, PAN_LEFT) => Reply::Act(Action::Pan {
+            dx: -camera::PAN_STEP_X,
+            dy: 0,
+        }),
+        (VIEW, PAN_RIGHT) => Reply::Act(Action::Pan {
+            dx: camera::PAN_STEP_X,
+            dy: 0,
+        }),
         (HELP, ABOUT) => Reply::Act(Action::About),
 
         _ => Reply::Repaint,
@@ -1363,7 +1408,7 @@ mod tests {
             assert_eq!(edit_items[UNDO].disabled, !can_undo);
             assert_eq!(edit_items[REDO].disabled, !can_redo);
 
-            for submenu_index in [FILE, HELP] {
+            for submenu_index in [FILE, VIEW, HELP] {
                 let mut builder = MenuBuilder::new();
                 menu.submenu(submenu_index, &mut builder);
                 assert!(
@@ -1698,5 +1743,85 @@ mod tests {
             Reply::Act(Action::Redo)
         ));
         assert!(!chrome.popup_active());
+    }
+
+    #[test]
+    fn the_view_menu_sits_between_edit_and_help_with_all_five_entries_and_shortcuts() {
+        let mut chrome = drawn();
+        let bar_row = row_of(&draw(&mut chrome), 0);
+        let edit_pos = bar_row.find("Edit").expect("bar shows Edit");
+        let view_pos = bar_row.find("View").expect("bar shows View");
+        let help_pos = bar_row.find("Help").expect("bar shows Help");
+        assert!(
+            edit_pos < view_pos && view_pos < help_pos,
+            "View must sit between Edit and Help: {bar_row:?}"
+        );
+
+        open_with(&mut chrome, 'v');
+        let frame = picture(&draw(&mut chrome));
+        for expected in [
+            "Center View",
+            "Ctrl+F",
+            "Pan Up",
+            "Alt+↑",
+            "Pan Down",
+            "Alt+↓",
+            "Pan Left",
+            "Alt+←",
+            "Pan Right",
+            "Alt+→",
+        ] {
+            assert!(
+                frame.contains(expected),
+                "View drop-down missing {expected:?}: {frame:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn taking_each_view_menu_entry_mints_the_expected_action() {
+        for (label, check) in [
+            (
+                "Center View",
+                (|reply: &Reply| matches!(reply, Reply::Act(Action::CenterView)))
+                    as fn(&Reply) -> bool,
+            ),
+            ("Pan Up", |reply| {
+                matches!(
+                    reply,
+                    Reply::Act(Action::Pan { dx: 0, dy }) if *dy == -camera::PAN_STEP_Y
+                )
+            }),
+            ("Pan Down", |reply| {
+                matches!(
+                    reply,
+                    Reply::Act(Action::Pan { dx: 0, dy }) if *dy == camera::PAN_STEP_Y
+                )
+            }),
+            ("Pan Left", |reply| {
+                matches!(
+                    reply,
+                    Reply::Act(Action::Pan { dx, dy: 0 }) if *dx == -camera::PAN_STEP_X
+                )
+            }),
+            ("Pan Right", |reply| {
+                matches!(
+                    reply,
+                    Reply::Act(Action::Pan { dx, dy: 0 }) if *dx == camera::PAN_STEP_X
+                )
+            }),
+        ] {
+            let mut chrome = drawn();
+            open_with(&mut chrome, 'v');
+            let outcome = take(&mut chrome, label);
+            assert!(
+                check(&outcome),
+                "View > {label} did not mint the expected action"
+            );
+            assert!(
+                !chrome.popup_active(),
+                "View > {label} left the drop-down open"
+            );
+        }
     }
 }

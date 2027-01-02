@@ -58,6 +58,14 @@ pub(crate) enum Action {
     /// **A press with nothing ahead walks nothing**, and the action still paints.
     Redo,
 
+    /// Centers the viewport on the diagram's footprint (or resets to `(0, 0)` when empty) without
+    /// changing selection or recording an undo step.
+    CenterView,
+
+    /// Pans the viewport origin by `(dx, dy)` using saturating `i16` arithmetic without changing
+    /// selection or recording an undo step.
+    Pan { dx: i16, dy: i16 },
+
     /// A command is performed on the session.
     ///
     /// Precondition failures (`CommandError`) leave the session untouched and report via

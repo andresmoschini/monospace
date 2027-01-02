@@ -11,13 +11,15 @@
 //! is selected: [`DiagramState::perform`] reconciles the two after every command, so a command that
 //! takes the selected figure away drops the identity without having to name the selection.
 //!
-//! **The view survives a frame and the offset does not** (D1 of #176): each axis's scroll offset is
-//! derived from the origin and the content, so a content change that moves the drawing's first cell
-//! does not carry the view with it.
+//! **Free `i16` camera:** the scroll origin moves freely anywhere in the `i16` plane, and each
+//! axis's scrollbar offset is derived from `footprint ∪ first_screen ∪ current_viewport`, so a
+//! content change that moves the drawing's first cell does not carry the view with it while
+//! scrollbars still collapse when content and viewport fit the first screen.
 
 use monospace_core::{
-    Buffer, CellReader, Direction, Footprint, FootprintSink, GlyphCatalog, Offset, Orientation,
-    OwnerReader, Pos, ShapeId, Size, Stroke, SymbolStyleName, Terminal, Window,
+    Buffer, Cell, CellReader, Direction, Footprint, FootprintSink, GlyphCatalog, Offset,
+    Orientation, OwnerReader, Pos, ShapeId, Size, StampMode, StampSink, Stroke, SymbolStyleName,
+    Terminal, Window,
 };
 use monospace_diagram::{Delta, Endpoint, EndpointAt, Shape};
 use monospace_editing::{Affected, Command, CommandError, PerformOutcome, Session};
@@ -33,10 +35,10 @@ use crate::vocabulary::Reply;
 pub(crate) struct DiagramState {
     /// The scroll origin: the position in the plane the interior's top-left corner reaches.
     ///
-    /// **What survives a frame** (D1): each axis's scroll offset is derived from it and the content
-    /// rather than kept beside it, so a content change that moves the drawing's first cell does not
-    /// carry the view with it — a person's place is a place in the plane. It starts at `(0, 0)`,
-    /// which is the first screen, and every frame puts it at the nearest value the content allows.
+    /// **Free `i16` camera**: starts at `(0, 0)` and moves freely anywhere within `i16` bounds via
+    /// keyboard panning (`Alt+Arrows`), centering (`Ctrl+F`), auto-follow, mouse wheel, or
+    /// scrollbar drags. Each axis's scrollbar offset is derived from the origin, footprint, and
+    /// first screen rather than kept beside it.
     origin: Pos,
 
     /// The window the last frame drew into, kept so that a click is answered from the picture
@@ -97,6 +99,11 @@ pub(crate) struct DiagramState {
     /// walks**: Delete performs its one command, Move, Resize and `SetStroke` change the selected
     /// figure, Undo and Redo give a step back, and every other slice reads it.
     session: Session,
+
+    /// Count of `Diagram::draw` traversals issued by this state, used in tests to verify that
+    /// [`Self::redraw`] renders the diagram once per frame.
+    #[cfg(test)]
+    draw_calls: std::cell::Cell<usize>,
 }
 
 pub(crate) use monospace_diagram::End;
@@ -183,6 +190,8 @@ impl DiagramState {
             selected: Vec::new(),
             sub_mode: None,
             session,
+            #[cfg(test)]
+            draw_calls: std::cell::Cell::new(0),
         }
     }
 
@@ -225,19 +234,131 @@ impl DiagramState {
     /// The scroll origin the last frame drew at.
     ///
     /// **The status line reads it on every frame** to report the viewport position in the idle
-    /// context, and the tests verify where scrolling moves it.
+    /// context, and the tests verify where scrolling or panning moves it.
     pub(crate) fn origin(&self) -> Pos {
         self.origin
     }
 
-    /// Resets the scroll origin to `(0, 0)`.
+    /// Moves the scroll origin by `(dx, dy)` using saturating `i16` arithmetic and synchronizes
+    /// both scrollbars.
     ///
-    /// Called on whole-canvas transitions (`New`, `Open`, `Open Demo`) so the viewport returns to
-    /// the top-left corner even when the command itself is a no-op (for instance, `New` on an
-    /// already-empty panned canvas). The next [`Self::redraw`] reconciles the scrollbars with the
-    /// reset origin.
+    /// Returns `true` if the origin moved, or `false` if it was already at the `i16` boundary.
+    pub(crate) fn pan_by(&mut self, dx: i16, dy: i16) -> bool {
+        let target = camera::pan_origin(self.origin, dx, dy);
+        if target == self.origin {
+            return false;
+        }
+        self.origin = target;
+        self.sync_scrollbars();
+        true
+    }
+
+    /// Centers the viewport origin over the current diagram's footprint, or resets to `(0, 0)`
+    /// when the diagram has no footprint, and synchronizes both scrollbars.
+    ///
+    /// Guards against an empty (`0×0`) interior so calling before the first frame or in a tiny
+    /// terminal leaves `origin` untouched. Returns `true` if the origin changed.
+    pub(crate) fn center_on_footprint(&mut self) -> bool {
+        if self.interior.is_empty() {
+            return false;
+        }
+        let footprint = self.measure();
+        let target = camera::center_origin_for_footprint(
+            footprint,
+            Size {
+                width: self.interior.width,
+                height: self.interior.height,
+            },
+        );
+        if target == self.origin {
+            return false;
+        }
+        self.origin = target;
+        self.sync_scrollbars_with(footprint);
+        true
+    }
+
+    /// Adjusts the scroll origin by the minimal delta needed to keep `bounds` visible in the
+    /// current viewport and synchronizes both scrollbars, leaving `origin` unchanged when already
+    /// visible or before the first non-empty frame. Returns `true` if the origin moved.
+    pub(crate) fn ensure_bounds_visible(&mut self, bounds: Footprint) -> bool {
+        let target = camera::ensure_bounds_visible_origin(
+            self.origin,
+            Size {
+                width: self.interior.width,
+                height: self.interior.height,
+            },
+            bounds,
+        );
+        if target == self.origin {
+            return false;
+        }
+        self.origin = target;
+        self.sync_scrollbars();
+        true
+    }
+
+    /// Ensures the rendered footprint of `id` is visible in the current viewport.
+    fn ensure_shape_visible(&mut self, id: ShapeId) {
+        if self.interior.is_empty() {
+            return;
+        }
+        if let Some(bounds) = self.measure_shape(id) {
+            self.ensure_bounds_visible(bounds);
+        }
+    }
+
+    /// Ensures the resolved position of connector endpoint `end` on `id` is visible in the current
+    /// viewport, falling back to the connector's full footprint if the endpoint does not resolve.
+    fn ensure_endpoint_visible(&mut self, id: ShapeId, end: End) {
+        if self.interior.is_empty() {
+            return;
+        }
+        let diagram = self.session.diagram();
+        let endpoint_pos = diagram.get(id).and_then(|shape| match (shape, end) {
+            (Shape::Connector { from, .. }, End::From) => from.resolve(diagram),
+            (Shape::Connector { to, .. }, End::To) => to.resolve(diagram),
+            _ => None,
+        });
+        if let Some(pos) = endpoint_pos {
+            self.ensure_bounds_visible(Footprint { min: pos, max: pos });
+        } else {
+            self.ensure_shape_visible(id);
+        }
+    }
+
+    /// Resets the scroll origin to `(0, 0)` and synchronizes both scrollbars.
+    ///
+    /// Called on `New` so the viewport returns to the top-left corner even when the command itself
+    /// is a no-op (for instance, `New` on an already-empty panned canvas).
     pub(crate) fn reset_origin(&mut self) {
         self.origin = Pos { x: 0, y: 0 };
+        self.sync_scrollbars();
+    }
+
+    /// Positions the camera after loading a diagram (`Open` or `Open Demo`).
+    ///
+    /// Resets `origin` to `(0, 0)` first. If the loaded diagram is non-empty and its footprint
+    /// falls completely outside the viewport at `(0, 0)` (disjoint from `[0..w, 0..h)` when the
+    /// interior is non-empty), centers the viewport on the footprint instead.
+    pub(crate) fn position_after_open(&mut self) {
+        self.origin = Pos { x: 0, y: 0 };
+        let footprint = self.measure();
+        if !self.interior.is_empty()
+            && let Some(fp) = footprint
+            && !camera::intersects_viewport(
+                fp,
+                self.origin,
+                Size {
+                    width: self.interior.width,
+                    height: self.interior.height,
+                },
+            )
+        {
+            self.center_on_footprint();
+            return;
+        }
+        self.sync_scrollbars_with(footprint);
     }
 
     /// The identities of the selected figures, in drawing order, and empty while nothing is
@@ -486,11 +607,13 @@ impl DiagramState {
         camera::viewport_center(self.origin, self.buffer.window().size)
     }
 
-    /// Adds `shape` to the session, selects the newly assigned identity, and returns it.
+    /// Adds `shape` to the session, selects the newly assigned identity, ensures its bounds are
+    /// visible in the viewport, and returns it.
     pub(crate) fn add_shape(&mut self, shape: Shape) -> ShapeId {
         let (session, id) = self.session.add(shape);
         self.session = session;
         self.select(Some(id));
+        self.ensure_shape_visible(id);
         id
     }
 
@@ -556,8 +679,8 @@ impl DiagramState {
             ),
             to: Endpoint::absolute(
                 Pos {
-                    x: center.x + 5,
-                    y: center.y + 5,
+                    x: center.x.saturating_add(5),
+                    y: center.y.saturating_add(5),
                 },
                 Direction::Left,
                 Terminal::Symbol {
@@ -604,10 +727,23 @@ impl DiagramState {
     /// clears the selection and drops any active sub-mode, matching [`Self::walked_to`], while a
     /// single-figure step drops any selected identity that the diagram no longer holds.
     pub(crate) fn perform(&mut self, command: Command) -> PerformResult {
+        let follow = match command {
+            Command::Move { id, .. } | Command::Resize { id, .. } | Command::RotateLine { id } => {
+                Some((id, None))
+            }
+            Command::MoveEndpoint { id, end, .. } => Some((id, Some(end))),
+            _ => None,
+        };
         match self.session.try_perform(command) {
             PerformOutcome::Applied { session, affected } => {
                 self.session = session;
                 self.reconcile_selection(affected);
+                if let Some((id, end)) = follow {
+                    match end {
+                        Some(end) => self.ensure_endpoint_visible(id, end),
+                        None => self.ensure_shape_visible(id),
+                    }
+                }
                 PerformResult::Applied
             }
             PerformOutcome::Noop => PerformResult::Noop,
@@ -807,27 +943,29 @@ impl DiagramState {
         (&mut self.hscroll, &mut self.vscroll)
     }
 
-    /// Applies what the bars answered, and says whether the view moved (D3).
+    /// Applies what the bars answered, updating only the axis the received [`ScrollOutcome`]
+    /// belongs to, and says whether the view moved.
     ///
-    /// **The answer is the helper's, step and all**: a wheel turn is the delta it names and a press
-    /// on the bar is the offset it names, so the step is a tenth of the window rather than a rule of
-    /// this application's.
-    ///
-    /// **The origin is derived from the offset and clamped** (D1): `set_offset` puts the value it is
-    /// given there without limiting it, and a drag that leaves the bar's track names an offset past
-    /// the content's span, so the offset names an origin and the range decides where that lands.
+    /// **Orthogonal axes never clobber each other**: a vertical outcome updates only `origin.y`
+    /// from `vscroll`, and a horizontal outcome updates only `origin.x` from `hscroll`. Both bars
+    /// are then resynchronized with the updated origin and current footprint.
     ///
     /// **A frame is owed only when the origin moved**: a turn the content refuses, and a press where
     /// the view already stands, changed nothing — but the bars took the event, so the answer is
     /// [`Reply::Consumed`] and the region's click does not read the same press again.
     pub(crate) fn scrolled(&mut self, answer: ScrollOutcome) -> Reply {
-        let changed = match answer {
-            ScrollOutcome::Up(n) => self.vscroll.scroll_up(n),
-            ScrollOutcome::Down(n) => self.vscroll.scroll_down(n),
-            ScrollOutcome::Left(n) => self.hscroll.scroll_left(n),
-            ScrollOutcome::Right(n) => self.hscroll.scroll_right(n),
-            ScrollOutcome::VPos(at) => self.vscroll.set_offset(at),
-            ScrollOutcome::HPos(at) => self.hscroll.set_offset(at),
+        enum ScrollAxis {
+            Horizontal,
+            Vertical,
+        }
+
+        let (axis, changed) = match answer {
+            ScrollOutcome::Up(n) => (ScrollAxis::Vertical, self.vscroll.scroll_up(n)),
+            ScrollOutcome::Down(n) => (ScrollAxis::Vertical, self.vscroll.scroll_down(n)),
+            ScrollOutcome::VPos(at) => (ScrollAxis::Vertical, self.vscroll.set_offset(at)),
+            ScrollOutcome::Left(n) => (ScrollAxis::Horizontal, self.hscroll.scroll_left(n)),
+            ScrollOutcome::Right(n) => (ScrollAxis::Horizontal, self.hscroll.scroll_right(n)),
+            ScrollOutcome::HPos(at) => (ScrollAxis::Horizontal, self.hscroll.set_offset(at)),
             // **`Changed` is the helper's own repaint signal and the application does not take it**:
             // it carries no offset, and what this application owes a frame for is an origin that
             // moved (D3), so there is nothing here to apply. Neither `ScrollAreaState` nor
@@ -836,7 +974,7 @@ impl DiagramState {
             // than a frame lost in silence.
             ScrollOutcome::Changed => {
                 debug_assert!(false, "the bars answered with a repaint and no offset");
-                false
+                return Reply::Consumed;
             }
             ScrollOutcome::Unchanged => return Reply::Consumed,
             ScrollOutcome::Continue => return Reply::Ignored,
@@ -846,13 +984,21 @@ impl DiagramState {
             return Reply::Consumed;
         }
 
-        let (across, down) = camera::axes(self.measure(), self.interior);
-        let origin = Pos {
-            x: across.at(self.hscroll.offset()),
-            y: down.at(self.vscroll.offset()),
+        let footprint = self.measure();
+        let (across, down) = camera::axes(footprint, self.origin, self.interior);
+        let origin = match axis {
+            ScrollAxis::Horizontal => Pos {
+                x: across.at(self.hscroll.offset()),
+                y: self.origin.y,
+            },
+            ScrollAxis::Vertical => Pos {
+                x: self.origin.x,
+                y: down.at(self.vscroll.offset()),
+            },
         };
         let moved = origin != self.origin;
         self.origin = origin;
+        self.sync_scrollbars_with(footprint);
 
         if moved {
             Reply::Repaint
@@ -864,26 +1010,15 @@ impl DiagramState {
     /// Draws the session's diagram into `interior` — the window, as the screen holds it — at the
     /// scroll origin, replacing whatever the frame before drew.
     ///
-    /// **The window is kept whole rather than as a size**, because the two questions later frames
-    /// ask of it are both about the whole: how large it is, and where its corner is on the screen.
-    ///
-    /// **The origin is put where the content allows before anything is drawn** (D1): the measurement
-    /// is [taken first](Self::measure) because the window a frame draws through depends on the
-    /// drawing rather than the other way round, and a content change that no longer holds the origin
-    /// is clamped by the frame that follows it rather than by the scroll that follows that.
+    /// **Single draw per frame**: because the free `i16` camera preserves `self.origin` without
+    /// clamping it to the footprint, `redraw` traverses the diagram once through [`FootprintSink`],
+    /// captures `footprint`, and then synchronizes `hscroll` and `vscroll` from
+    /// `footprint ∪ first_screen((0, 0), interior) ∪ current_viewport(origin, interior)`.
     ///
     /// **The region is kept beside it** (rule 2 of #189): a press on the border gives the region
     /// the keyboard without landing in the window, so the outer rectangle is a fact of the frame
     /// the region answered and not one the interior can be asked for.
     pub(crate) fn redraw(&mut self, region: Rect, interior: Rect) {
-        let (across, down) = camera::axes(self.measure(), interior);
-        self.origin = Pos {
-            x: across.clamp(self.origin.x),
-            y: down.clamp(self.origin.y),
-        };
-        across.place(&mut self.hscroll, self.origin.x);
-        down.place(&mut self.vscroll, self.origin.y);
-
         let mut buffer = Buffer::new(Window {
             origin: self.origin,
             size: Size {
@@ -893,21 +1028,42 @@ impl DiagramState {
         });
         let footprint = {
             let mut sink = FootprintSink::new(&mut buffer);
-            self.session.diagram().draw(&mut sink);
+            self.draw_session(&mut sink);
             sink.footprint()
         };
         self.buffer = buffer;
         self.footprint = footprint;
         self.interior = interior;
         self.region = region;
+        self.sync_scrollbars_with(footprint);
     }
 
-    /// How far the session's diagram reaches, measured on a drawing that keeps nothing (D2).
+    /// Synchronizes `hscroll` and `vscroll` with `self.origin`, `self.interior`, and the current
+    /// session's measured footprint.
+    fn sync_scrollbars(&mut self) {
+        let footprint = self.measure();
+        self.sync_scrollbars_with(footprint);
+    }
+
+    /// Synchronizes `hscroll` and `vscroll` with `self.origin`, `self.interior`, and `footprint`.
+    fn sync_scrollbars_with(&mut self, footprint: Option<Footprint>) {
+        let (across, down) = camera::axes(footprint, self.origin, self.interior);
+        across.place(&mut self.hscroll, self.origin.x);
+        down.place(&mut self.vscroll, self.origin.y);
+    }
+
+    /// Renders `self.session.diagram()` into `sink`.
+    fn draw_session(&self, sink: &mut impl StampSink) {
+        #[cfg(test)]
+        self.draw_calls.set(self.draw_calls.get() + 1);
+        self.session.diagram().draw(sink);
+    }
+
+    /// How far the session's diagram reaches, measured on a drawing that keeps nothing.
     ///
     /// **The window is empty, so no cell of the traversal survives it**: what the answer holds is
-    /// the stamps themselves, which is what lets the origin be chosen before the frame is drawn.
-    /// What it costs is a second traversal of the shapes per frame, and the first one writes
-    /// nothing.
+    /// the stamps themselves, which lets centering, open-positioning, and scrollbar synchronization
+    /// read the footprint before the next frame is drawn.
     fn measure(&self) -> Option<Footprint> {
         let mut buffer = Buffer::new(Window {
             origin: Pos { x: 0, y: 0 },
@@ -917,9 +1073,46 @@ impl DiagramState {
             },
         });
         let mut sink = FootprintSink::new(&mut buffer);
-        self.session.diagram().draw(&mut sink);
+        self.draw_session(&mut sink);
 
         sink.footprint()
+    }
+
+    /// Measures the rendered footprint of a single shape `id` in the current session.
+    fn measure_shape(&self, id: ShapeId) -> Option<Footprint> {
+        let mut sink = OwnerFootprintSink {
+            target: id,
+            footprint: None,
+        };
+        self.draw_session(&mut sink);
+        sink.footprint
+    }
+}
+
+/// A [`StampSink`] that records only the bounding box of stamps owned by `target`.
+struct OwnerFootprintSink {
+    target: ShapeId,
+    footprint: Option<Footprint>,
+}
+
+impl StampSink for OwnerFootprintSink {
+    fn stamp(&mut self, at: Pos, _cell: Cell, _mode: StampMode, owner: Option<ShapeId>) {
+        if owner != Some(self.target) {
+            return;
+        }
+        self.footprint = Some(match self.footprint {
+            None => Footprint { min: at, max: at },
+            Some(fp) => Footprint {
+                min: Pos {
+                    x: fp.min.x.min(at.x),
+                    y: fp.min.y.min(at.y),
+                },
+                max: Pos {
+                    x: fp.max.x.max(at.x),
+                    y: fp.max.y.max(at.y),
+                },
+            },
+        });
     }
 }
 
@@ -1103,12 +1296,12 @@ mod tests {
     #[test]
     fn a_window_of_no_size_has_nothing_to_scroll() {
         assert_eq!(
-            Axis::of(None, 0).span(),
+            Axis::of(None, 0, 0).span(),
             0,
             "a window of no size claims a cell the view can travel"
         );
         assert_eq!(
-            Axis::of(None, 18).span(),
+            Axis::of(None, 0, 18).span(),
             0,
             "a screen with nothing drawn claims a cell to travel"
         );
@@ -1136,59 +1329,61 @@ mod tests {
         );
     }
 
-    /// **A frame at the end of the content owes no frame** (rule 2). An origin the content does not
-    /// hold is put at the nearest value it does by the frame that draws it, and the frame after it
-    /// draws the same picture: the clamp is not a change the next frame has to be owed for.
+    /// **Free `i16` camera preserves origins beyond the footprint across frames** (amending #176):
+    /// redraw does not clamp `origin` back to the diagram footprint, and scrollbar ranges expand to
+    /// cover the current viewport so the user can still scroll back.
     #[test]
-    fn a_frame_at_the_end_of_the_content_owes_no_frame() {
+    fn free_camera_preserves_origin_beyond_footprint_across_frames() {
         let mut state = a_diagram_over(THE_EXAMPLE);
         state.origin = Pos { x: 20, y: 20 };
 
         state.redraw(EXAMPLE_REGION, EXAMPLE_INTERIOR);
-        let clamped = window_of(&state);
+        let first = window_of(&state);
 
         assert_eq!(
             state.origin(),
-            Pos { x: 7, y: 2 },
-            "the frame did not put the origin at the furthest the content allows"
+            Pos { x: 20, y: 20 },
+            "redraw clamped a free camera origin back toward the footprint"
         );
+        assert_eq!(state.hscroll.max_offset(), 20);
+        assert_eq!(state.vscroll.max_offset(), 20);
 
         state.redraw(EXAMPLE_REGION, EXAMPLE_INTERIOR);
 
         assert_eq!(
             state.origin(),
-            Pos { x: 7, y: 2 },
+            Pos { x: 20, y: 20 },
             "the frame that followed moved the view"
         );
         assert_eq!(
             window_of(&state),
-            clamped,
+            first,
             "the frame that followed drew another picture"
         );
     }
 
-    /// **The origin is what survives a frame, and not the offset** (rule 2). The finding box is
-    /// moved two cells further out and the content still holds the origin, so the view stays where
-    /// the person left it. The figures away from the origin are then taken out, and the origin the
-    /// content no longer holds is put at the nearest value it does.
+    /// **In-view mutations and shape removals keep the free camera where the user left it.** Moving
+    /// a shape that stays inside the viewport leaves `origin` untouched, and removing off-screen or
+    /// far shapes does not snap `origin` back to `(0, 0)`.
     #[test]
     fn a_content_change_keeps_the_origin() {
         let mut state = a_diagram_over(THE_EXAMPLE);
         let finding = ShapeId::new(NonZeroU16::new(2).expect("2 is not zero"));
         let line = ShapeId::new(NonZeroU16::new(3).expect("3 is not zero"));
-        state.origin = Pos { x: 7, y: 2 };
+        state.origin = Pos { x: 7, y: 1 };
         state.redraw(EXAMPLE_REGION, EXAMPLE_INTERIOR);
 
+        // Moving `finding` (at (10, 1), 2×2 -> (9, 1), 2×2) stays inside [7..=11, 1..=3].
         state.perform(Command::Move {
             id: finding,
-            by: (2, 0).into(),
+            by: (-1, 0).into(),
         });
         state.redraw(EXAMPLE_REGION, EXAMPLE_INTERIOR);
 
         assert_eq!(
             state.origin(),
-            Pos { x: 7, y: 2 },
-            "a change to the drawing carried the view with it"
+            Pos { x: 7, y: 1 },
+            "an in-view move unexpectedly shifted the origin"
         );
 
         state.perform(Command::Remove { id: finding });
@@ -1197,8 +1392,8 @@ mod tests {
 
         assert_eq!(
             state.origin(),
-            Pos { x: 0, y: 0 },
-            "an origin the content no longer holds was kept"
+            Pos { x: 7, y: 1 },
+            "removing shapes snapped the free camera away from where the user left it"
         );
     }
 
@@ -1663,13 +1858,14 @@ mod tests {
     fn a_walk_keeps_the_view() {
         let mut state = a_diagram_over(THE_EXAMPLE);
         let first = ShapeId::new(NonZeroU16::new(1).expect("1 is not zero"));
-        state.origin = Pos { x: 7, y: 2 };
         state.redraw(EXAMPLE_REGION, EXAMPLE_INTERIOR);
 
         state.perform(Command::Move {
             id: first,
             by: (1, 0).into(),
         });
+        state.origin = Pos { x: 7, y: 2 };
+        state.redraw(EXAMPLE_REGION, EXAMPLE_INTERIOR);
         let view = state.origin();
 
         state.undo();
@@ -2117,8 +2313,8 @@ mod tests {
             ),
             to: Endpoint::absolute(
                 Pos {
-                    x: center.x + 5,
-                    y: center.y + 5,
+                    x: center.x.saturating_add(5),
+                    y: center.y.saturating_add(5),
                 },
                 Direction::Left,
                 Terminal::Symbol {
@@ -2743,5 +2939,219 @@ mod tests {
             None,
             "Affected::Whole must drop active sub-mode"
         );
+    }
+
+    #[test]
+    fn redraw_renders_the_diagram_once_and_synchronizes_scrollbars() {
+        let mut state = a_diagram_over(THE_EXAMPLE);
+        let before = state.draw_calls.get();
+        state.redraw(EXAMPLE_REGION, EXAMPLE_INTERIOR);
+
+        assert_eq!(
+            state.draw_calls.get() - before,
+            1,
+            "redraw must render the diagram once per frame, not twice"
+        );
+        assert_eq!(
+            state.footprint(),
+            Some(Footprint {
+                min: Pos { x: 0, y: 0 },
+                max: Pos { x: 11, y: 4 },
+            })
+        );
+        assert_eq!(state.hscroll.max_offset(), 7);
+        assert_eq!(state.vscroll.max_offset(), 2);
+    }
+
+    #[test]
+    fn center_on_footprint_guards_zero_viewport_and_centers_non_empty_viewport() {
+        // Guard: before first frame (0×0 interior), center_on_footprint does nothing.
+        let mut unframed = a_diagram_over(A_BOX);
+        assert_eq!(unframed.origin(), Pos { x: 0, y: 0 });
+        assert!(
+            !unframed.center_on_footprint(),
+            "0×0 viewport must guard against centering"
+        );
+        assert_eq!(unframed.origin(), Pos { x: 0, y: 0 });
+
+        // Guard: explicit 0×0 redraw also refuses centering and preserves panned origin.
+        unframed.pan_by(5, 3);
+        unframed.redraw(Rect::new(0, 0, 2, 2), Rect::new(1, 1, 0, 0));
+        assert!(!unframed.center_on_footprint());
+        assert_eq!(unframed.origin(), Pos { x: 5, y: 3 });
+
+        // Non-empty viewport: small box [2..=5, 1..=3] centered in 20×10 -> (-6, -2).
+        let mut state = a_diagram_over(A_BOX);
+        state.redraw(Rect::new(0, 0, 22, 12), Rect::new(1, 1, 20, 10));
+        assert!(state.center_on_footprint());
+        assert_eq!(state.origin(), Pos { x: -6, y: -2 });
+        assert!(!state.center_on_footprint());
+        // Scrollbars are synchronized immediately without waiting for redraw.
+        assert_eq!(state.hscroll.max_offset(), 6);
+        assert_eq!(state.hscroll.offset(), 0);
+        assert_eq!(state.vscroll.max_offset(), 2);
+        assert_eq!(state.vscroll.offset(), 0);
+
+        // Empty diagram: resets panned origin to (0, 0).
+        let mut empty = DiagramState::new(Session::new(monospace_diagram::Diagram::new()));
+        empty.redraw(Rect::new(0, 0, 22, 12), Rect::new(1, 1, 20, 10));
+        assert!(empty.pan_by(-8, 4));
+        assert!(empty.center_on_footprint());
+        assert_eq!(empty.origin(), Pos { x: 0, y: 0 });
+        assert!(!empty.center_on_footprint());
+    }
+
+    #[test]
+    fn scrolled_updates_only_the_received_axis_and_keeps_bars_synchronized() {
+        let mut state = a_diagram_over(THE_EXAMPLE);
+        state.redraw(EXAMPLE_REGION, EXAMPLE_INTERIOR);
+
+        // Pan freely on X and Y; scrollbars synchronize immediately.
+        assert!(state.pan_by(-4, 0));
+        assert_eq!(state.origin(), Pos { x: -4, y: 0 });
+        assert_eq!(state.hscroll.max_offset(), 11);
+        assert_eq!(state.hscroll.offset(), 0);
+
+        // Corrupt the horizontal bar's offset artificially to prove a vertical scroll never
+        // reads or clobbers `origin.x`.
+        state.hscroll.set_offset(9);
+        assert!(matches!(
+            state.scrolled(ScrollOutcome::Down(1)),
+            Reply::Repaint
+        ));
+        assert_eq!(
+            state.origin(),
+            Pos { x: -4, y: 1 },
+            "vertical scroll must not clobber origin.x"
+        );
+        // After scrolled(), both bars are resynchronized with (-4, 1).
+        assert_eq!(state.hscroll.offset(), 0);
+        assert_eq!(state.vscroll.offset(), 1);
+
+        // Corrupt the vertical bar's offset artificially to prove a horizontal scroll never
+        // reads or clobbers `origin.y`.
+        state.vscroll.set_offset(0);
+        assert!(matches!(
+            state.scrolled(ScrollOutcome::Right(2)),
+            Reply::Repaint
+        ));
+        assert_eq!(
+            state.origin(),
+            Pos { x: -2, y: 1 },
+            "horizontal scroll must not clobber origin.y"
+        );
+        assert_eq!(state.hscroll.offset(), 0);
+        assert_eq!(state.vscroll.offset(), 1);
+    }
+
+    #[test]
+    fn ensure_bounds_visible_follows_move_resize_rotate_endpoint_create_and_duplicate() {
+        // 1. Move past left/top edge shifts origin minimally into negative coordinates.
+        let mut state = a_diagram_over(A_BOX);
+        state.redraw(Rect::new(0, 0, 12, 7), Rect::new(1, 1, 10, 5));
+        state.perform(Command::Move {
+            id: shape_id(1),
+            by: (-5, -3).into(),
+        });
+        assert_eq!(state.origin(), Pos { x: -3, y: -2 });
+        assert_eq!(state.hscroll.max_offset(), 3);
+        assert_eq!(state.vscroll.max_offset(), 2);
+
+        // 2. Resize past right/bottom edge follows minimally.
+        state.origin = Pos { x: 0, y: 0 };
+        state.perform(Command::Move {
+            id: shape_id(1),
+            by: (10, 4).into(),
+        });
+        // Box is now at (7, 2) size 4×3 -> [7..=10, 2..=4] -> origin shifted to (1, 0).
+        assert_eq!(state.origin(), Pos { x: 1, y: 0 });
+        state.perform(Command::Resize {
+            id: shape_id(1),
+            by: (2, 2).into(),
+        });
+        // Box is now [7..=12, 2..=6] in 10×5 -> origin shifts to (3, 2).
+        assert_eq!(state.origin(), Pos { x: 3, y: 2 });
+
+        // 3. Rotate horizontal line near bottom edge into vertical line follows bottom edge.
+        let line_json = r#"{
+            "next_id": 2,
+            "shapes": [ { "kind": "line", "id": 1, "at": { "x": 1, "y": 3 },
+                          "len": 4, "orientation": "horizontal", "stroke": "light" } ]
+        }"#;
+        let mut line_state = a_diagram_over(line_json);
+        line_state.redraw(Rect::new(0, 0, 12, 7), Rect::new(1, 1, 10, 5));
+        line_state.perform(Command::RotateLine { id: shape_id(1) });
+        // Vertical line at (1, 3) len 4 reaches y=6 in 10×5 viewport -> origin.y shifts to 2.
+        assert_eq!(line_state.origin(), Pos { x: 0, y: 2 });
+
+        // 4. MoveEndpoint past right edge follows the endpoint.
+        let conn_json = r#"{
+            "next_id": 2,
+            "shapes": [ { "kind": "connector", "id": 1,
+                          "from": { "at": { "kind": "point", "x": 1, "y": 1 },
+                                    "leaving": "right", "terminal": { "kind": "arm" } },
+                          "to": { "at": { "kind": "point", "x": 8, "y": 1 },
+                                  "leaving": "left", "terminal": { "kind": "arm" } },
+                          "stroke": "light" } ]
+        }"#;
+        let mut conn_state = a_diagram_over(conn_json);
+        conn_state.redraw(Rect::new(0, 0, 12, 7), Rect::new(1, 1, 10, 5));
+        conn_state.perform(Command::MoveEndpoint {
+            id: shape_id(1),
+            end: End::To,
+            by: (4, 0).into(),
+            out: 0,
+        });
+        // `to` moved to x=12 in 10×5 viewport -> origin.x shifts to 3.
+        assert_eq!(conn_state.origin(), Pos { x: 3, y: 0 });
+
+        // 5. Duplicate near viewport right/bottom edge shifts origin to keep duplicate visible.
+        let near_edge = r#"{
+            "next_id": 2,
+            "shapes": [ { "kind": "box", "id": 1, "at": { "x": 6, "y": 2 },
+                          "size": { "width": 4, "height": 3 }, "stroke": "light" } ]
+        }"#;
+        let mut dup_state = a_diagram_over(near_edge);
+        dup_state.redraw(Rect::new(0, 0, 12, 7), Rect::new(1, 1, 10, 5));
+        dup_state.select(Some(shape_id(1)));
+        assert!(matches!(
+            dup_state.duplicate_selected(),
+            DuplicateOutcome::Duplicated(_)
+        ));
+        // Duplicate is at (8, 3) size 4×3 -> [8..=11, 3..=5] in 10×5 -> origin shifts to (2, 1).
+        assert_eq!(dup_state.origin(), Pos { x: 2, y: 1 });
+
+        // 6. Creating a box in a tiny 5×5 viewport whose center places it past the edge auto-follows.
+        let mut create_state = DiagramState::new(Session::new(monospace_diagram::Diagram::new()));
+        create_state.redraw(Rect::new(0, 0, 7, 7), Rect::new(1, 1, 5, 5));
+        create_state.create_box();
+        // Box 5×5 at center (2, 2) covers [2..=6, 2..=6] in 5×5 -> origin shifts to (2, 2).
+        assert_eq!(create_state.origin(), Pos { x: 2, y: 2 });
+    }
+
+    #[test]
+    fn scrollbars_collapse_when_content_and_viewport_fit_first_screen_and_expand_when_panned() {
+        let mut state = a_diagram_over(A_BOX);
+        let region = Rect::new(0, 0, 20, 8);
+        let interior = Rect::new(1, 1, 18, 6);
+        state.redraw(region, interior);
+        assert_eq!(state.hscroll.max_offset(), 0);
+        assert_eq!(state.vscroll.max_offset(), 0);
+
+        // Panning into negative coordinates activates scrollbars immediately.
+        assert!(state.pan_by(-2, -1));
+        assert_eq!(state.hscroll.max_offset(), 2);
+        assert_eq!(state.vscroll.max_offset(), 1);
+        state.redraw(region, interior);
+        assert_eq!(state.hscroll.max_offset(), 2);
+        assert_eq!(state.vscroll.max_offset(), 1);
+
+        // Panning back to (0, 0) collapses both scrollbars again.
+        assert!(state.pan_by(2, 1));
+        assert_eq!(state.hscroll.max_offset(), 0);
+        assert_eq!(state.vscroll.max_offset(), 0);
+        state.redraw(region, interior);
+        assert_eq!(state.hscroll.max_offset(), 0);
+        assert_eq!(state.vscroll.max_offset(), 0);
     }
 }
