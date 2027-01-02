@@ -12,6 +12,7 @@ use monospace_editing::Session;
 use rat_widget::msgdialog::MsgDialogState;
 use ratatui_core::layout::Position;
 
+use crate::ai_prompt::AiPromptState;
 use crate::chrome::{Chrome, Target};
 use crate::diagram_state::DiagramState;
 use crate::export::ExportDialogState;
@@ -64,6 +65,15 @@ pub(crate) struct AppState {
     /// The custom terminal glyph dialog, while it is up: the connector endpoint it edits, its
     /// single-line input, inline validation state, and frame.
     glyph: Overlay<GlyphDialogState>,
+
+    /// The AI generation/modification prompt modal, while it is up.
+    ai_prompt: Overlay<AiPromptState>,
+
+    /// Monotonic counter assigning a unique identifier to each submitted AI request.
+    next_ai_request_id: u64,
+
+    /// Identifier of the currently active in-flight AI request, or `None` when idle or cancelled.
+    active_ai_request_id: Option<u64>,
 }
 
 impl AppState {
@@ -84,6 +94,9 @@ impl AppState {
             export: Overlay::Down,
             text: Overlay::Down,
             glyph: Overlay::Down,
+            ai_prompt: Overlay::Down,
+            next_ai_request_id: 1,
+            active_ai_request_id: None,
         }
     }
 
@@ -206,6 +219,43 @@ impl AppState {
     /// and the actions that open it.
     pub(crate) fn glyph_mut(&mut self) -> &mut Overlay<GlyphDialogState> {
         &mut self.glyph
+    }
+
+    /// The AI prompt modal, for tests that inspect its open/in-flight/error state.
+    #[cfg(test)]
+    pub(crate) fn ai_prompt(&self) -> &Overlay<AiPromptState> {
+        &self.ai_prompt
+    }
+
+    /// The AI prompt modal, for the frame that paints it, the handler that answers it, and the
+    /// actions that open or update it.
+    pub(crate) fn ai_prompt_mut(&mut self) -> &mut Overlay<AiPromptState> {
+        &mut self.ai_prompt
+    }
+
+    /// Allocates a fresh monotonic AI request identifier and marks it as the active request.
+    pub(crate) fn start_ai_request(&mut self) -> u64 {
+        let id = self.next_ai_request_id;
+        self.next_ai_request_id = self.next_ai_request_id.wrapping_add(1).max(1);
+        self.active_ai_request_id = Some(id);
+        id
+    }
+
+    /// Whether `request_id` matches the currently active in-flight AI request.
+    #[must_use]
+    pub(crate) fn matches_active_ai_request(&self, request_id: u64) -> bool {
+        self.active_ai_request_id == Some(request_id)
+    }
+
+    /// Clears the active in-flight AI request identifier so any late outcome is ignored.
+    pub(crate) fn clear_active_ai_request(&mut self) {
+        self.active_ai_request_id = None;
+    }
+
+    /// Active AI request identifier, if any, for cancellation tests.
+    #[cfg(test)]
+    pub(crate) fn active_ai_request_id(&self) -> Option<u64> {
+        self.active_ai_request_id
     }
 }
 

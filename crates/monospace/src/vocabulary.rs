@@ -171,6 +171,26 @@ pub(crate) enum Action {
     /// untouched; any rendering, clipboard, or OSC-52 error is reported via [`Self::ShowError`].
     CopyMarkdown,
 
+    /// Opens the AI prompt modal in `New from AI` (`replace`) mode.
+    NewFromAi,
+
+    /// Opens the AI prompt modal in `Modify with AI` (`modify`) mode.
+    ModifyWithAi,
+
+    /// Opens the AI prompt modal in `modify` mode when the diagram holds shapes, or `replace` mode
+    /// when the canvas is empty (`Ctrl+J`).
+    OpenAiContextual,
+
+    /// Cancels an in-flight AI generation request by invalidating the active request identifier.
+    CancelAi,
+
+    /// Dispatches a background AI generation request over the configured AI transport.
+    SubmitAi {
+        mode: crate::ai::AiMode,
+        prompt: String,
+        profile: crate::ai::GenerationProfile,
+    },
+
     /// The error dialog is opened over this text, and the frame is owed.
     ///
     /// **The text is whoever failed's**, so it is owned and not a word of a table. Like

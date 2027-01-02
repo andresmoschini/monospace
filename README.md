@@ -292,6 +292,7 @@ keyboard:
 | `Ctrl+Y`       | Redoes                                              |
 | `Ctrl+Shift+M` | Copies the diagram as fenced Markdown               |
 | `Alt+M`        | Copies the diagram as fenced Markdown               |
+| `Ctrl+J`       | Generates or modifies the diagram with AI           |
 | `Ctrl+F`       | Centers the view on the diagram                     |
 | `Alt+↑`        | Pans the view up (1 row)                            |
 | `Alt+↓`        | Pans the view down (1 row)                          |

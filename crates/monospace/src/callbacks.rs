@@ -19,6 +19,9 @@ use ratatui_core::layout::{Position, Rect};
 use ratatui_crossterm::crossterm::event::{Event, MouseButton, MouseEventKind};
 
 use crate::about;
+use crate::ai::client::MAX_CURRENT_DIAGRAM_LENGTH;
+use crate::ai::{AiJobOutcome, AiJobRequest, AiMode, GenerationProfile};
+use crate::ai_prompt::{self, AiPromptState};
 use crate::chrome::Target;
 use crate::context::AppGlobal;
 use crate::diagram_state::{DuplicateOutcome, End, PerformResult, SubMode};
@@ -74,6 +77,15 @@ pub(crate) fn event(
     Ok(match event {
         // The loop reporting on itself: the frame it painted is the whole of the answer.
         AppEvent::Rendered(_) => Control::Continue,
+
+        // A background AI generation job completed; stale or cancelled responses are ignored.
+        AppEvent::Ai(outcome) => {
+            if apply_ai_outcome(outcome, state, global) {
+                Control::Changed
+            } else {
+                Control::Continue
+            }
+        }
 
         // **A resize is answered here and not by the handlers.** It is not a question about the
         // event — nobody wants a screen size — it is a fact about the frame: the layout it was
@@ -149,6 +161,7 @@ fn route(event: &Event, state: &mut AppState) -> Reply {
     // click on the bar behind an overlay moves nothing, and the press is addressed only once nobody
     // above has answered it.
     let before = shortcuts::handle_always(event)
+        .or_else(|| ai_prompt::handle(event, state.ai_prompt_mut()))
         .or_else(|| text::handle(event, state.text_mut()))
         .or_else(|| glyph::handle(event, state.glyph_mut()))
         .or_else(|| dialog::handle(event, state.dialog_mut()))
@@ -349,6 +362,139 @@ fn apply(action: &Action, state: &mut AppState, global: &AppGlobal) {
         }
 
         Action::CopyMarkdown => copy_markdown(state, global),
+
+        Action::NewFromAi => open_ai_prompt(Some(AiMode::Replace), state),
+
+        Action::ModifyWithAi => open_ai_prompt(Some(AiMode::Modify), state),
+
+        Action::OpenAiContextual => open_ai_prompt(None, state),
+
+        Action::CancelAi => {
+            state.ai_prompt_mut().close();
+            state.clear_active_ai_request();
+        }
+
+        Action::SubmitAi {
+            mode,
+            prompt,
+            profile,
+        } => submit_ai(*mode, prompt, *profile, state, global),
+    }
+}
+
+/// Opens the AI prompt modal in the requested mode (or contextually when `explicit_mode` is
+/// `None`: `Modify` when shapes exist, `Replace` when empty).
+fn open_ai_prompt(explicit_mode: Option<AiMode>, state: &mut AppState) {
+    let has_shapes = state.diagram().session().diagram().shape_count() > 0;
+    let mode = match explicit_mode {
+        Some(AiMode::Modify) if !has_shapes => return,
+        Some(mode) => mode,
+        None if has_shapes => AiMode::Modify,
+        None => AiMode::Replace,
+    };
+    state.clear_active_ai_request();
+    state.ai_prompt_mut().show(AiPromptState::new(mode));
+}
+
+/// Dispatches an AI generation job on a background worker thread, recording a fresh `request_id`
+/// for cancellation correlation. Synchronous serialization, size-cap, or thread-spawn errors
+/// unlock the modal inline without opening a separate error dialog.
+fn submit_ai(
+    mode: AiMode,
+    prompt: &str,
+    profile: GenerationProfile,
+    state: &mut AppState,
+    global: &AppGlobal,
+) {
+    let request_id = state.start_ai_request();
+    let current_diagram = if mode == AiMode::Modify {
+        let serialized = match monospace_description::serialize(state.diagram().session().diagram())
+        {
+            Ok(text) => text,
+            Err(error) => {
+                fail_ai_request(
+                    request_id,
+                    format!("Could not serialize diagram: {error}"),
+                    state,
+                );
+                return;
+            }
+        };
+        if serialized.chars().count() > MAX_CURRENT_DIAGRAM_LENGTH {
+            fail_ai_request(
+                request_id,
+                format!(
+                    "Current diagram exceeds the {MAX_CURRENT_DIAGRAM_LENGTH}-character limit for AI modification."
+                ),
+                state,
+            );
+            return;
+        }
+        Some(serialized)
+    } else {
+        None
+    };
+
+    if let Err(message) = global.spawn_ai_job(AiJobRequest {
+        request_id,
+        mode,
+        prompt: prompt.to_owned(),
+        profile,
+        current_diagram,
+    }) {
+        fail_ai_request(request_id, message, state);
+    }
+}
+
+/// Applies a completed background AI outcome if its `request_id` still matches the active request.
+///
+/// Returns `true` when the outcome matched and updated state, or `false` when it was stale or
+/// cancelled and silently ignored.
+fn apply_ai_outcome(outcome: &AiJobOutcome, state: &mut AppState, global: &AppGlobal) -> bool {
+    if !state.matches_active_ai_request(outcome.request_id) {
+        return false;
+    }
+    state.clear_active_ai_request();
+
+    match &outcome.result {
+        Ok(generated) => {
+            state.ai_prompt_mut().close();
+            let batch = Command::Batch {
+                commands: vec![
+                    Command::Clear,
+                    Command::Import {
+                        diagram: generated.diagram.clone(),
+                    },
+                ],
+            };
+            if matches!(
+                perform_command(batch, state, global),
+                PerformResult::Invalid(_)
+            ) {
+                return true;
+            }
+            if outcome.mode == AiMode::Replace {
+                state.diagram_mut().center_on_footprint();
+            }
+        }
+        Err(message) => {
+            if let Some(prompt) = state.ai_prompt_mut().get_mut() {
+                prompt.fail_request(message.clone());
+            }
+        }
+    }
+    true
+}
+
+/// Unlocks the AI modal after a failure if `request_id` is still active, displaying `message`
+/// inline inside the modal footer while preserving the prompt and profile.
+fn fail_ai_request(request_id: u64, message: String, state: &mut AppState) {
+    if !state.matches_active_ai_request(request_id) {
+        return;
+    }
+    state.clear_active_ai_request();
+    if let Some(prompt) = state.ai_prompt_mut().get_mut() {
+        prompt.fail_request(message);
     }
 }
 
@@ -2722,7 +2868,7 @@ mod tests {
         let selected = state.diagram().selected();
 
         for (column, row, what) in [
-            (3, HEIGHT - 1, "the status bar"),
+            (WIDTH - 1, HEIGHT - 1, "the status bar"),
             (WIDTH - 1, 0, "blank row-0 space"),
         ] {
             open_the_drop_down(&mut state, 'f');
@@ -3644,7 +3790,7 @@ mod tests {
     /// arithmetic.
     #[test]
     fn a_click_on_the_drop_down_border_never_reaches_the_diagram() {
-        let mut state = a_drawn_state_over(A_BOX);
+        let mut state = a_drawn_state_over(A_BOX_TOO_BIG);
         open_the_drop_down(&mut state, 'e');
 
         let popup = state.chrome().menu().popup.area;
@@ -6340,5 +6486,434 @@ mod tests {
 
         assert!(state.dialog().is_up());
         assert_eq!(sink.copied(), Vec::<String>::new());
+    }
+
+    fn ai_ok_body(candidate: &str) -> String {
+        serde_json::json!({
+            "candidate": candidate,
+            "telemetry": {
+                "model": "luna",
+                "latencyMs": 1200.0,
+                "profile": "luna-medium",
+                "effort": "medium"
+            }
+        })
+        .to_string()
+    }
+
+    fn a_global_with_ai(
+        transport: std::sync::Arc<dyn crate::ai::client::AiTransport>,
+    ) -> (AppGlobal, crate::ai::PollAiChannel) {
+        let (tx, poll) = crate::ai::channel();
+        let global = AppGlobal::with_clipboard_and_ai(
+            Config::default(),
+            monospace_glyph_sets::all(),
+            crate::clipboard::RecordingClipboardSink::new(),
+            tx,
+            transport,
+        );
+        (global, poll)
+    }
+
+    fn wait_for_ai_event(poll: &mut crate::ai::PollAiChannel) -> AppEvent {
+        use rat_salsa::poll::PollEvents as _;
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !poll.poll().expect("poll AI channel") {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "background AI worker did not complete in time"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        match poll.read().expect("read AI channel") {
+            Control::Event(ev) => ev,
+            other => panic!("expected Control::Event(AppEvent::Ai), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ctrl_j_opens_replace_when_empty_and_modify_when_non_empty() {
+        let mut empty = a_drawn_state();
+        let outcome = send(
+            &key_with(KeyCode::Char('j'), KeyModifiers::CONTROL),
+            &mut empty,
+        );
+        assert!(matches!(outcome, Control::Changed));
+        assert_eq!(
+            empty.ai_prompt().get().expect("modal opened").mode(),
+            AiMode::Replace
+        );
+
+        let mut non_empty = a_drawn_state_over(A_BOX);
+        let outcome = send(
+            &key_with(KeyCode::Char('j'), KeyModifiers::CONTROL),
+            &mut non_empty,
+        );
+        assert!(matches!(outcome, Control::Changed));
+        assert_eq!(
+            non_empty.ai_prompt().get().expect("modal opened").mode(),
+            AiMode::Modify
+        );
+    }
+
+    #[test]
+    fn file_new_from_ai_applies_atomically_in_one_undo_step_and_centers_view() {
+        use crate::ai::client::{MockAiTransport, TransportResponse};
+        use std::sync::Arc;
+
+        let generated_box = r#"{"next_id":2,"shapes":[{"kind":"box","id":1,"at":{"x":40,"y":20},"size":{"width":8,"height":3},"stroke":"light","text":"AI"}]}"#;
+        let transport = Arc::new(MockAiTransport::from_responses(vec![Ok(
+            TransportResponse {
+                status: 200,
+                body: ai_ok_body(generated_box),
+            },
+        )]));
+        let (mut global, mut poll) =
+            a_global_with_ai(Arc::clone(&transport) as Arc<dyn crate::ai::client::AiTransport>);
+
+        let mut state = a_drawn_state_over(A_BOX);
+        assert_eq!(state.diagram().origin(), Pos { x: 0, y: 0 });
+        assert_eq!(state.diagram().session().diagram().shape_count(), 1);
+
+        // Open via File > New from AI.
+        let _ = take_the_entry(&mut state, 'f', "New from AI");
+        assert_eq!(
+            state.ai_prompt().get().expect("modal open").mode(),
+            AiMode::Replace
+        );
+
+        state
+            .ai_prompt_mut()
+            .get_mut()
+            .expect("modal open")
+            .set_prompt_text("an AI box");
+        let submit = send_with(
+            &key_with(KeyCode::Enter, KeyModifiers::CONTROL),
+            &mut state,
+            &mut global,
+        );
+        assert!(matches!(submit, Control::Changed));
+        assert!(state.active_ai_request_id().is_some());
+
+        let ai_event = wait_for_ai_event(&mut poll);
+        let handled = event(&ai_event, &mut state, &mut global).expect("handle AI event");
+        assert!(matches!(handled, Control::Changed));
+
+        // Modal closed, active request cleared, no error dialog, camera centered on (40, 20).
+        assert!(!state.ai_prompt().is_up());
+        assert!(state.active_ai_request_id().is_none());
+        assert!(!state.dialog().is_up());
+        assert_ne!(state.diagram().origin(), Pos { x: 0, y: 0 });
+
+        let requests = transport.requests();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].current_diagram.is_none());
+        assert!(requests[0].repair.is_none());
+
+        // Atomic 1-step Undo restores the original box, and 1-step Redo restores the AI diagram.
+        assert!(state.diagram().can_undo());
+        let _ = send_with(&undo_key(), &mut state, &mut global);
+        assert!(!state.diagram().can_undo());
+        assert!(state.diagram().can_redo());
+        let restored = monospace_description::serialize(state.diagram().session().diagram())
+            .expect("serializes");
+        assert!(!restored.contains("\"AI\""));
+
+        let _ = send_with(&redo_key(), &mut state, &mut global);
+        let redone = monospace_description::serialize(state.diagram().session().diagram())
+            .expect("serializes");
+        assert!(redone.contains("\"AI\""));
+    }
+
+    #[test]
+    fn edit_modify_with_ai_accepts_negative_coords_runs_repair_and_preserves_origin() {
+        use crate::ai::client::{MockAiTransport, TransportResponse};
+        use std::sync::Arc;
+
+        let negative_box = r#"{"next_id":2,"shapes":[{"kind":"box","id":1,"at":{"x":-6,"y":-4},"size":{"width":6,"height":3},"stroke":"light","text":"Old"}]}"#;
+        let bad_stroke = r#"{"next_id":2,"shapes":[{"kind":"box","id":1,"at":{"x":-6,"y":-4},"size":{"width":6,"height":3},"stroke":"light-heavy","text":"New"}]}"#;
+        let repaired = r#"{"next_id":2,"shapes":[{"kind":"box","id":1,"at":{"x":-6,"y":-4},"size":{"width":6,"height":3},"stroke":"double","fill":"A","text":"New"}]}"#;
+        let transport = Arc::new(MockAiTransport::from_responses(vec![
+            Ok(TransportResponse {
+                status: 200,
+                body: ai_ok_body(bad_stroke),
+            }),
+            Ok(TransportResponse {
+                status: 200,
+                body: ai_ok_body(repaired),
+            }),
+        ]));
+        let (mut global, mut poll) =
+            a_global_with_ai(Arc::clone(&transport) as Arc<dyn crate::ai::client::AiTransport>);
+
+        let mut state = a_drawn_state_over(negative_box);
+        assert!(state.diagram_mut().pan_by(-5, -3));
+        let origin_before = state.diagram().origin();
+
+        let _ = send_with(
+            &key_with(KeyCode::Char('j'), KeyModifiers::CONTROL),
+            &mut state,
+            &mut global,
+        );
+        assert_eq!(
+            state.ai_prompt().get().expect("modal open").mode(),
+            AiMode::Modify
+        );
+        state
+            .ai_prompt_mut()
+            .get_mut()
+            .expect("modal open")
+            .set_prompt_text("use double border and label New");
+
+        let _ = send_with(
+            &key_with(KeyCode::Char('s'), KeyModifiers::CONTROL),
+            &mut state,
+            &mut global,
+        );
+
+        let ai_event = wait_for_ai_event(&mut poll);
+        let _ = event(&ai_event, &mut state, &mut global).expect("handle AI event");
+
+        assert!(!state.ai_prompt().is_up());
+        assert_eq!(
+            state.diagram().origin(),
+            origin_before,
+            "modify mode must preserve viewport origin"
+        );
+
+        let requests = transport.requests();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].current_diagram.is_some());
+        assert!(requests[0].repair.is_none());
+        assert!(requests[1].current_diagram.is_some());
+        assert!(requests[1].repair.is_some());
+
+        let serialized = monospace_description::serialize(state.diagram().session().diagram())
+            .expect("serializes");
+        assert!(serialized.contains("\"double\""));
+        assert!(serialized.contains("\"New\""));
+
+        // Single Undo reverts the entire modification.
+        let _ = send_with(&undo_key(), &mut state, &mut global);
+        let reverted = monospace_description::serialize(state.diagram().session().diagram())
+            .expect("serializes");
+        assert!(reverted.contains("\"Old\""));
+        assert!(!reverted.contains("\"New\""));
+    }
+
+    #[test]
+    fn cancelling_in_flight_request_with_esc_or_cancel_ignores_late_response() {
+        use crate::ai::client::{MockAiTransport, TransportResponse};
+        use std::sync::{Arc, Barrier};
+
+        for via_cancel_button in [false, true] {
+            let release = Arc::new(Barrier::new(2));
+            let worker_barrier = Arc::clone(&release);
+            let generated = r#"{"next_id":2,"shapes":[{"kind":"box","id":1,"at":{"x":10,"y":5},"size":{"width":8,"height":3},"stroke":"light","text":"Late"}]}"#;
+            let transport = Arc::new(MockAiTransport::from_fn(move |_| {
+                worker_barrier.wait();
+                Ok(TransportResponse {
+                    status: 200,
+                    body: ai_ok_body(generated),
+                })
+            }));
+            let (mut global, mut poll) = a_global_with_ai(transport);
+
+            let mut state = a_drawn_state_over(A_BOX);
+            let before = monospace_description::serialize(state.diagram().session().diagram())
+                .expect("serializes");
+
+            let _ = send_with(
+                &key_with(KeyCode::Char('j'), KeyModifiers::CONTROL),
+                &mut state,
+                &mut global,
+            );
+            state
+                .ai_prompt_mut()
+                .get_mut()
+                .expect("modal open")
+                .set_prompt_text("replace everything");
+            let _ = send_with(
+                &key_with(KeyCode::Enter, KeyModifiers::CONTROL),
+                &mut state,
+                &mut global,
+            );
+            assert!(state.active_ai_request_id().is_some());
+
+            // Paint once so the Cancel button has a known hit area.
+            let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+            frame::draw(Rect::new(0, 0, 70, 20), &mut buf, &mut state, &global);
+
+            // Cancel while the worker is still blocked on the barrier.
+            if via_cancel_button {
+                let area = state.ai_prompt().get().expect("modal open").cancel_area();
+                let _ = send_with(&click(area.x, area.y), &mut state, &mut global);
+                let up = Event::Mouse(MouseEvent {
+                    kind: MouseEventKind::Up(MouseButton::Left),
+                    column: area.x,
+                    row: area.y,
+                    modifiers: KeyModifiers::NONE,
+                });
+                let _ = send_with(&up, &mut state, &mut global);
+            } else {
+                let _ = send_with(&key(KeyCode::Esc), &mut state, &mut global);
+            }
+
+            assert!(!state.ai_prompt().is_up());
+            assert!(state.active_ai_request_id().is_none());
+
+            // Unblock the worker and deliver the late response.
+            release.wait();
+            let late_event = wait_for_ai_event(&mut poll);
+            let control = event(&late_event, &mut state, &mut global).expect("handle late event");
+            assert!(
+                matches!(control, Control::Continue),
+                "stale response should be ignored with Control::Continue"
+            );
+
+            // Diagram and history are completely untouched.
+            let after = monospace_description::serialize(state.diagram().session().diagram())
+                .expect("serializes");
+            assert_eq!(after, before);
+            assert!(!state.diagram().can_undo());
+        }
+    }
+
+    #[test]
+    fn ai_error_keeps_modal_open_with_inline_error_and_preserves_prompt_and_profile() {
+        use crate::ai::client::{MockAiTransport, TransportError};
+        use std::sync::Arc;
+
+        let transport = Arc::new(MockAiTransport::from_responses(vec![Err(
+            TransportError::Unreachable("connection refused".to_owned()),
+        )]));
+        let (mut global, mut poll) = a_global_with_ai(transport);
+
+        let mut state = a_drawn_state();
+        let _ = send_with(
+            &key_with(KeyCode::Char('j'), KeyModifiers::CONTROL),
+            &mut state,
+            &mut global,
+        );
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        frame::draw(Rect::new(0, 0, 70, 20), &mut buf, &mut state, &global);
+        state
+            .ai_prompt_mut()
+            .get_mut()
+            .expect("modal open")
+            .set_prompt_text("build a queue");
+        // Switch profile to LunaLow before submitting.
+        let _ = send_with(&key(KeyCode::Tab), &mut state, &mut global);
+        let _ = send_with(&key(KeyCode::Right), &mut state, &mut global);
+
+        let _ = send_with(
+            &key_with(KeyCode::Enter, KeyModifiers::CONTROL),
+            &mut state,
+            &mut global,
+        );
+
+        let ai_event = wait_for_ai_event(&mut poll);
+        let control = event(&ai_event, &mut state, &mut global).expect("handle error event");
+        assert!(matches!(control, Control::Changed));
+
+        let prompt = state.ai_prompt().get().expect("modal stays open on error");
+        assert!(!prompt.is_in_flight());
+        assert_eq!(prompt.prompt_text(), "build a queue");
+        assert_eq!(prompt.profile(), GenerationProfile::LunaLow);
+        let err = prompt.error().expect("inline error populated");
+        assert!(
+            err.contains("connection refused"),
+            "real transport error detail lost: {err}"
+        );
+        assert!(
+            !state.dialog().is_up(),
+            "AI failure must stay inline and not open MsgDialog"
+        );
+    }
+
+    #[test]
+    fn ai_spawn_failure_unlocks_modal_immediately_without_deadlock() {
+        let mut global = a_global();
+        global.set_fail_ai_spawn(true);
+
+        let mut state = a_drawn_state();
+        let _ = send_with(
+            &key_with(KeyCode::Char('j'), KeyModifiers::CONTROL),
+            &mut state,
+            &mut global,
+        );
+        state
+            .ai_prompt_mut()
+            .get_mut()
+            .expect("modal open")
+            .set_prompt_text("a box");
+
+        let _ = send_with(
+            &key_with(KeyCode::Enter, KeyModifiers::CONTROL),
+            &mut state,
+            &mut global,
+        );
+
+        assert!(state.active_ai_request_id().is_none());
+        let prompt = state.ai_prompt().get().expect("modal stays open");
+        assert!(!prompt.is_in_flight());
+        assert!(
+            prompt
+                .error()
+                .expect("spawn failure reported inline")
+                .contains("simulated thread spawn failure")
+        );
+    }
+
+    #[test]
+    fn forced_quit_works_while_ai_request_is_in_flight() {
+        use crate::ai::client::{MockAiTransport, TransportError};
+        use std::sync::{Arc, Barrier};
+
+        let release = Arc::new(Barrier::new(2));
+        let worker_barrier = Arc::clone(&release);
+        let transport = Arc::new(MockAiTransport::from_fn(move |_| {
+            worker_barrier.wait();
+            Err(TransportError::Timeout)
+        }));
+        let (mut global, _poll) = a_global_with_ai(transport);
+
+        let mut state = a_drawn_state_over(A_BOX);
+        let _ = send_with(
+            &key_with(KeyCode::Char('j'), KeyModifiers::CONTROL),
+            &mut state,
+            &mut global,
+        );
+        state
+            .ai_prompt_mut()
+            .get_mut()
+            .expect("modal open")
+            .set_prompt_text("a box");
+        let _ = send_with(
+            &key_with(KeyCode::Enter, KeyModifiers::CONTROL),
+            &mut state,
+            &mut global,
+        );
+        assert!(state.ai_prompt().get().expect("open").is_in_flight());
+
+        // Diagram shortcuts are blocked by the open modal while in flight.
+        let blocked = send_with(&key(KeyCode::Char('b')), &mut state, &mut global);
+        assert!(matches!(blocked, Control::Continue));
+        assert_eq!(state.diagram().session().diagram().shape_count(), 1);
+
+        // Ctrl+Shift+Q still quits immediately.
+        let quit = send_with(
+            &key_with(
+                KeyCode::Char('Q'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ),
+            &mut state,
+            &mut global,
+        );
+        assert!(matches!(quit, Control::Quit));
+
+        // Release worker thread cleanly so the test does not leak a blocked thread.
+        release.wait();
     }
 }

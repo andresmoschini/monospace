@@ -11,14 +11,15 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
-# Six dependencies from crates.io and no others, which is what the specification's D2 says: the event
-# loop and the terminal it runs on, the widgets of the chrome, the theme it is drawn in, and the
-# three crates the framework itself draws with. Each is pinned with `=`, because the framework and
-# the application exchange types and a second version of any of them would mean a second `Buffer`
-# and a second event type in the tree. Every one of them was re-checked against crates.io on
-# 2026-12-07 and every one is more than seven days old: rat-salsa 4.0.5 and rat-theme4 4.5.4
-# published 2026-11-27, rat-widget 3.4.0 published 2026-11-29, ratatui-core 0.1.2, ratatui-widgets
-# 0.3.2 and ratatui-crossterm 0.1.2 published 2026-06-19.
+# Nine dependencies from crates.io and no others: the event loop and the terminal it runs on, the
+# widgets of the chrome, the theme it is drawn in, the three crates the framework itself draws
+# with, plus the HTTP client and JSON/serialization codecs used by the AI generation client. Each
+# is pinned with `=`, because the framework and the application exchange types and a second version
+# of any of them would mean a second `Buffer` and a second event type in the tree. Every dependency
+# is more than seven days old: rat-salsa 5.0.1, rat-theme4 5.0.2, rat-widget 4.0.2, ratatui-core
+# 0.1.2, ratatui-widgets 0.3.2, ratatui-crossterm 0.1.2; ureq 3.6.0 (published 2026-12-05, rustls
+# with aws-lc-rs for static TLS without a runtime libssl.so dependency on Linux, no gzip); and the
+# two workspace crates promoted as direct dependencies (serde 1.0.230 and serde_json 1.0.157).
 #
 # The rest are this workspace's own, and they are what the application reads and draws with: the
 # editing layer that holds the session, the diagram model its shapes are read from, the format both
@@ -55,6 +56,13 @@ ratatui-core = "=0.1.2"
 ratatui-crossterm = "=0.1.2"
 # The block and the clear, which the frame is drawn with.
 ratatui-widgets = "=0.3.2"
+# Serialization for the AI generation request/response wire contract.
+serde = { version = "=1.0.230", features = ["derive"] }
+# JSON parsing and serialization for AI candidate normalization, diagnostics, and wire payloads.
+serde_json = "=1.0.157"
+# Synchronous HTTP client over rustls (`aws-lc-rs` for static TLS without a runtime `libssl.so`
+# dependency on Linux; no `gzip`) for the Studio Worker AI endpoint.
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 # The pictures of the screen are snapshots, and this is what writes them.
