@@ -133,11 +133,14 @@ editor hold (`MsgDialogState`, `OpenDialogState`, `SaveDialogState`, `ExportDial
 `TextEditorState`). **Each of the five is an `Overlay` of its own state**: down, or up over the
 state of the widget inside it, so an overlay that is down holds no buffer, no field and no box.
 Opening the text editor selects all the text of the box. They are one thing because they change
-together: a frame that changes one of them changes the others. Replacing the session on `New`,
-`OpenFile` or `OpenDemo` resets the state as a fresh startup does: the diagram is drawn at `(0, 0)`,
-nothing is selected, the undo and redo history is empty, and the dialogs are down. Saving via
-`SaveFile` writes the description to disk and exporting via `ExportTextFile` renders the diagram
-over its footprint to plain text; both leave the session, its selection, and its history untouched.
+together: a frame that changes one of them changes the others. `New`, `OpenFile`, and `OpenDemo`
+mutate the active session in place rather than discarding its history: `New` runs `Command::Clear`,
+while `OpenFile` and `OpenDemo` parse the description first and then run an atomic
+`Command::Batch([Clear, Import])` step. Each records one reversible `Affected::Whole` step (clearing
+selection and any active sub-mode) whenever the diagram changes, acts as a no-op on the session when
+the diagram is unchanged, and resets the scroll origin to `(0, 0)`. Saving via `SaveFile` writes the
+description to disk and exporting via `ExportTextFile` renders the diagram over its footprint to
+plain text; both leave the session, its selection, and its history untouched.
 
 **The drawing of the last frame is kept because a click is a question about it.** A click on the
 diagram asks which shape decided the position it landed on, and the answer belongs to the drawing
@@ -585,27 +588,36 @@ become the same thing before anything acts on them, so the two cannot disagree a
 out is.
 
 **`About` and `ShowError` are the chrome's own, and they change no session.** Taking `Help > About`
-is the action `About`, and an operation that cannot do what the person asked for answers
-`ShowError(String)` with the text of the failure; both open the framework's message dialog — one
-overlay for the whole application, so a second message replaces the first rather than stacking over
-it — and record no step: there is no command and no drawing to change, so the session and the
-selection are exactly what they were. An error's text is wrapped on word boundaries to the dialog's
-inner width before it is handed over, and the dialog grows in height to fit the lines it holds up to
-the region's size. The dialog runs its own focus while it is up, and the keyboard is left on the
-region, where it is given back when the dialog closes.
+is the action `About`, and an operation that cannot do what the person asked for — including any
+`CommandError` returned by `Session::try_perform` as well as I/O and parse failures from `OpenFile`,
+`OpenDemo`, `SaveFile`, and `ExportTextFile` — answers `ShowError(String)` with the text of the
+failure; both open the framework's message dialog — one overlay for the whole application, so a
+second message replaces the first rather than stacking over it — and record no step: there is no
+command applied and no drawing changed, so the session, selection, and history are exactly what they
+were. An error's text is wrapped on word boundaries to the dialog's inner width before it is handed
+over, and the dialog grows in height to fit the lines it holds up to the region's size. The dialog
+runs its own focus while it is up, and the keyboard is left on the region, where it is given back
+when the dialog closes.
 
-**`New` and `Open Demo` reset the session directly.** Taking `File > New` or pressing `Ctrl+N` is
-the action `New`, which starts a new session with an empty diagram, resetting the state. Taking
-`File > Open Demo` is the action `OpenDemo`, which starts a new session with the built-in
-demonstration diagram, resetting the state. Both discard current work, selection, and undo history
-immediately without confirmation.
+**`New` and `Open Demo` mutate the active session as reversible whole-diagram steps.** Taking
+`File > New` or pressing `Ctrl+N` is the action `New`, which executes `Command::Clear` on the active
+session via `Session::try_perform` and resets the scroll origin to `(0, 0)` (even on an
+already-empty panned canvas): when the diagram holds shapes, it clears the canvas, drops selection
+and any active sub-mode, and records one `Affected::Whole` step that `Ctrl+Z` restores; when the
+canvas is already empty, it is a no-op on the session and records no step. Taking `File > Open Demo`
+is the action `OpenDemo`, which parses the built-in demonstration first and applies it via an atomic
+`Command::Batch([Clear, Import])` step, clearing selection and any active sub-mode, resetting the
+scroll origin to `(0, 0)`, and recording one reversible `Affected::Whole` step; on parse failure,
+the active session stays intact and reports via `ShowError(String)`.
 
 **`Open` is the chrome's own, and `OpenFile` is the load.** Taking `File > Open` or pressing
 `Ctrl+O` is the action `Open`, which opens the prompt without touching the session; accepting the
 dialog closes it and answers `OpenFile(String)` with the path typed in the field. Carrying out
-`OpenFile(String)` reads and parses the file: on success it starts a new session, resetting the
-state; on any failure it leaves the current session untouched and opens the message dialog via
-`ShowError(String)`.
+`OpenFile(String)` reads and parses the file before touching the session: on success it applies the
+loaded diagram atomically via `Command::Batch([Clear, Import])`, clearing selection and any active
+sub-mode, resetting the scroll origin to `(0, 0)`, and recording one reversible `Affected::Whole`
+step; on any read or parse failure it leaves the active session untouched and opens the message
+dialog via `ShowError(String)`.
 
 **`Save` is the chrome's own, and `SaveFile` is the write.** Taking `File > Save` or pressing
 `Ctrl+S` is the action `Save`, which opens the prompt without touching the session; accepting the
@@ -761,18 +773,29 @@ framework's buffer one at a time.
   it closes the dialog and mints `SaveFile(path)`, and `Cancel` or `Esc` closes it.
 - `File > Export as Text` opens the export dialog with an empty field holding the focus; accepting
   it closes the dialog and mints `ExportTextFile(path)`, and `Cancel` or `Esc` closes it.
-- `File > New` and `Ctrl+N` apply `New`, starting a fresh session with a blank diagram and resetting
-  the state.
-- `File > Open Demo` applies `OpenDemo`, starting a fresh session with the built-in demonstration
-  diagram and resetting the state.
+- `File > New` and `Ctrl+N` apply `New` via `Command::Clear` on the active session and reset the
+  scroll origin to `(0, 0)` (even on an already-empty panned canvas): on a non-empty canvas they
+  clear the diagram, drop selection and any active sub-mode, and record one `Affected::Whole` step
+  that `Undo` restores and `Redo` clears again; on an empty canvas they are a no-op on the session
+  and record no step (`!can_undo()`).
+- `File > Open Demo` applies `OpenDemo` by parsing the built-in demonstration and running an atomic
+  `Command::Batch([Clear, Import])` step on the active session, clearing selection and any active
+  sub-mode, resetting the scroll origin to `(0, 0)`, and recording one `Affected::Whole` step that
+  `Undo` restores and `Redo` re-applies; on failure the active session stays untouched and
+  `ShowError` opens the error dialog.
 - Launching with no arguments starts with a blank diagram (`nothing drawn`).
 - An overlay (the message dialog, the open dialog, the save dialog, the export dialog, or the text
   editor) is drawn last of all, sets the terminal's screen cursor when a field or buffer holds the
   focus, and leaves the region byte-identical when it closes.
 - `Esc` and `Ok` close the overlay, and the closing event reaches nothing else.
 - `Ctrl+Q` does nothing while an overlay is up, and a click on the bar behind it reaches nothing.
-- `OpenFile` with a valid file starts a fresh session and resets the state; on any failure the
-  current session is untouched and `ShowError` opens the error dialog.
+- `OpenFile` reads and parses the file before mutating the session: with a valid file it applies the
+  diagram atomically via `Command::Batch([Clear, Import])`, clearing selection and any active
+  sub-mode, resetting the scroll origin to `(0, 0)`, and recording one `Affected::Whole` step that
+  `Undo` restores and `Redo` re-applies; on any failure the active session is untouched and
+  `ShowError` opens the error dialog.
+- A `CommandError` returned from `Session::try_perform` leaves the active session, selection, and
+  history untouched and opens the message dialog via `ShowError`.
 - `SaveFile` serializes the current diagram and writes it to disk; on success the current session,
   selection, and history remain untouched; on any failure the current session is untouched and
   `ShowError` opens the error dialog.
