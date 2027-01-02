@@ -290,6 +290,7 @@ keyboard:
 | `Ctrl+Q`       | Quits                                               |
 | `Ctrl+Z`       | Undoes                                              |
 | `Ctrl+Shift+Z` | Redoes                                              |
+| `Ctrl+Y`       | Redoes                                              |
 | `Ctrl+Shift+Q` | Quits whatever is holding the keyboard, no question |
 
 In the diagram, where the third column says when a key applies:
@@ -308,14 +309,14 @@ In the diagram, where the third column says when a key applies:
 | `Shift+←→`   | Lengthens or shortens it                | it is a horizontal line         |
 | `Shift+↑↓`   | Lengthens or shortens it                | it is a vertical line           |
 | `r`          | Rotates it                              | it is a line                    |
-| `t`          | Edits its text                          | it is a box                     |
+| `Enter`      | Edits its text                          | it is a box                     |
 | `1`          | Edits the end the connector leaves from | it is a connector               |
 | `2`          | Edits the end it arrives at             | it is a connector               |
-| `i`          | Swaps its two terminals                 | it is a connector               |
+| `x`          | Swaps its two terminals                 | it is a connector               |
 | `s`          | Picks its stroke                        | a shape is selected             |
 | `z`          | Moves it through the order              | a shape is selected             |
-| `d`          | Duplicates it                           | a shape is selected             |
-| `Del`        | Deletes it                              | a shape is selected             |
+| `Ctrl+D`     | Duplicates it                           | a shape is selected             |
+| `Del`        | Deletes it (or `Backspace`)             | a shape is selected             |
 | `Esc`        | Deselects                               | a shape is selected             |
 
 The menu bar is the other keyboard: `F10` opens it, `Alt` plus the underlined character of a label
@@ -323,11 +324,11 @@ The menu bar is the other keyboard: `F10` opens it, `Alt` plus the underlined ch
 takes the entry, and `Esc` closes it. A click does the same thing at the same places, and a click in
 the diagram selects the shape under the pointer, with `Ctrl+Click` adding to a multi-selection.
 
-A sub-mode is a second row of keys while it lasts: `1`–`5` pick a stroke or a terminal style,
-`Home`/`End` and `PgUp`/`PgDn` move a shape through the order, the arrows move an endpoint, `+` and
-`-` adjust how far it stands off, `0` detaches it, `a` attaches it, `d` picks the direction it
-leaves in, and `Esc` leaves the sub-mode. The row under the diagram offers exactly those, and
-nothing a sub-mode does not take.
+A sub-mode is a second row of keys while it lasts: `1`–`5` pick a stroke, `1`–`8` pick a terminal
+style (`9` enters a custom glyph), `Home`/`End` and `PgUp`/`PgDn` move a shape through the order,
+the arrows move an endpoint, `+` and `-` adjust how far it stands off, `0` detaches it, `a` attaches
+or re-hangs it, `d` picks the direction it leaves in, `t` picks its terminal, and `Esc` leaves the
+sub-mode. The row under the diagram offers exactly those, and nothing a sub-mode does not take.
 
 ## Getting started
 

@@ -6,10 +6,10 @@
 //! buffer is seeded with, what a key means, what is stored and where the cursor goes.
 //!
 //! **While it is up, it owns every event.** The editor is an overlay: an event it does not use is
-//! `Consumed`, not `Ignored`, so `Ctrl+Q`, `Ctrl+S`, `Ctrl+O` and `Ctrl+N` do nothing and a click
-//! outside it reaches nothing. `Ctrl+C`, `Ctrl+X` and `Ctrl+V` are the buffer's own, as they are
-//! in any field: the application binds none of them (D3 of #304), and the forced exit is
-//! `Ctrl+Shift+Q`, answered before the overlay.
+//! `Consumed`, not `Ignored`, so `Ctrl+Q`, `Ctrl+O` and `Ctrl+N` do nothing and a click outside it
+//! reaches nothing. `Ctrl+Enter` and `Ctrl+S` confirm and close the editor; `Ctrl+C`, `Ctrl+X` and
+//! `Ctrl+V` are the buffer's own, as they are in any field: the application binds none of them (D3
+//! of #304), and the forced exit is `Ctrl+Shift+Q`, answered before the overlay.
 //!
 //! **The buffer is normalized at this boundary and stored literally.** `Text` keeps refusing
 //! control characters; the editor turns CRLF and CR into `\n`, each tab into four spaces and
@@ -30,7 +30,7 @@ use rat_widget::textarea::{TextArea, TextAreaState, TextWrap};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Constraint, Rect};
 use ratatui_core::widgets::StatefulWidget;
-use ratatui_crossterm::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind};
+use ratatui_crossterm::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui_widgets::block::Block;
 
 use crate::overlay::Overlay;
@@ -136,6 +136,15 @@ pub(crate) fn handle(event: &Event, editor: &mut Overlay<TextEditorState>) -> Re
     let Some(state) = editor.get_mut() else {
         return Reply::Ignored;
     };
+
+    // **`Ctrl+Enter` and `Ctrl+S` confirm and close the editor** just like pressing `Ok`,
+    // intercepted before `TextAreaState` can insert a newline or ignore the combination.
+    if is_confirm(event) {
+        let text = stored(&state.text.text());
+        let id = state.id;
+        editor.close();
+        return Reply::Act(Action::Command(Command::SetText { id, text }));
+    }
 
     // **The focus is asked first**, as in the open and save dialogs: `Tab` moves between the
     // buffer and the buttons before any of them is handed the key, and a press moves the focus
@@ -249,6 +258,18 @@ fn stored(buffer: &str) -> Option<Text> {
     }
 }
 
+fn is_confirm(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Key(KeyEvent {
+            code: KeyCode::Enter | KeyCode::Char('s'),
+            modifiers: KeyModifiers::CONTROL,
+            kind: KeyEventKind::Press,
+            ..
+        })
+    )
+}
+
 fn is_escape(event: &Event) -> bool {
     matches!(
         event,
@@ -275,7 +296,6 @@ fn is_tab(event: &Event) -> bool {
 mod tests {
     use super::*;
     use monospace_core::ShapeId;
-    use ratatui_crossterm::crossterm::event::KeyModifiers;
     use std::num::NonZeroU16;
 
     fn id(ordinal: u16) -> ShapeId {
@@ -372,5 +392,33 @@ mod tests {
 
         let text = Text::new("漢").expect("the cluster is not a control character");
         assert_eq!(text.width(), 1, "the model counts one glyph as one cell");
+    }
+
+    #[test]
+    fn ctrl_enter_and_ctrl_s_confirm_and_close_the_editor() {
+        for code in [KeyCode::Enter, KeyCode::Char('s')] {
+            let mut state = editor(id(1), None);
+            state_of_mut(&mut state).text.set_text("hello");
+
+            let confirm = Event::Key(KeyEvent::new(code, KeyModifiers::CONTROL));
+            let text = saved(handle(&confirm, &mut state)).expect("saved text");
+
+            assert_eq!(text, Text::new("hello").unwrap());
+            assert!(
+                !state.is_up(),
+                "{code:?} with Ctrl did not close the editor"
+            );
+        }
+    }
+
+    #[test]
+    fn plain_enter_in_buffer_inserts_newline_without_closing() {
+        let mut state = editor(id(1), Some(&Text::new("ab").unwrap()));
+        let _ = handle(&key(KeyCode::Right), &mut state);
+        let outcome = handle(&key(KeyCode::Enter), &mut state);
+
+        assert!(matches!(outcome, Reply::Repaint));
+        assert!(state.is_up(), "plain Enter closed the editor");
+        assert!(state_of(&state).buffer().contains('\n'));
     }
 }

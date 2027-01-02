@@ -21,7 +21,7 @@ use ratatui_crossterm::crossterm::event::{Event, MouseButton, MouseEventKind};
 use crate::about;
 use crate::chrome::Target;
 use crate::context::AppGlobal;
-use crate::diagram_state::PerformResult;
+use crate::diagram_state::{DuplicateOutcome, End, PerformResult, SubMode};
 use crate::diagram_widget;
 use crate::dialog;
 use crate::error;
@@ -29,6 +29,8 @@ use crate::event::AppEvent;
 use crate::export;
 use crate::export::ExportDialogState;
 use crate::frame;
+use crate::glyph;
+use crate::glyph::GlyphDialogState;
 use crate::menu;
 use crate::open;
 use crate::open::OpenDialogState;
@@ -39,6 +41,7 @@ use crate::state::AppState;
 use crate::text;
 use crate::text::TextEditorState;
 use crate::vocabulary::{Action, AppError, Reply};
+use monospace_core::Terminal;
 use monospace_diagram::Shape;
 use monospace_editing::Command;
 
@@ -147,6 +150,7 @@ fn route(event: &Event, state: &mut AppState) -> Reply {
     // above has answered it.
     let before = shortcuts::handle_always(event)
         .or_else(|| text::handle(event, state.text_mut()))
+        .or_else(|| glyph::handle(event, state.glyph_mut()))
         .or_else(|| dialog::handle(event, state.dialog_mut()))
         .or_else(|| open::handle(event, state.open_mut()))
         .or_else(|| save::handle(event, state.save_mut()))
@@ -227,6 +231,18 @@ fn apply(action: &Action, state: &mut AppState) {
             let _ = perform_command(command.clone(), state);
         }
 
+        Action::Duplicate => match state.diagram_mut().duplicate_selected() {
+            DuplicateOutcome::Duplicated(_) | DuplicateOutcome::NoSelection => {}
+            DuplicateOutcome::AttachedConnector => {
+                apply(
+                    &Action::ShowError(
+                        "Cannot duplicate a connector with attached endpoints".to_owned(),
+                    ),
+                    state,
+                );
+            }
+        },
+
         // **The editor is opened over the selected box and records no step.** The identity and the text
         // are read together, so the title and the buffer cannot name different figures.
         Action::EditText => {
@@ -242,6 +258,28 @@ fn apply(action: &Action, state: &mut AppState) {
                 state
                     .text_mut()
                     .show(TextEditorState::new(id, text.as_ref()));
+            }
+        }
+
+        // **The custom glyph dialog is opened over the active connector endpoint and records no
+        // step.** Validation runs inline inside `GlyphDialogState` before `SetEndpointGlyph` is
+        // emitted.
+        Action::EditEndpointGlyph => open_glyph_dialog(state),
+
+        // **Applies a validated custom terminal glyph** via `Command::SetEndpointTerminal`; any
+        // defensive precondition failure opens `MsgDialogState` via `perform_command`.
+        Action::SetEndpointGlyph { id, end, glyph } => {
+            let command = Command::SetEndpointTerminal {
+                id: *id,
+                end: *end,
+                terminal: Terminal::Glyph {
+                    glyph: glyph.clone(),
+                },
+            };
+            if !matches!(perform_command(command, state), PerformResult::Invalid(_)) {
+                state
+                    .diagram_mut()
+                    .set_sub_mode(Some(SubMode::Endpoint(*end)));
             }
         }
 
@@ -321,6 +359,42 @@ fn apply(action: &Action, state: &mut AppState) {
                 apply(&Action::ShowError(error.to_string()), state);
             }
         }
+    }
+}
+
+/// Opens the custom terminal glyph dialog seeded with the active endpoint's current glyph (if any).
+fn open_glyph_dialog(state: &mut AppState) {
+    let opened = state
+        .diagram()
+        .sub_mode()
+        .and_then(|mode| match mode {
+            SubMode::TerminalSelect(end) => Some(end),
+            _ => None,
+        })
+        .and_then(|end| {
+            state
+                .diagram()
+                .selected_entry()
+                .and_then(|(id, shape)| match shape {
+                    Shape::Connector { from, to, .. } => {
+                        let endpoint = match end {
+                            End::From => from,
+                            End::To => to,
+                        };
+                        let current = match &endpoint.terminal {
+                            Terminal::Glyph { glyph } => Some(glyph.clone()),
+                            _ => None,
+                        };
+                        Some((id, end, current))
+                    }
+                    _ => None,
+                })
+        });
+
+    if let Some((id, end, current)) = opened {
+        state
+            .glyph_mut()
+            .show(GlyphDialogState::new(id, end, current.as_ref()));
     }
 }
 
@@ -2359,7 +2433,7 @@ mod tests {
         // The text editor is up: the overlay takes every control but this one.
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
-        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
         assert!(state.text().is_up(), "the text editor is not open");
 
         let outcome = send(
@@ -4307,7 +4381,7 @@ mod tests {
     }
 
     #[test]
-    fn t_opens_the_text_editor_on_a_box() {
+    fn enter_opens_the_text_editor_on_a_box() {
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
         assert!(
@@ -4315,10 +4389,10 @@ mod tests {
             "the box was not selected"
         );
 
-        let outcome = send(&key(KeyCode::Char('t')), &mut state);
+        let outcome = send(&key(KeyCode::Enter), &mut state);
 
         assert!(matches!(outcome, Control::Changed), "{outcome:?}");
-        assert!(state.text().is_up(), "t opened no editor");
+        assert!(state.text().is_up(), "Enter opened no editor");
         assert!(
             !state.diagram().can_undo(),
             "opening the editor recorded a step"
@@ -4326,7 +4400,7 @@ mod tests {
     }
 
     #[test]
-    fn t_is_ignored_off_a_box() {
+    fn enter_is_ignored_off_a_box() {
         // **A line**, selected by clicking it. `click(1, 3)` would select nothing here, and on
         // `A_BOX_AND_WHAT_HANGS_FROM_IT` it is inside a box, so neither fixture is usable as-is.
         let mut line = a_drawn_state_over(A_HORIZONTAL_LINE);
@@ -4335,36 +4409,39 @@ mod tests {
             line.diagram().selected().is_some(),
             "the line was not selected"
         );
-        let outcome = send(&key(KeyCode::Char('t')), &mut line);
+        let outcome = send(&key(KeyCode::Enter), &mut line);
         assert!(matches!(outcome, Control::Continue), "line: {outcome:?}");
-        assert!(!line.text().is_up(), "line: t opened an editor");
+        assert!(!line.text().is_up(), "line: Enter opened an editor");
 
         // **A connector**, selected directly: its route is the drawing's, and what this test says
-        // is that `t` is not accepted for it, not how a press selects one.
+        // is that `Enter` is not accepted for it, not how a press selects one.
         let mut connector = a_drawn_state_over(A_CONNECTOR);
         connector
             .diagram_mut()
             .select(Some(ShapeId::new(NonZeroU16::new(1).unwrap())));
-        let outcome = send(&key(KeyCode::Char('t')), &mut connector);
+        let outcome = send(&key(KeyCode::Enter), &mut connector);
         assert!(
             matches!(outcome, Control::Continue),
             "connector: {outcome:?}"
         );
-        assert!(!connector.text().is_up(), "connector: t opened an editor");
+        assert!(
+            !connector.text().is_up(),
+            "connector: Enter opened an editor"
+        );
 
         // **Nothing selected.**
         let mut nothing = a_drawn_state_over(A_BOX);
-        let outcome = send(&key(KeyCode::Char('t')), &mut nothing);
+        let outcome = send(&key(KeyCode::Enter), &mut nothing);
         assert!(
             matches!(outcome, Control::Continue),
             "nothing selected: {outcome:?}"
         );
         assert!(
             !nothing.text().is_up(),
-            "nothing selected: t opened an editor"
+            "nothing selected: Enter opened an editor"
         );
 
-        // **A box in the stroke sub-mode**: that bar offers digits and `Esc`, and not `t` (rule 2).
+        // **A box in the stroke sub-mode**: that bar offers digits and `Esc`, and not `Enter`.
         let mut sub_mode = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut sub_mode);
         let _ = send(&key(KeyCode::Char('s')), &mut sub_mode);
@@ -4372,16 +4449,16 @@ mod tests {
             sub_mode.diagram().sub_mode(),
             Some(crate::diagram_state::SubMode::StrokeSelect)
         );
-        let outcome = send(&key(KeyCode::Char('t')), &mut sub_mode);
+        let outcome = send(&key(KeyCode::Enter), &mut sub_mode);
         assert!(
             matches!(outcome, Control::Continue),
             "sub-mode: {outcome:?}"
         );
-        assert!(!sub_mode.text().is_up(), "sub-mode: t opened an editor");
+        assert!(!sub_mode.text().is_up(), "sub-mode: Enter opened an editor");
     }
 
     #[test]
-    fn pressing_i_on_selected_connector_inverts_terminals() {
+    fn pressing_x_on_selected_connector_inverts_terminals() {
         let fixture = r#"{
             "next_id": 2,
             "shapes": [ { "kind": "connector", "id": 1,
@@ -4395,8 +4472,8 @@ mod tests {
         let id = ShapeId::new(NonZeroU16::new(1).unwrap());
         state.diagram_mut().select(Some(id));
 
-        let i_key = Event::Key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
-        let outcome = send(&i_key, &mut state);
+        let x_key = Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        let outcome = send(&x_key, &mut state);
         assert!(matches!(outcome, Control::Changed));
 
         let shape = state.diagram().session().diagram().get(id);
@@ -4498,21 +4575,21 @@ mod tests {
     }
 
     #[test]
-    fn enter_remains_ignored_on_a_box() {
+    fn t_remains_ignored_on_a_box() {
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
 
-        let outcome = send(&key(KeyCode::Enter), &mut state);
+        let outcome = send(&key(KeyCode::Char('t')), &mut state);
 
         assert!(matches!(outcome, Control::Continue), "{outcome:?}");
-        assert!(!state.text().is_up(), "Enter opened the editor");
+        assert!(!state.text().is_up(), "t opened the editor");
     }
 
     #[test]
     fn ok_saves_and_escape_discards() {
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
-        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
 
         for character in ['h', 'i'] {
             let _ = send(&key(KeyCode::Char(character)), &mut state);
@@ -4530,7 +4607,7 @@ mod tests {
         );
 
         // The second opening starts from the saved text; Escape closes it without a step.
-        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
         let _ = send(&key(KeyCode::Char('x')), &mut state);
         let outcome = send(&key(KeyCode::Esc), &mut state);
 
@@ -4538,7 +4615,7 @@ mod tests {
         assert!(!state.text().is_up(), "Escape did not close the editor");
 
         // **`Cancel` with `Enter` discards too** (rule 7): two `Tab`s reach it from the buffer.
-        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
         let _ = send(&key(KeyCode::Char('y')), &mut state);
         let _ = send(&key(KeyCode::Tab), &mut state);
         let _ = send(&key(KeyCode::Tab), &mut state);
@@ -4569,7 +4646,7 @@ mod tests {
     fn saving_the_same_text_records_no_step() {
         let mut state = a_drawn_state_over(A_BOX_WITH_TEXT);
         let _ = send(&click(3, 3), &mut state);
-        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
         let _ = send(&key(KeyCode::Tab), &mut state);
         let outcome = send(&key(KeyCode::Enter), &mut state);
 
@@ -4585,7 +4662,7 @@ mod tests {
     fn ctrl_c_copies_while_the_text_editor_is_up() {
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
-        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
 
         for character in ['h', 'i'] {
             let _ = send(&key(KeyCode::Char(character)), &mut state);
@@ -4612,16 +4689,11 @@ mod tests {
 
     #[test]
     fn the_editor_consumes_every_key() {
-        // Ctrl+Q/S/O/N: nothing behind the overlay moves.
-        for code in [
-            KeyCode::Char('q'),
-            KeyCode::Char('s'),
-            KeyCode::Char('o'),
-            KeyCode::Char('n'),
-        ] {
+        // Ctrl+Q/O/N: nothing behind the overlay moves.
+        for code in [KeyCode::Char('q'), KeyCode::Char('o'), KeyCode::Char('n')] {
             let mut state = a_drawn_state_over(A_BOX);
             let _ = send(&click(3, 3), &mut state);
-            let _ = send(&key(KeyCode::Char('t')), &mut state);
+            let _ = send(&key(KeyCode::Enter), &mut state);
 
             let outcome = send(&key_with(code, KeyModifiers::CONTROL), &mut state);
 
@@ -4639,10 +4711,28 @@ mod tests {
             assert!(!state.diagram().can_undo(), "{code:?}: the diagram changed");
         }
 
-        // `t` inside the editor is a character, not the key that opens it.
+        // Ctrl+Enter and Ctrl+S confirm and close the text editor without opening Save.
+        for code in [KeyCode::Enter, KeyCode::Char('s')] {
+            let mut state = a_drawn_state_over(A_BOX);
+            let _ = send(&click(3, 3), &mut state);
+            let _ = send(&key(KeyCode::Enter), &mut state);
+            let _ = send(&key(KeyCode::Char('o')), &mut state);
+            let _ = send(&key(KeyCode::Char('k')), &mut state);
+
+            let outcome = send(&key_with(code, KeyModifiers::CONTROL), &mut state);
+            assert!(matches!(outcome, Control::Changed), "{code:?}: {outcome:?}");
+            assert!(!state.text().is_up(), "{code:?}: the editor did not close");
+            assert!(!state.save().is_up(), "{code:?}: the save dialog opened");
+            assert!(
+                state.diagram().can_undo(),
+                "{code:?}: saving recorded no step"
+            );
+        }
+
+        // `t` inside the editor is a character, not a command.
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
-        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
         let outcome = send(&key(KeyCode::Char('t')), &mut state);
 
         assert!(matches!(outcome, Control::Changed), "{outcome:?}");
@@ -5468,7 +5558,7 @@ mod tests {
     }
 
     #[test]
-    fn pressing_d_duplicates_selected_shape_selects_new_id_and_undoes_in_one_step() {
+    fn pressing_ctrl_d_duplicates_selected_shape_selects_new_id_and_undoes_in_one_step() {
         let fixture = r#"{
             "next_id": 2,
             "shapes": [ { "kind": "box", "id": 1, "at": { "x": 1, "y": 1 },
@@ -5478,10 +5568,12 @@ mod tests {
         let id1 = ShapeId::new(NonZeroU16::new(1).unwrap());
         let id2 = ShapeId::new(NonZeroU16::new(2).unwrap());
 
-        // In IDLE, 'd' is ignored.
-        let d_key = Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
-        let idle_outcome = send(&d_key, &mut state);
-        assert!(matches!(idle_outcome, Control::Continue));
+        let ctrl_d = Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        let bare_d = Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+
+        // In IDLE, 'Ctrl+D' and bare 'd' are ignored.
+        assert!(matches!(send(&ctrl_d, &mut state), Control::Continue));
+        assert!(matches!(send(&bare_d, &mut state), Control::Continue));
         assert_eq!(state.diagram().session().diagram().shape_count(), 1);
 
         // Select Box #1.
@@ -5490,19 +5582,22 @@ mod tests {
             crate::status::status_line(state.diagram()),
             "Box #1 \"API\" · Pos: (1, 1) · Size: 6×3 · Stroke: double · Fill: None"
         );
-        assert!(
-            crate::status::command_line(state.diagram())
-                .ends_with("· [d] Duplicate · [Del] Delete · [Esc] Deselect")
-        );
+        assert!(crate::status::command_line(state.diagram()).ends_with(
+            "· [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
+        ));
 
-        // Pressing 'd' duplicates Box #1 into Box #2 and selects #2.
-        let dup_outcome = send(&d_key, &mut state);
+        // Bare 'd' is ignored in SELECTION.
+        assert!(matches!(send(&bare_d, &mut state), Control::Continue));
+        assert_eq!(state.diagram().session().diagram().shape_count(), 1);
+
+        // Pressing 'Ctrl+D' duplicates Box #1 into Box #2 displaced by (+2, +1) and selects #2.
+        let dup_outcome = send(&ctrl_d, &mut state);
         assert!(matches!(dup_outcome, Control::Changed));
         assert_eq!(state.diagram().session().diagram().shape_count(), 2);
         assert_eq!(state.diagram().selected(), Some(id2));
         assert_eq!(
             crate::status::status_line(state.diagram()),
-            "Box #2 \"API\" · Pos: (1, 1) · Size: 6×3 · Stroke: double · Fill: None"
+            "Box #2 \"API\" · Pos: (3, 2) · Size: 6×3 · Stroke: double · Fill: None"
         );
 
         // Undo (Ctrl+z) removes the duplicate in a single step and reconciles selection.
@@ -5513,14 +5608,269 @@ mod tests {
         assert_eq!(state.diagram().selected(), None);
         assert!(!state.diagram().session().can_undo());
 
-        // Redo (Ctrl+Shift+Z) restores the duplicate in a single step.
-        let redo_key = Event::Key(KeyEvent::new(
-            KeyCode::Char('Z'),
-            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
-        ));
+        // Redo (Ctrl+Y alias) restores the duplicate in a single step.
+        let redo_key = Event::Key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
         let redo_outcome = send(&redo_key, &mut state);
         assert!(matches!(redo_outcome, Control::Changed));
         assert_eq!(state.diagram().session().diagram().shape_count(), 2);
         assert!(state.diagram().session().diagram().get(id2).is_some());
+    }
+
+    #[test]
+    fn backspace_deletes_selected_shape_like_delete() {
+        let mut state = a_drawn_state_over(A_BOX);
+        let id1 = ShapeId::new(NonZeroU16::new(1).unwrap());
+        state.diagram_mut().select(Some(id1));
+
+        let outcome = send(&key(KeyCode::Backspace), &mut state);
+        assert!(matches!(outcome, Control::Changed));
+        assert_eq!(state.diagram().session().diagram().shape_count(), 0);
+        assert_eq!(state.diagram().selected(), None);
+        assert!(state.diagram().can_undo());
+    }
+
+    #[test]
+    fn direct_rehang_on_attached_endpoint_reattaches_and_undoes_in_one_step() {
+        let mut state = a_drawn_state_over(A_BOX_AND_WHAT_HANGS_FROM_IT);
+        let id1 = ShapeId::new(NonZeroU16::new(1).expect("1 is non-zero"));
+        let id2 = ShapeId::new(NonZeroU16::new(2).expect("2 is non-zero"));
+        let id3 = ShapeId::new(NonZeroU16::new(3).expect("3 is non-zero"));
+
+        state.diagram_mut().select(Some(id3));
+        let _ = send(&key(KeyCode::Char('1')), &mut state);
+        assert_eq!(
+            state.diagram().sub_mode(),
+            Some(SubMode::Endpoint(End::From))
+        );
+
+        // Press 'a' directly on the already-attached From endpoint to enter AttachSelect.
+        assert!(matches!(
+            send(&key(KeyCode::Char('a')), &mut state),
+            Control::Changed
+        ));
+        assert_eq!(
+            state.diagram().sub_mode(),
+            Some(SubMode::AttachSelect {
+                end: End::From,
+                target: id1,
+            })
+        );
+
+        // Tab to Box #2 and attach to its Bottom anchor ('3').
+        let _ = send(&key(KeyCode::Tab), &mut state);
+        assert_eq!(
+            state.diagram().sub_mode(),
+            Some(SubMode::AttachSelect {
+                end: End::From,
+                target: id2,
+            })
+        );
+        let outcome = send(&key(KeyCode::Char('3')), &mut state);
+        assert!(matches!(outcome, Control::Changed));
+        assert_eq!(
+            state.diagram().sub_mode(),
+            Some(SubMode::Endpoint(End::From))
+        );
+
+        let Some(Shape::Connector { from, .. }) = state.diagram().session().diagram().get(id3)
+        else {
+            panic!("expected connector #3");
+        };
+        assert_eq!(
+            from.at,
+            monospace_diagram::EndpointAt::Reference(monospace_diagram::Reference {
+                id: id2,
+                anchor: monospace_diagram::Anchor::Bottom,
+                offset: monospace_diagram::Delta::ZERO,
+                out: 0,
+            })
+        );
+
+        // One Undo step restores the previous attachment to Box #1.
+        let _ = send(
+            &key_with(KeyCode::Char('z'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        let Some(Shape::Connector { from, .. }) = state.diagram().session().diagram().get(id3)
+        else {
+            panic!("expected connector #3");
+        };
+        assert!(matches!(
+            from.at,
+            monospace_diagram::EndpointAt::Reference(r) if r.id == id1
+        ));
+    }
+
+    #[test]
+    fn custom_glyph_dialog_validates_inline_replaces_existing_and_applies_terminal() {
+        let mut state = a_drawn_state_over(A_CONNECTOR);
+        let id1 = ShapeId::new(NonZeroU16::new(1).expect("1 is non-zero"));
+        state.diagram_mut().select(Some(id1));
+
+        // Enter Endpoint(From) -> TerminalSelect(From) -> [9] Glyph dialog.
+        let _ = send(&key(KeyCode::Char('1')), &mut state);
+        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let open_outcome = send(&key(KeyCode::Char('9')), &mut state);
+        assert!(matches!(open_outcome, Control::Changed));
+        assert!(state.glyph().is_up());
+        assert!(!state.diagram().can_undo());
+
+        // Confirming empty input stays open with an inline error and mutates no session.
+        let empty_outcome = send(&key(KeyCode::Enter), &mut state);
+        assert!(matches!(empty_outcome, Control::Changed));
+        assert!(state.glyph().is_up());
+        assert!(!state.dialog().is_up());
+        assert!(!state.diagram().can_undo());
+
+        // Typing '◆' clears the inline error and Enter applies Terminal::Glyph("◆").
+        let _ = send(&key(KeyCode::Char('◆')), &mut state);
+        let apply_outcome = send(&key(KeyCode::Enter), &mut state);
+        assert!(matches!(apply_outcome, Control::Changed));
+        assert!(!state.glyph().is_up());
+        assert_eq!(
+            state.diagram().sub_mode(),
+            Some(SubMode::Endpoint(End::From))
+        );
+        assert!(state.diagram().can_undo());
+
+        let Some(Shape::Connector { from, .. }) = state.diagram().session().diagram().get(id1)
+        else {
+            panic!("expected connector #1");
+        };
+        assert_eq!(
+            from.terminal,
+            Terminal::Glyph {
+                glyph: monospace_core::Glyph::new("◆").expect("valid glyph"),
+            }
+        );
+
+        // Re-opening the glyph dialog seeds and selects '◆' so typing '★' replaces it immediately.
+        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Char('9')), &mut state);
+        assert!(state.glyph().is_up());
+        assert_eq!(state.glyph().get().expect("dialog up").value(), "◆");
+        let _ = send(&key(KeyCode::Char('★')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
+        assert!(!state.glyph().is_up());
+
+        let Some(Shape::Connector { from, .. }) = state.diagram().session().diagram().get(id1)
+        else {
+            panic!("expected connector #1");
+        };
+        assert_eq!(
+            from.terminal,
+            Terminal::Glyph {
+                glyph: monospace_core::Glyph::new("★").expect("valid glyph"),
+            }
+        );
+    }
+
+    #[test]
+    fn custom_glyph_dialog_respects_escape_and_forced_quit() {
+        let mut state = a_drawn_state_over(A_CONNECTOR);
+        let id1 = ShapeId::new(NonZeroU16::new(1).expect("1 is non-zero"));
+        state.diagram_mut().select(Some(id1));
+        let _ = send(&key(KeyCode::Char('1')), &mut state);
+        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Char('9')), &mut state);
+        assert!(state.glyph().is_up());
+
+        let _ = send(&key(KeyCode::Char('★')), &mut state);
+        let esc = send(&key(KeyCode::Esc), &mut state);
+        assert!(matches!(esc, Control::Changed));
+        assert!(!state.glyph().is_up());
+        assert!(!state.diagram().can_undo());
+
+        // Forced quit works even while glyph dialog is up.
+        let _ = send(&key(KeyCode::Char('9')), &mut state);
+        assert!(state.glyph().is_up());
+        let quit = send(
+            &key_with(
+                KeyCode::Char('Q'),
+                KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+            ),
+            &mut state,
+        );
+        assert!(matches!(quit, Control::Quit));
+    }
+
+    #[test]
+    fn set_endpoint_glyph_defensively_reports_invalid_command_via_error_dialog() {
+        let mut state = a_drawn_state_over(A_BOX);
+        let box_id = ShapeId::new(NonZeroU16::new(1).expect("1 is non-zero"));
+
+        apply(
+            &Action::SetEndpointGlyph {
+                id: box_id,
+                end: End::From,
+                glyph: monospace_core::Glyph::new("◆").expect("valid glyph"),
+            },
+            &mut state,
+        );
+
+        assert!(
+            state.dialog().is_up(),
+            "invalid SetEndpointTerminal should open MsgDialogState"
+        );
+        assert!(!state.diagram().can_undo());
+        assert_eq!(state.diagram().sub_mode(), None);
+    }
+
+    #[test]
+    fn pressing_ctrl_d_on_attached_connector_rejects_with_error_dialog() {
+        let half_attached = r#"{
+            "next_id": 3,
+            "shapes": [
+                { "kind": "box", "id": 1, "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 }, "stroke": "light" },
+                { "kind": "connector", "id": 2,
+                  "from": { "at": { "kind": "reference", "shape": 1, "anchor": "right", "offset": { "dx": 0, "dy": 0 }, "out": 0 }, "terminal": { "kind": "arm" } },
+                  "to": { "at": { "kind": "point", "x": 10, "y": 1 }, "leaving": "left", "terminal": { "kind": "arm" } },
+                  "stroke": "light" }
+            ]
+        }"#;
+
+        for (fixture, conn_id_num) in [(A_BOX_AND_WHAT_HANGS_FROM_IT, 3), (half_attached, 2)] {
+            let mut state = a_drawn_state_over(fixture);
+            let conn_id = ShapeId::new(NonZeroU16::new(conn_id_num).unwrap());
+            state.diagram_mut().select(Some(conn_id));
+            let count_before = state.diagram().session().diagram().shape_count();
+
+            let ctrl_d = Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+            let outcome = send(&ctrl_d, &mut state);
+
+            assert!(matches!(outcome, Control::Changed));
+            assert_eq!(
+                state.diagram().session().diagram().shape_count(),
+                count_before,
+                "attached connector should not be duplicated"
+            );
+            assert!(
+                !state.diagram().can_undo(),
+                "rejected duplication should record no step"
+            );
+            assert_eq!(state.diagram().selected(), Some(conn_id));
+            assert!(
+                state.dialog().is_up(),
+                "rejected duplication should open MsgDialogState"
+            );
+
+            // Render the dialog into a frame to verify the error text is surfaced.
+            let global = a_global();
+            let area = Rect::new(0, 0, 80, 24);
+            let mut buf = Buffer::empty(area);
+            frame::draw(area, &mut buf, &mut state, &global);
+            let screen: String = (0..area.height)
+                .map(|y| {
+                    (0..area.width)
+                        .map(|x| buf[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                screen.contains("attached endpoints"),
+                "error dialog should explain attached-connector rejection: {screen}"
+            );
+        }
     }
 }

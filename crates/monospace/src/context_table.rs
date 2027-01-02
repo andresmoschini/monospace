@@ -42,8 +42,8 @@ pub(crate) enum Condition {
     EndpointAttached,
     /// Active only if the active endpoint is attached and either offset or out is non-zero.
     EndpointReset,
-    /// Active only if the active endpoint is detached and the diagram holds at least one
-    /// attachable shape (a box or a line).
+    /// Active only if the diagram holds at least one attachable shape (a box or a line), allowing
+    /// attaching a detached endpoint or re-hanging an already-attached one.
     AttachableEndpoint,
     /// Active only if the diagram holds at least one figure.
     HasShapes,
@@ -64,12 +64,16 @@ pub(crate) enum KeyPattern {
     ShiftVerticalArrows,
     /// A single key code with no modifiers.
     Code(KeyCode),
+    /// One of two bare key codes, displaying the first in the contextual bar.
+    CodeOrCode(KeyCode, KeyCode),
     /// `Shift+Tab` (`KeyCode::BackTab` with `NONE` or `SHIFT`, or `KeyCode::Tab` with `SHIFT`).
     BackTab,
     /// A single bare character key.
     Char(char),
     /// A single character key with no modifiers or Shift.
     CharOrShift(char),
+    /// `Ctrl` plus a single character key.
+    CtrlChar(char),
 }
 
 impl KeyPattern {
@@ -81,9 +85,10 @@ impl KeyPattern {
             Self::ShiftArrows => "Shift+↑↓←→".to_string(),
             Self::ShiftHorizontalArrows => "Shift+←→".to_string(),
             Self::ShiftVerticalArrows => "Shift+↑↓".to_string(),
-            Self::Code(code) => format!("[{}]", key_name(code)),
+            Self::Code(code) | Self::CodeOrCode(code, _) => format!("[{}]", key_name(code)),
             Self::BackTab => "[Shift+Tab]".to_string(),
             Self::Char(c) | Self::CharOrShift(c) => format!("[{c}]"),
+            Self::CtrlChar(c) => format!("[Ctrl+{}]", c.to_ascii_uppercase()),
         }
     }
 
@@ -114,6 +119,10 @@ impl KeyPattern {
                     && matches!(event.code, KeyCode::Up | KeyCode::Down)
             }
             Self::Code(code) => event.modifiers == KeyModifiers::NONE && event.code == code,
+            Self::CodeOrCode(primary, alias) => {
+                event.modifiers == KeyModifiers::NONE
+                    && (event.code == primary || event.code == alias)
+            }
             Self::BackTab => {
                 (matches!(event.modifiers, KeyModifiers::NONE | KeyModifiers::SHIFT)
                     && event.code == KeyCode::BackTab)
@@ -125,6 +134,9 @@ impl KeyPattern {
             Self::CharOrShift(c) => {
                 (event.modifiers == KeyModifiers::NONE || event.modifiers == KeyModifiers::SHIFT)
                     && event.code == KeyCode::Char(c)
+            }
+            Self::CtrlChar(c) => {
+                event.modifiers == KeyModifiers::CONTROL && event.code == KeyCode::Char(c)
             }
         }
     }
@@ -153,6 +165,9 @@ impl KeyPattern {
                 (KeyCode::Down, KeyModifiers::SHIFT),
             ],
             Self::Code(code) => vec![(code, KeyModifiers::NONE)],
+            Self::CodeOrCode(primary, alias) => {
+                vec![(primary, KeyModifiers::NONE), (alias, KeyModifiers::NONE)]
+            }
             Self::BackTab => vec![
                 (KeyCode::BackTab, KeyModifiers::SHIFT),
                 (KeyCode::BackTab, KeyModifiers::NONE),
@@ -163,6 +178,7 @@ impl KeyPattern {
                 (KeyCode::Char(c), KeyModifiers::NONE),
                 (KeyCode::Char(c), KeyModifiers::SHIFT),
             ],
+            Self::CtrlChar(c) => vec![(KeyCode::Char(c), KeyModifiers::CONTROL)],
         }
     }
 }
@@ -170,6 +186,7 @@ impl KeyPattern {
 fn key_name(code: KeyCode) -> &'static str {
     match code {
         KeyCode::Tab => "Tab",
+        KeyCode::Enter => "Enter",
         KeyCode::Delete => "Del",
         KeyCode::Esc => "Esc",
         KeyCode::Home => "Home",
@@ -208,14 +225,18 @@ impl Trigger {
     }
 }
 
-/// One of the five discrete terminal options offered by the inline selector.
+/// One of the eight discrete terminal presets offered by the inline selector (`Arm` plus all seven
+/// catalog symbol styles).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TerminalChoice {
     Arm,
     Solid,
     Outline,
+    Arrow,
+    SolidPointer,
+    SmallSolid,
+    SmallOutline,
     Ascii,
-    Diamond,
 }
 
 impl TerminalChoice {
@@ -228,11 +249,20 @@ impl TerminalChoice {
             Self::Outline => Terminal::Symbol {
                 style: monospace_core::SymbolStyleName::from("outline"),
             },
+            Self::Arrow => Terminal::Symbol {
+                style: monospace_core::SymbolStyleName::from("arrow"),
+            },
+            Self::SolidPointer => Terminal::Symbol {
+                style: monospace_core::SymbolStyleName::from("solid-pointer"),
+            },
+            Self::SmallSolid => Terminal::Symbol {
+                style: monospace_core::SymbolStyleName::from("small-solid"),
+            },
+            Self::SmallOutline => Terminal::Symbol {
+                style: monospace_core::SymbolStyleName::from("small-outline"),
+            },
             Self::Ascii => Terminal::Symbol {
                 style: monospace_core::SymbolStyleName::from("ascii"),
-            },
-            Self::Diamond => Terminal::Glyph {
-                glyph: monospace_core::Glyph::new("◆").expect("valid glyph"),
             },
         }
     }
@@ -305,8 +335,6 @@ pub(crate) enum ContextMeaning {
     CreateLine,
     /// Creates a detached connector at viewport center and selects it.
     CreateConnector,
-    /// Clones the selected figure in place and selects the duplicate.
-    Duplicate,
     /// Answered by the region's click, never by a key.
     Pick,
 }
@@ -469,7 +497,7 @@ static SELECTION: &[ContextBlock] = &[
         category: Some("TEXT"),
         condition: Condition::Box,
         actions: &[ContextAction {
-            trigger: Trigger::Key(KeyPattern::Char('t')),
+            trigger: Trigger::Key(KeyPattern::Code(KeyCode::Enter)),
             label: "Edit",
             meaning: ContextMeaning::Act(Action::EditText),
         }],
@@ -494,7 +522,7 @@ static SELECTION: &[ContextBlock] = &[
         category: Some("INVERT"),
         condition: Condition::Connector,
         actions: &[ContextAction {
-            trigger: Trigger::Key(KeyPattern::Char('i')),
+            trigger: Trigger::Key(KeyPattern::Char('x')),
             label: "",
             meaning: ContextMeaning::InvertTerminals,
         }],
@@ -520,25 +548,25 @@ static SELECTION: &[ContextBlock] = &[
     ContextBlock {
         category: None,
         condition: Condition::Always,
-        actions: CYCLE_SELECTION,
-    },
-    ContextBlock {
-        category: None,
-        condition: Condition::Always,
         actions: &[ContextAction {
-            trigger: Trigger::Key(KeyPattern::Char('d')),
+            trigger: Trigger::Key(KeyPattern::CtrlChar('d')),
             label: "Duplicate",
-            meaning: ContextMeaning::Duplicate,
+            meaning: ContextMeaning::Act(Action::Duplicate),
         }],
     },
     ContextBlock {
         category: None,
         condition: Condition::Always,
         actions: &[ContextAction {
-            trigger: Trigger::Key(KeyPattern::Code(KeyCode::Delete)),
+            trigger: Trigger::Key(KeyPattern::CodeOrCode(KeyCode::Delete, KeyCode::Backspace)),
             label: "Delete",
             meaning: ContextMeaning::Remove,
         }],
+    },
+    ContextBlock {
+        category: None,
+        condition: Condition::Always,
+        actions: CYCLE_SELECTION,
     },
     ContextBlock {
         category: None,
@@ -590,6 +618,7 @@ static STROKE_SELECT: &[ContextBlock] = &[
     },
 ];
 
+// cspell:ignore SmSol SmOut -- compact dock labels for small-solid and small-outline
 static TERMINAL_SELECT: &[ContextBlock] = &[
     ContextBlock {
         category: Some("TERMINAL"),
@@ -597,28 +626,48 @@ static TERMINAL_SELECT: &[ContextBlock] = &[
         actions: &[
             ContextAction {
                 trigger: Trigger::Key(KeyPattern::Char('1')),
-                label: "arm ─",
+                label: "Arm ─",
                 meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::Arm),
             },
             ContextAction {
                 trigger: Trigger::Key(KeyPattern::Char('2')),
-                label: "solid ▶",
+                label: "Solid ▶",
                 meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::Solid),
             },
             ContextAction {
                 trigger: Trigger::Key(KeyPattern::Char('3')),
-                label: "outline ▷",
+                label: "Outline ▷",
                 meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::Outline),
             },
             ContextAction {
                 trigger: Trigger::Key(KeyPattern::Char('4')),
-                label: "ascii >",
-                meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::Ascii),
+                label: "Arrow →",
+                meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::Arrow),
             },
             ContextAction {
                 trigger: Trigger::Key(KeyPattern::Char('5')),
-                label: "diamond ◆",
-                meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::Diamond),
+                label: "Ptr ►",
+                meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::SolidPointer),
+            },
+            ContextAction {
+                trigger: Trigger::Key(KeyPattern::Char('6')),
+                label: "SmSol ▸",
+                meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::SmallSolid),
+            },
+            ContextAction {
+                trigger: Trigger::Key(KeyPattern::Char('7')),
+                label: "SmOut ▹",
+                meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::SmallOutline),
+            },
+            ContextAction {
+                trigger: Trigger::Key(KeyPattern::Char('8')),
+                label: "ASCII >",
+                meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::Ascii),
+            },
+            ContextAction {
+                trigger: Trigger::Key(KeyPattern::Char('9')),
+                label: "Glyph",
+                meaning: ContextMeaning::Act(Action::EditEndpointGlyph),
             },
         ],
     },
@@ -729,15 +778,6 @@ static ENDPOINT: &[ContextBlock] = &[
         }],
     },
     ContextBlock {
-        category: Some("ATTACH"),
-        condition: Condition::AttachableEndpoint,
-        actions: &[ContextAction {
-            trigger: Trigger::Key(KeyPattern::Char('a')),
-            label: "",
-            meaning: ContextMeaning::EnterAttachSelect,
-        }],
-    },
-    ContextBlock {
         category: Some("OFFSET"),
         condition: Condition::EndpointAttached,
         actions: &[ContextAction {
@@ -778,6 +818,15 @@ static ENDPOINT: &[ContextBlock] = &[
             trigger: Trigger::Key(KeyPattern::Char('0')),
             label: "Detach",
             meaning: ContextMeaning::DetachEndpoint,
+        }],
+    },
+    ContextBlock {
+        category: Some("ATTACH"),
+        condition: Condition::AttachableEndpoint,
+        actions: &[ContextAction {
+            trigger: Trigger::Key(KeyPattern::Char('a')),
+            label: "",
+            meaning: ContextMeaning::EnterAttachSelect,
         }],
     },
     ContextBlock {
@@ -1058,7 +1107,7 @@ pub(crate) fn context_blocks(
         Condition::EndpointDetached => is_endpoint_detached,
         Condition::EndpointAttached => is_endpoint_attached,
         Condition::EndpointReset => is_endpoint_reset,
-        Condition::AttachableEndpoint => is_endpoint_detached && has_attachable_shapes,
+        Condition::AttachableEndpoint => has_attachable_shapes,
         Condition::HasShapes => has_shapes,
         Condition::ActiveEndpointIs(target_end) => active_endpoint == Some(target_end),
     })
@@ -1339,13 +1388,6 @@ fn execute_meaning(meaning: &ContextMeaning, state: &mut DiagramState, key: &Key
             state.create_connector();
             Reply::Repaint
         }
-        ContextMeaning::Duplicate => {
-            if state.duplicate_selected().is_some() {
-                Reply::Repaint
-            } else {
-                Reply::Ignored
-            }
-        }
         ContextMeaning::Pick => Reply::Ignored,
         ContextMeaning::MoveEndpoint => {
             dispatch_endpoint_meaning(EndpointMeaning::Move, state, key)
@@ -1393,7 +1435,12 @@ mod tests {
         assert_eq!(KeyPattern::ShiftHorizontalArrows.notation(), "Shift+←→");
         assert_eq!(KeyPattern::ShiftVerticalArrows.notation(), "Shift+↑↓");
         assert_eq!(KeyPattern::Code(KeyCode::Tab).notation(), "[Tab]");
+        assert_eq!(KeyPattern::Code(KeyCode::Enter).notation(), "[Enter]");
         assert_eq!(KeyPattern::Code(KeyCode::Delete).notation(), "[Del]");
+        assert_eq!(
+            KeyPattern::CodeOrCode(KeyCode::Delete, KeyCode::Backspace).notation(),
+            "[Del]"
+        );
         assert_eq!(KeyPattern::Code(KeyCode::Esc).notation(), "[Esc]");
         assert_eq!(KeyPattern::Code(KeyCode::Home).notation(), "[Home]");
         assert_eq!(KeyPattern::Code(KeyCode::End).notation(), "[End]");
@@ -1403,6 +1450,7 @@ mod tests {
         assert_eq!(KeyPattern::BackTab.notation(), "[Shift+Tab]");
         assert_eq!(KeyPattern::Char('b').notation(), "[b]");
         assert_eq!(KeyPattern::CharOrShift('+').notation(), "[+]");
+        assert_eq!(KeyPattern::CtrlChar('d').notation(), "[Ctrl+D]");
     }
 
     #[test]
@@ -1642,7 +1690,7 @@ mod tests {
         box_selected.select(Some(id1));
         assert_eq!(
             format_command_line(&box_selected),
-            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓←→ · TEXT: [t] Edit · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓←→ · TEXT: [Enter] Edit · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
 
         // 4. Selection: Horizontal Line
@@ -1650,7 +1698,7 @@ mod tests {
         horizontal_line_selected.select(Some(id1));
         assert_eq!(
             format_command_line(&horizontal_line_selected),
-            "MOVE: ↑↓←→ · RESIZE: Shift+←→ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · RESIZE: Shift+←→ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
 
         // 5. Selection: Vertical Line
@@ -1658,7 +1706,7 @@ mod tests {
         vertical_line_selected.select(Some(id1));
         assert_eq!(
             format_command_line(&vertical_line_selected),
-            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
 
         // 6. Selection: Connector with a fixed endpoint offers MOVE first
@@ -1666,7 +1714,7 @@ mod tests {
         conn_selected.select(Some(id1));
         assert_eq!(
             format_command_line(&conn_selected),
-            "MOVE: ↑↓←→ · ENDPOINTS: [1] From [2] To · INVERT: [i] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · ENDPOINTS: [1] From [2] To · INVERT: [x] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
 
         // 7. Selection: Connector with two references has nothing fixed to move
@@ -1675,7 +1723,7 @@ mod tests {
         hanging_selected.select(Some(id3));
         assert_eq!(
             format_command_line(&hanging_selected),
-            "ENDPOINTS: [1] From [2] To · INVERT: [i] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "ENDPOINTS: [1] From [2] To · INVERT: [x] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
     }
 
@@ -1717,13 +1765,14 @@ mod tests {
             "ORDER: [Home] Front [End] Back [PgUp] Forward [PgDn] Backward · [Esc] Done"
         );
 
+        // cspell:ignore SmSol SmOut -- compact dock labels for small-solid and small-outline
         // Terminal select From / To
         let mut term_from = a_state_over(A_CONNECTOR);
         term_from.select(Some(id1));
         term_from.set_sub_mode(Some(SubMode::TerminalSelect(End::From)));
         assert_eq!(
             format_command_line(&term_from),
-            "TERMINAL: [1] arm ─ [2] solid ▶ [3] outline ▷ [4] ascii > [5] diamond ◆ · [Esc] Cancel"
+            "TERMINAL: [1] Arm ─ [2] Solid ▶ [3] Outline ▷ [4] Arrow → [5] Ptr ► [6] SmSol ▸ [7] SmOut ▹ [8] ASCII > [9] Glyph · [Esc] Cancel"
         );
 
         let mut term_to = a_state_over(A_CONNECTOR);
@@ -1731,7 +1780,7 @@ mod tests {
         term_to.set_sub_mode(Some(SubMode::TerminalSelect(End::To)));
         assert_eq!(
             format_command_line(&term_to),
-            "TERMINAL: [1] arm ─ [2] solid ▶ [3] outline ▷ [4] ascii > [5] diamond ◆ · [Esc] Cancel"
+            "TERMINAL: [1] Arm ─ [2] Solid ▶ [3] Outline ▷ [4] Arrow → [5] Ptr ► [6] SmSol ▸ [7] SmOut ▹ [8] ASCII > [9] Glyph · [Esc] Cancel"
         );
 
         // Leaving select From / To
@@ -1775,22 +1824,22 @@ mod tests {
             "MOVE: ↑↓←→ · LEAVING: [d] · TERMINAL: [t] · [1] From · [Esc] Done"
         );
 
-        // Endpoint From (attached, zero offset/out -> reset hidden)
+        // Endpoint From (attached, zero offset/out -> reset hidden, direct re-hang offered)
         let mut ep_from_att = a_state_over(AN_ATTACHED_CONNECTOR);
         ep_from_att.select(Some(id3));
         ep_from_att.set_sub_mode(Some(SubMode::Endpoint(End::From)));
         assert_eq!(
             format_command_line(&ep_from_att),
-            "OFFSET: ↑↓←→ · OUT: [+] [-] · [0] Detach · TERMINAL: [t] · [2] To · [Esc] Done"
+            "OFFSET: ↑↓←→ · OUT: [+] [-] · [0] Detach · ATTACH: [a] · TERMINAL: [t] · [2] To · [Esc] Done"
         );
 
-        // Endpoint To (attached, non-zero offset/out -> reset shown)
+        // Endpoint To (attached, non-zero offset/out -> reset shown, direct re-hang offered)
         let mut ep_to_att = a_state_over(AN_ATTACHED_CONNECTOR);
         ep_to_att.select(Some(id3));
         ep_to_att.set_sub_mode(Some(SubMode::Endpoint(End::To)));
         assert_eq!(
             format_command_line(&ep_to_att),
-            "OFFSET: ↑↓←→ · OUT: [+] [-] · [r] Reset · [0] Detach · TERMINAL: [t] · [1] From · [Esc] Done"
+            "OFFSET: ↑↓←→ · OUT: [+] [-] · [r] Reset · [0] Detach · ATTACH: [a] · TERMINAL: [t] · [1] From · [Esc] Done"
         );
 
         // Inconsistent
@@ -2191,7 +2240,7 @@ mod tests {
     }
 
     #[test]
-    fn attach_is_offered_only_for_a_detached_endpoint_with_a_candidate() {
+    fn attach_is_offered_whenever_a_candidate_exists_for_detached_or_attached_endpoints() {
         let id1 = ShapeId::new(NonZeroU16::new(1).expect("1 is non-zero"));
 
         // 1. Present with detached connector + box
@@ -2201,13 +2250,16 @@ mod tests {
         let cmd = format_command_line(&state_detached_with_box);
         assert!(cmd.contains("ATTACH: [a]"), "expected ATTACH in {cmd}");
 
-        // 2. Absent with attached connector + box
+        // 2. Present with attached connector + box (direct re-hang)
         let id3 = ShapeId::new(NonZeroU16::new(3).expect("3 is non-zero"));
         let mut state_attached_with_box = a_state_over(AN_ATTACHED_CONNECTOR);
         state_attached_with_box.select(Some(id3));
         state_attached_with_box.set_sub_mode(Some(SubMode::Endpoint(End::From)));
         let cmd = format_command_line(&state_attached_with_box);
-        assert!(!cmd.contains("ATTACH"), "expected no ATTACH in {cmd}");
+        assert!(
+            cmd.contains("ATTACH: [a]"),
+            "expected ATTACH for direct re-hang in {cmd}"
+        );
 
         // 3. Absent with detached connector without box
         let mut state_detached_without_box = a_state_over(A_CONNECTOR);

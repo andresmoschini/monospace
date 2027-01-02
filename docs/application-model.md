@@ -1,5 +1,7 @@
 # The application model
 
+<!-- cspell:ignore SmSol SmOut -->
+
 **Status:** Design intent, and what §1 through §5 describe is implemented. It is
 [`monospace`](../crates/monospace), built against
 [#174](../specs/174-a-full-screen-application-whose-menu-hol.md),
@@ -81,10 +83,10 @@ left in a cell is gone with the frame that follows it.
 status bar, then the drop-down, and the overlay last of all: a widget drawn later covers the one
 before it, and a drop-down drawn under the region could not be seen, let alone clicked. **The
 overlay layer at the end of the draw order holds the save dialog, the open dialog, the export
-dialog, the message dialog, and the text editor** (at most one is up at a time), so it covers the
-drop-down as well, and it sets the terminal's screen cursor when an open, save, or export dialog's
-text field or the text editor's buffer holds the focus. A drop-down or a dialog that closes
-therefore leaves the region exactly as it was, byte for byte.
+dialog, the message dialog, the text editor, and the custom terminal glyph dialog** (at most one is
+up at a time), so it covers the drop-down as well, and it sets the terminal's screen cursor when an
+open, save, export, or custom glyph dialog's text field or the text editor's buffer holds the focus.
+A drop-down or a dialog that closes therefore leaves the region exactly as it was, byte for byte.
 
 **The region's interior is the diagram's window.** The frame is the region's, and the diagram is
 drawn inside it: the window is the interior, one cell in from each side, and a click's column and
@@ -117,8 +119,8 @@ orientation, and stroke; a `Connector` shows identity, stroke, and both endpoint
 command row shows the contextual actions available for that state: in `IDLE`,
 `CREATE: [b] Box [l] Line [c] Connector · SELECT: [Tab] Next [Shift+Tab] Prev [Click] Pick` when the
 diagram holds shapes (`Condition::HasShapes`), and `CREATE: [b] Box [l] Line [c] Connector` when the
-diagram has 0 shapes; in base selection states, `[Tab] Next [Shift+Tab] Prev` sits immediately
-before `[d] Duplicate · [Del] Delete · [Esc] Deselect`.
+diagram has 0 shapes; in base selection states, `[Ctrl+D] Duplicate · [Del] Delete` is prioritized
+immediately before `[Tab] Next [Shift+Tab] Prev · [Esc] Deselect`.
 
 ## 3. The state
 
@@ -128,19 +130,21 @@ frame put on the screen, the origin is where in the plane that drawing was seen 
 is the shape that drawing answered with, and the chrome's own is what the widgets of the screen hold
 between frames — which label of the bar is selected, whether the bar holds the keyboard with its
 drop-down open (one coupled state, [#416](https://github.com/andresmoschini/monospace/issues/416)),
-and what the message dialog, the open dialog, the save dialog, the export dialog, and the text
-editor hold (`MsgDialogState`, `OpenDialogState`, `SaveDialogState`, `ExportDialogState`, and
-`TextEditorState`). **Each of the five is an `Overlay` of its own state**: down, or up over the
-state of the widget inside it, so an overlay that is down holds no buffer, no field and no box.
-Opening the text editor selects all the text of the box. They are one thing because they change
-together: a frame that changes one of them changes the others. `New`, `OpenFile`, and `OpenDemo`
-mutate the active session in place rather than discarding its history: `New` runs `Command::Clear`,
-while `OpenFile` and `OpenDemo` parse the description first and then run an atomic
-`Command::Batch([Clear, Import])` step. Each records one reversible `Affected::Whole` step (clearing
-selection and any active sub-mode) whenever the diagram changes, acts as a no-op on the session when
-the diagram is unchanged, and resets the scroll origin to `(0, 0)`. Saving via `SaveFile` writes the
-description to disk and exporting via `ExportTextFile` renders the diagram over its footprint to
-plain text; both leave the session, its selection, and its history untouched.
+and what the message dialog, the open dialog, the save dialog, the export dialog, the text editor,
+and the custom terminal glyph dialog hold (`MsgDialogState`, `OpenDialogState`, `SaveDialogState`,
+`ExportDialogState`, `TextEditorState`, and `GlyphDialogState`). **Each of the six is an `Overlay`
+of its own state**: down, or up over the state of the widget inside it, so an overlay that is down
+holds no buffer, no field and no box. Opening the text editor selects all the text of the box, and
+opening the custom terminal glyph dialog over an existing custom glyph selects it via `select_all()`
+so typing immediately replaces it. They are one thing because they change together: a frame that
+changes one of them changes the others. `New`, `OpenFile`, and `OpenDemo` mutate the active session
+in place rather than discarding its history: `New` runs `Command::Clear`, while `OpenFile` and
+`OpenDemo` parse the description first and then run an atomic `Command::Batch([Clear, Import])`
+step. Each records one reversible `Affected::Whole` step (clearing selection and any active
+sub-mode) whenever the diagram changes, acts as a no-op on the session when the diagram is
+unchanged, and resets the scroll origin to `(0, 0)`. Saving via `SaveFile` writes the description to
+disk and exporting via `ExportTextFile` renders the diagram over its footprint to plain text; both
+leave the session, its selection, and its history untouched.
 
 **The drawing of the last frame is kept because a click is a question about it.** A click on the
 diagram asks which shape decided the position it landed on, and the answer belongs to the drawing
@@ -209,14 +213,17 @@ be undone via `Session::add` and immediately selects the newly assigned `ShapeId
 `SELECTED_LINE`, or `SELECTED_CONNECTOR`). When a figure is already selected or an inline sub-mode
 is active, `b`, `l`, and `c` are neither offered nor accepted (`Reply::Ignored`).
 
-**`d` duplicates the selected figure in place**
-([#349](https://github.com/andresmoschini/monospace/issues/349)). In base selection states
-(`SELECTED_BOX`, `SELECTED_LINE`, `SELECTED_CONNECTOR`), pressing `d` clones the selected `Shape`
-verbatim (`Shape::clone`) and adds it via `Session::add` (`Command::Add`), assigning a fresh
-`ShapeId` at the front of the drawing order (`to_front`). Duplication records a single step that can
-be undone and immediately moves selection to the newly created duplicate (`Some(new_id)`). When
-nothing is selected (`IDLE`) or inside any sub-mode, `d` is neither offered nor accepted
-(`Reply::Ignored`).
+**`Ctrl+D` duplicates the selected figure displaced by `(+2, +1)`** (amending
+[#349](https://github.com/andresmoschini/monospace/issues/349)). In base selection states
+(`SELECTED_BOX`, `SELECTED_LINE`, `SELECTED_CONNECTOR`), pressing `Ctrl+D` dispatches
+`Action::Duplicate`: for a box, a line, or a detached connector, the selected `Shape` is displaced
+by `Delta { dx: 2, dy: 1 }` via `Shape::displaced_by` (saturating safely at `i16` bounds) and added
+via `Session::add` (`Command::Add`), assigning a fresh `ShapeId` at the front of the drawing order
+(`to_front`). Duplication records a single step that can be undone and immediately moves selection
+to the newly created duplicate (`Some(new_id)`). Connectors with at least one `Reference` endpoint
+are rejected without mutating the session and report the error via `Action::ShowError`
+(`MsgDialogState`). When nothing is selected (`IDLE`) or inside any sub-mode, `Ctrl+D` is neither
+offered nor accepted (`Reply::Ignored`), and bare `d` is ignored in base selection states.
 
 **The focus is the chrome's own, and it is not the selection.** Which of the two leaves — the bar
 and the diagram region — holds the keyboard is a fact about the chrome, held between frames: it
@@ -254,15 +261,19 @@ interaction mode is entered (`STROKE_SELECT` via `s`, `ORDER_MODE` via `z`, `END
 `SubMode::Endpoint(End)` on a connector via `1` or `2`, `TERMINAL_SELECT`
 `SubMode::TerminalSelect(End)` via `t` in `ENDPOINT_EDIT`, `LEAVING_SELECT`
 `SubMode::LeavingSelect(End)` via `d` in `ENDPOINT_EDIT`, or `ATTACH_SELECT`
-`SubMode::AttachSelect { end, target }` via `a` in `ENDPOINT_EDIT`), `DiagramState` records
-`sub_mode: Option<SubMode>`. The sub-mode is transient: `STROKE_SELECT` exits when a stroke is
-selected or `Esc` is pressed, while `ORDER_MODE` and `ENDPOINT_EDIT` are continuous — each of their
-keys performs one action and stays (in `ENDPOINT_EDIT`, `1` and `2` switch between `End::From` and
-`End::To` without leaving the sub-mode), and `Esc` is the key that leaves it. `TERMINAL_SELECT`,
-`LEAVING_SELECT`, and `ATTACH_SELECT` are discrete: selecting an option via `1..=5` or `1..=4`
-dispatches the command and returns directly to `SubMode::Endpoint(End)`, and `Esc` cancels directly
-back to `SubMode::Endpoint(End)`. In `ATTACH_SELECT`, `Tab` and `Shift+Tab` move target candidate
-focus without dispatching a command, and `1..=4` confirm by selecting the anchor face. **A sub-mode
+`SubMode::AttachSelect { end, target }` via `a` in `ENDPOINT_EDIT` for both detached and
+already-attached endpoints), `DiagramState` records `sub_mode: Option<SubMode>`. The sub-mode is
+transient: `STROKE_SELECT` exits when a stroke is selected or `Esc` is pressed, while `ORDER_MODE`
+(`z`) and `ENDPOINT_EDIT` are continuous — each of their keys performs one action and stays (in
+`ENDPOINT_EDIT`, `1` and `2` switch between `End::From` and `End::To` without leaving the sub-mode),
+and `Esc` is the key that leaves it. `TERMINAL_SELECT`, `LEAVING_SELECT`, and `ATTACH_SELECT` are
+discrete: in `TERMINAL_SELECT`, `1..=8` dispatch `Command::SetEndpointTerminal` and return directly
+to `SubMode::Endpoint(End)`, while `9` opens the `GlyphDialogState` overlay (retaining
+`SubMode::TerminalSelect(End)` until a valid custom glyph is applied and returns to
+`SubMode::Endpoint(End)`); in `LEAVING_SELECT` and `ATTACH_SELECT`, `1..=4` dispatch the command and
+return directly to `SubMode::Endpoint(End)`; and `Esc` cancels any of them directly back to
+`SubMode::Endpoint(End)`. In `ATTACH_SELECT`, `Tab` and `Shift+Tab` move target candidate focus
+without dispatching a command, and `1..=4` confirm by selecting the anchor face. **A sub-mode
 requires exactly one member**, so a multi-selection offers none. Losing or changing the selection —
 clicking another figure or outside, toggling the figure out of the set, or removing it — drops it
 immediately (`sub_mode = None`). While the figure remains selected, transferring focus to the menu
@@ -358,34 +369,37 @@ duplicate, delete, invert, the endpoint keys and `Space` — is neither offered 
 the first member instead would change one of several inverted figures the person cannot pick out,
 which is the opposite of offer equals acceptance (#288).
 
-**`Delete` is a contextual key that changes the session via `Command::Remove`.** It is offered on
-the contextual status bar as `[Del] Delete` whenever a figure is selected (`SELECTED_BOX`,
-`SELECTED_LINE`, `SELECTED_CONNECTOR`), and the key is dispatched by the diagram region from the
-active context table as `Action::Command(Command::Remove { id })`. The session performs the command
-and records one step, which is what #181 gives back; the selection stops naming a figure the diagram
-no longer has, so the removal leaves nothing selected and the next frame inverts nothing. **The
-removal is not confirmed**: until a confirmation dialog arrives, an accidental `Delete` is given
-back by `Undo` and by nothing else. `Delete` is strictly contextual: with nothing selected (`IDLE`),
-or while in an ephemeral sub-mode (`STROKE_SELECT` or `ORDER_MODE`), it is not offered and performs
-no deletion; and it is not an entry in the global `Edit` menu.
+**`Delete` (and `Backspace`) is a contextual key that changes the session via `Command::Remove`.**
+It is offered on the contextual status bar as `[Del] Delete` (prioritized right after
+`[Ctrl+D] Duplicate` and before `[Tab] Next [Shift+Tab] Prev · [Esc] Deselect`) whenever a figure is
+selected (`SELECTED_BOX`, `SELECTED_LINE`, `SELECTED_CONNECTOR`), and either `Delete` or `Backspace`
+is dispatched by the diagram region from the active context table as
+`Action::Command(Command::Remove { id })`. The session performs the command and records one step,
+which is what #181 gives back; the selection stops naming a figure the diagram no longer has, so the
+removal leaves nothing selected and the next frame inverts nothing. **The removal is not
+confirmed**: until a confirmation dialog arrives, an accidental deletion is given back by `Undo` and
+by nothing else. `Delete` and `Backspace` are strictly contextual: with nothing selected (`IDLE`),
+or while in an ephemeral sub-mode (`STROKE_SELECT`, `ORDER_MODE`, or endpoint sub-modes), they are
+not offered and perform no deletion; and `Delete` is not an entry in the global `Edit` menu.
 
 **`EditText` and text editing change the session via `Command::SetText`.** `EditText` is offered on
-the contextual status bar as `[t] Edit` whenever a box is selected, and pressing `t` opens the text
-editor overlay without touching the session or recording a step: the editor is seeded with the box's
-current text and selects all of it. Saving from the editor's `Ok` button answers
+the contextual status bar as `TEXT: [Enter] Edit` whenever a box is selected, and pressing `Enter`
+opens the text editor overlay without touching the session or recording a step (bare `t` is ignored
+on a selected box): the editor is seeded with the box's current text and selects all of it. Saving
+from the editor's `Ok` button, `Ctrl+Enter`, or `Ctrl+S` answers
 `Action::Command(Command::SetText { id, text })`: it performs the command on the session, and
 records a step only if the text changed (saving the same text records no step). Closing the editor
 with `Esc` or `Cancel` discards edits without recording a step.
 
 **`InvertTerminals` inverts connector terminals via `Command::InvertTerminals`.** It is offered in
-the contextual command line as `INVERT: [i]` between `ENDPOINTS: [1] From [2] To` and `STROKE: [s]`
-whenever a connector is selected (`SELECTED_CONNECTOR`), and pressing `i` is dispatched by the
+the contextual command line as `INVERT: [x]` between `ENDPOINTS: [1] From [2] To` and `STROKE: [s]`
+whenever a connector is selected (`SELECTED_CONNECTOR`), and pressing `x` is dispatched by the
 diagram region from the active context table as `Action::Command(Command::InvertTerminals { id })`.
 The session performs the command, swapping `from.terminal` and `to.terminal` while leaving `from.at`
 and `to.at` unchanged. Exactly one step is recorded in the session unless both endpoints share
 identical terminals (#285), in which case no step is recorded. The status row (row 0) displays each
 endpoint's terminal name and oriented glyph alongside its position. With a box or line selected,
-with nothing selected (`IDLE`), or in an ephemeral sub-mode, `i` is ignored.
+with nothing selected (`IDLE`), or in an ephemeral sub-mode, `x` is ignored.
 
 **`RotateLine` toggles a line's orientation via `Command::RotateLine`.** It is offered in the
 contextual command line as `ROTATE: [r]` between `RESIZE` and `STROKE: [s]` whenever a line is
@@ -399,18 +413,28 @@ orientation and records a second step; `Undo` restores the prior orientation in 
 a box or connector selected, with nothing selected (`IDLE`), or in an ephemeral sub-mode, `r` is
 ignored.
 
-**`SetEndpointTerminal` sets an endpoint's terminal style via `Command::SetEndpointTerminal`.** It
-is offered in the contextual command line as
-`TERMINAL: [1] arm ─ [2] solid ▶ [3] outline ▷ [4] ascii > [5] diamond ◆ · [Esc] Cancel` whenever
-`TERMINAL_SELECT` (`SubMode::TerminalSelect(End)`) is entered by pressing `t` in `ENDPOINT_EDIT`
-(`SubMode::Endpoint(End)`). Pressing `1..=5` dispatches the command naming the selected connector,
-the active endpoint (`End::From` or `End::To`), and the chosen `Terminal`, and transitions back to
-`SubMode::Endpoint(end)`. The session performs the command, replacing `endpoint.terminal` while
+**`SetEndpointTerminal` sets an endpoint's terminal style via `Command::SetEndpointTerminal`, and
+`[9] Glyph` opens `GlyphDialogState`.** It is offered in the contextual command line as
+`TERMINAL: [1] Arm ─ [2] Solid ▶ [3] Outline ▷ [4] Arrow → [5] Ptr ► [6] SmSol ▸ [7] SmOut ▹ [8] ASCII > [9] Glyph · [Esc] Cancel`
+whenever `TERMINAL_SELECT` (`SubMode::TerminalSelect(End)`) is entered by pressing `t` in
+`ENDPOINT_EDIT` (`SubMode::Endpoint(End)`). Pressing `1..=8` dispatches the command naming the
+selected connector, the active endpoint (`End::From` or `End::To`), and the chosen preset (`Arm` or
+one of the seven catalog symbol styles), and transitions back to `SubMode::Endpoint(end)`. Pressing
+`9` dispatches `Action::EditEndpointGlyph`, opening the `GlyphDialogState` overlay seeded with the
+active endpoint's current custom glyph (selected via `select_all()` so typing replaces it) while
+retaining `SubMode::TerminalSelect(end)`. `GlyphDialogState` validates its single-line field inline
+with `Glyph::new(...)` on `Ok` or `Enter`: an empty or invalid string keeps the dialog open with an
+inline error below the input (cleared on the next edit, returning focus to the input with the cursor
+at the end); a valid single glyph closes the dialog and emits
+`Action::SetEndpointGlyph { id, end, glyph }`, which applies `Command::SetEndpointTerminal` (opening
+`MsgDialogState` via `Action::ShowError` on any defensive `PerformResult::Invalid`) and transitions
+back to `SubMode::Endpoint(end)`. Pressing `Esc` or `Cancel` inside the glyph dialog closes it
+without mutating the session. The session performs the command, replacing `endpoint.terminal` while
 leaving position `at`, anchor offset, and relative standoff `out` unchanged. Exactly one step is
 recorded in the session unless the endpoint already carried the chosen terminal (#285), in which
-case no step is recorded. Pressing `Esc` cancels the selection, restores `SubMode::Endpoint(end)`,
-and records zero steps. While in `TerminalSelect`, any key not offered is ignored (`Reply::Ignored`)
-and falls through to unclaimed universal shortcuts.
+case no step is recorded. Pressing `Esc` in `TERMINAL_SELECT` cancels the selection, restores
+`SubMode::Endpoint(end)`, and records zero steps. While in `TerminalSelect`, any key not offered is
+ignored (`Reply::Ignored`) and falls through to unclaimed universal shortcuts.
 
 **`DetachEndpoint` detaches an attached connector endpoint via `Command::DetachEndpoint`.** It is
 offered in the contextual command line as uncategorized `[0] Detach` whenever the active endpoint in
@@ -436,13 +460,14 @@ recorded. Pressing `Esc` cancels the selection, restores `SubMode::Endpoint(end)
 steps. While in `LeavingSelect`, any key not offered is ignored (`Reply::Ignored`) and falls through
 to unclaimed universal shortcuts.
 
-**`AttachEndpoint` attaches a detached endpoint to an existing box or line via `Command::Hang`.** It
-is offered in the contextual command line as `ATTACH: [a]` whenever the active endpoint in
-`ENDPOINT_EDIT` is detached and at least one attachable shape exists
-(`Condition::AttachableEndpoint`), placed after `LEAVING: [d]` and before `TERMINAL: [t]`. Pressing
-`a` enters `ATTACH_SELECT` (`SubMode::AttachSelect { end, target }`) with `target` focusing the
-first candidate shape in drawing order. In `AttachSelect`, row 0 formats
-`ATTACH for <n>. <From|To> of Connector #<id> · Detached at (<x>, <y>), leaving <direction> · Target: <Box|Line> #<target> · <i> of <count>`
+**`AttachEndpoint` attaches or directly re-hangs an endpoint to an existing box or line via
+`Command::Hang`.** It is offered in the contextual command line as `ATTACH: [a]` whenever at least
+one attachable shape exists (`Condition::AttachableEndpoint`) — for both detached endpoints (placed
+after `LEAVING: [d]`) and already-attached endpoints (placed after `[0] Detach`, enabling direct
+re-hang in a single reversible step without detaching first) — before `TERMINAL: [t]`. Pressing `a`
+enters `ATTACH_SELECT` (`SubMode::AttachSelect { end, target }`) with `target` focusing the first
+candidate shape in drawing order. In `AttachSelect`, row 0 formats
+`ATTACH for <n>. <From|To> of Connector #<id> · <endpoint_at> · Target: <Box|Line> #<target> · <i> of <count>`
 and row 1 formats
 `TARGET: [Tab] Next [Shift+Tab] Prev · ANCHOR: [1] Top [2] Right [3] Bottom [4] Left · [Esc] Cancel`.
 Candidate focus is moved by keyboard (`Tab` advances to the next candidate in drawing order and
@@ -461,7 +486,7 @@ key not offered is ignored (`Reply::Ignored`) and falls through to unclaimed uni
 `IDLE` when `Condition::HasShapes` holds, in `MULTI_SELECTION` as
 `SELECT: [Tab] Next [Shift+Tab] Prev` preceding `[Esc] Deselect`, and in `SELECTED_BOX`,
 `SELECTED_LINE`, and `SELECTED_CONNECTOR` as uncategorized `[Tab] Next [Shift+Tab] Prev` immediately
-preceding `[d] Duplicate · [Del] Delete · [Esc] Deselect`. `Tab` dispatches
+after `[Ctrl+D] Duplicate · [Del] Delete` and before `[Esc] Deselect`. `Tab` dispatches
 `ContextMeaning::SelectNext` and `Shift+Tab` (`BackTab`) dispatches
 `ContextMeaning::SelectPrevious`. Neither action modifies session history or records an undo step.
 While an inline sub-mode (`STROKE_SELECT`, `ORDER_MODE`, `ENDPOINT_EDIT`, `TERMINAL_SELECT`,
@@ -471,16 +496,21 @@ is open, keyboard routing directs `Tab` and `Shift+Tab` to dialog widget focus t
 ([#304](https://github.com/andresmoschini/monospace/issues/304),
 [#311](https://github.com/andresmoschini/monospace/issues/311)), never reaching the diagram region.
 
-**`Duplicate` clones the selected figure via `Command::Add`.** It is offered on the contextual
-status bar as `[d] Duplicate` immediately before `[Del] Delete · [Esc] Deselect` whenever a figure
-is selected (`SELECTED_BOX`, `SELECTED_LINE`, `SELECTED_CONNECTOR`), and pressing `d` is dispatched
-by the diagram region from the active context table via `DiagramState::duplicate_selected`. The
-session clones the selected `Shape` verbatim (`Shape::clone`), adds it via `Session::add`
-(`Command::Add`) at the front of the drawing order, and immediately selects the newly created
-duplicate (`Some(new_id)`). Exactly one step is recorded in the session, and `Undo` gives back the
-duplicate in a single step. `Duplicate` is strictly contextual: with nothing selected (`IDLE`), or
-while in an ephemeral sub-mode (`STROKE_SELECT`, `ORDER_MODE`, `ENDPOINT_EDIT`), it is not offered
-and performs no duplication.
+**`Duplicate` clones the selected figure displaced by `(+2, +1)` via `Command::Add` and guards
+attached connectors.** It is offered on the contextual status bar as `[Ctrl+D] Duplicate`
+immediately before `[Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect` whenever a figure
+is selected (`SELECTED_BOX`, `SELECTED_LINE`, `SELECTED_CONNECTOR`), and pressing `Ctrl+D` is
+dispatched by the diagram region as `Action::Duplicate`. Carrying out `Action::Duplicate` calls
+`DiagramState::duplicate_selected`: if the selected shape is a connector with at least one
+`EndpointAt::Reference` endpoint, duplication is rejected without mutating the session and reports
+via `Action::ShowError("Cannot duplicate a connector with attached endpoints")` (`MsgDialogState`);
+otherwise the selected `Shape` is displaced by `Delta { dx: 2, dy: 1 }` via `Shape::displaced_by`
+(saturating safely at `i16` bounds), added via `Session::add` (`Command::Add`) at the front of the
+drawing order, and immediately selected (`Some(new_id)`). Exactly one step is recorded in the
+session, and `Undo` gives back the duplicate in a single step. `Duplicate` is strictly contextual:
+with nothing selected (`IDLE`), or while in an ephemeral sub-mode (`STROKE_SELECT`, `ORDER_MODE`,
+`ENDPOINT_EDIT`), it is not offered and performs no duplication; bare `d` is ignored in base
+selection states.
 
 **Sub-modes dispatch contextual keys and let unclaimed shortcuts pass through.** While an ephemeral
 sub-mode (such as `STROKE_SELECT`) is active:
@@ -490,13 +520,13 @@ sub-mode (such as `STROKE_SELECT`) is active:
    and `End` perform one order command and stay, and `Esc` leaves the sub-mode.
 2. Any key the context table does not offer answers `Reply::Ignored`. The routing chain in
    `callbacks::route` offers the event to `shortcuts::handle_unclaimed`, allowing universal
-   shortcuts (`Ctrl+Z` Undo, `Ctrl+Shift+Z` Redo, `Ctrl+S` Save, `Ctrl+Q` Quit, `Ctrl+N` New,
-   `Ctrl+O` Open) to be carried out without coupling the context table to the shortcut table. Keys
-   unclaimed by any layer are ignored by the application (`Control::Continue`), preserving the
-   active sub-mode and canvas state without unwanted mutation. The forced exit `Ctrl+Shift+Q` is
-   `Reach::Always` and is answered before the region, so it is not part of this rule. A history walk
-   selects the figure a single-target step touched — or clears selection for a whole-diagram step
-   (`Affected::Whole`, #478) — and drops any active sub-mode
+   shortcuts (`Ctrl+Z` Undo, `Ctrl+Shift+Z` and `Ctrl+Y` Redo, `Ctrl+S` Save, `Ctrl+Q` Quit,
+   `Ctrl+N` New, `Ctrl+O` Open) to be carried out without coupling the context table to the shortcut
+   table. Keys unclaimed by any layer are ignored by the application (`Control::Continue`),
+   preserving the active sub-mode and canvas state without unwanted mutation. The forced exit
+   `Ctrl+Shift+Q` is `Reach::Always` and is answered before the region, so it is not part of this
+   rule. A history walk selects the figure a single-target step touched — or clears selection for a
+   whole-diagram step (`Affected::Whole`, #478) — and drops any active sub-mode
    ([#299](https://github.com/andresmoschini/monospace/issues/299)).
 
 **A sub-mode ends when the thing it edits stops being the thing selected, and a walk ends it whether
@@ -562,25 +592,25 @@ survives every move**, because the figure is still there under the same identity
 
 **Undo and Redo are the actions that give a step back.** Each is reached by a key and by the Edit
 menu's entry, and both apply that same action rather than a code path each: `Ctrl+Z` and **Undo**,
-`Ctrl+Shift+Z` and **Redo**. **The application keeps no position**, so each action asks the session
-to walk one step rather than naming where to go; at either end the session answers with itself, and
-a press of `Ctrl+Z` or `Ctrl+Shift+Z` there changes nothing, leaves selection and any active
-sub-mode alone, and still owes the frame, because the shortcut stays `Reach::Unclaimed` and the
-action was carried out. Crossing a single-target step selects its figure if present and nothing
-otherwise; crossing a whole-diagram step (`Affected::Whole`, #478) clears selection provisionally;
-both end any active sub-mode and preserve the view. **The Edit entries keep their labels and
-positions while reflecting what the walk can give back**
-([#231](https://github.com/andresmoschini/monospace/issues/231)): `Edit > Undo` is disabled when
-`!can_undo` and `Edit > Redo` is disabled when `!can_redo`. A disabled entry is drawn with
-`Modifier::DIM` across the whole row, is never selected or reversed (opening `Edit` lands on the
-first enabled entry or `None` when both are disabled), and ignores activation by keyboard or mouse
-with the drop-down kept open (`Reply::Consumed`).
+`Ctrl+Shift+Z` (with `Ctrl+Y` as an unclaimed alias) and **Redo**. **The application keeps no
+position**, so each action asks the session to walk one step rather than naming where to go; at
+either end the session answers with itself, and a press of `Ctrl+Z`, `Ctrl+Shift+Z`, or `Ctrl+Y`
+there changes nothing, leaves selection and any active sub-mode alone, and still owes the frame,
+because the shortcut stays `Reach::Unclaimed` and the action was carried out. Crossing a
+single-target step selects its figure if present and nothing otherwise; crossing a whole-diagram
+step (`Affected::Whole`, #478) clears selection provisionally; both end any active sub-mode and
+preserve the view. **The Edit entries keep their labels and positions while reflecting what the walk
+can give back** ([#231](https://github.com/andresmoschini/monospace/issues/231)): `Edit > Undo` is
+disabled when `!can_undo` and `Edit > Redo` is disabled when `!can_redo`. A disabled entry is drawn
+with `Modifier::DIM` across the whole row, is never selected or reversed (opening `Edit` lands on
+the first enabled entry or `None` when both are disabled), and ignores activation by keyboard or
+mouse with the drop-down kept open (`Reply::Consumed`).
 
 **The two walks are shortcuts nobody has claimed**, so an open drop-down does not keep them: the
 history walks behind the menu and the menu stays open. Nothing in the bar's own vocabulary is
-`Ctrl+Z` or `Ctrl+Shift+Z` either, so there is no conflict for the chrome to settle today. **A
-terminal that reports `Ctrl+Shift+Z` as `Ctrl+Z` reports the undo**, and no event tells the two
-apart, so the Edit menu's entry is the way to redo there.
+`Ctrl+Z`, `Ctrl+Shift+Z`, or `Ctrl+Y` either, so there is no conflict for the chrome to settle
+today. **A terminal that reports `Ctrl+Shift+Z` as `Ctrl+Z` reports the undo**, and no event tells
+the two apart, so `Ctrl+Y` and the Edit menu's entry are the ways to redo there.
 
 **The way out is one answer.** It is reached by the shortcut the menu shows and by the menu's own
 entry, and both answer the same `Reply::Quit` rather than a code path each: the entry and the key
@@ -589,15 +619,16 @@ out is.
 
 **`About` and `ShowError` are the chrome's own, and they change no session.** Taking `Help > About`
 is the action `About`, and an operation that cannot do what the person asked for — including any
-`CommandError` returned by `Session::try_perform` as well as I/O and parse failures from `OpenFile`,
-`OpenDemo`, `SaveFile`, and `ExportTextFile` — answers `ShowError(String)` with the text of the
-failure; both open the framework's message dialog — one overlay for the whole application, so a
-second message replaces the first rather than stacking over it — and record no step: there is no
-command applied and no drawing changed, so the session, selection, and history are exactly what they
-were. An error's text is wrapped on word boundaries to the dialog's inner width before it is handed
-over, and the dialog grows in height to fit the lines it holds up to the region's size. The dialog
-runs its own focus while it is up, and the keyboard is left on the region, where it is given back
-when the dialog closes.
+`CommandError` returned by `Session::try_perform`, rejecting duplication of a connector with
+attached endpoints, and I/O or parse failures from `OpenFile`, `OpenDemo`, `SaveFile`, and
+`ExportTextFile` — answers `ShowError(String)` with the text of the failure; both open the
+framework's message dialog — one overlay for the whole application, so a second message replaces the
+first rather than stacking over it — and record no step: there is no command applied and no drawing
+changed, so the session, selection, and history are exactly what they were. An error's text is
+wrapped on word boundaries to the dialog's inner width before it is handed over, and the dialog
+grows in height to fit the lines it holds up to the region's size. The dialog runs its own focus
+while it is up, and the keyboard is left on the region, where it is given back when the dialog
+closes.
 
 **`New` and `Open Demo` mutate the active session as reversible whole-diagram steps.** Taking
 `File > New` or pressing `Ctrl+N` is the action `New`, which executes `Command::Clear` on the active
@@ -635,13 +666,14 @@ the file is written and the current session, selection, and history remain untou
 it leaves the current session untouched and opens the message dialog via `ShowError(String)`.
 
 **A meaning that is carried out leaves the keyboard on the region.** `Undo`, `Redo`, `Command`,
-`About`, `New`, `Open`, `OpenFile`, `OpenDemo`, `Save`, `SaveFile`, `ExportText`, `ExportTextFile`,
-`ShowError`, and `EditText` are asked for with the keyboard on the bar and leave nothing to do there
-— a walk changes what the drawing shows, a removal takes out what was selected, a move displaces it,
-and the dialog takes the whole screen while it is up — so carrying them out puts the leaf back where
-the person is looking, and the drop-down the bar was showing closes with it. **Only two things are
-not that**: a change of the screen, which is `Reply::Repaint` and not a meaning, and the way out,
-which is not carried out at all. The rule is one place and not a line in each action (rule 13 of
+`Duplicate`, `About`, `New`, `Open`, `OpenFile`, `OpenDemo`, `Save`, `SaveFile`, `ExportText`,
+`ExportTextFile`, `ShowError`, `EditText`, `EditEndpointGlyph`, and `SetEndpointGlyph` are asked for
+with the keyboard on the bar and leave nothing to do there — a walk changes what the drawing shows,
+a removal takes out what was selected, a move displaces it, and the dialog takes the whole screen
+while it is up — so carrying them out puts the leaf back where the person is looking, and the
+drop-down the bar was showing closes with it. **Only two things are not that**: a change of the
+screen, which is `Reply::Repaint` and not a meaning, and the way out, which is not carried out at
+all. The rule is one place and not a line in each action (rule 13 of
 [#189](https://github.com/andresmoschini/monospace/issues/189)).
 
 **`Ctrl+Shift+Q` is not the way out.** It is the forced exit: it ends the application whatever the
@@ -674,11 +706,12 @@ shortcut is asked rather than which leaf answers it.
 
 **The table of shortcuts and the menu are two places that can disagree.** The menu shows the
 shortcut of each entry on the right of it, and the application answers to the shortcut with a table
-of its own. **Two meanings are written in both** — the menu draws `Ctrl+Z` and `Ctrl+Shift+Z`, and
-the table answers `Undo` and `Redo` — so the two places can disagree about two, and nothing checks
-that they do not. (Contextual actions such as `Delete` are offered exclusively in the status bar's
-command row and dispatched by the region, leaving the global shortcut table for application-wide
-shortcuts). Joining them is left open in §8.
+of its own (where an entry may also carry key-chord aliases such as `Ctrl+Y` for `Redo` without
+duplicating the menu label). **Two meanings are written in both** — the menu draws `Ctrl+Z` and
+`Ctrl+Shift+Z`, and the table answers `Undo` and `Redo` — so the two places can disagree about two,
+and nothing checks that they do not. (Contextual actions such as `Delete` are offered exclusively in
+the status bar's command row and dispatched by the region, leaving the global shortcut table for
+application-wide shortcuts). Joining them is left open in §8.
 
 **An error is reported once, and the loop does not spin on it.** The framework hands a failure to
 the application's handler and takes back a control; answering with the failure again is the
@@ -699,11 +732,11 @@ what to do at the start, what to paint, what to do about an event, and what to d
 and the loop owns everything else about when they are asked.
 
 **The widgets are the framework's.** The menu bar, the drop-down it opens, the `MsgDialog` the
-message dialog is drawn in, the `DialogFrame` and `TextInput` of the open, save, and export dialogs,
-and the `DialogFrame` and `TextArea` of the text editor are widgets, and what they look like, how
-they are drawn and which keys they answer to are theirs. So is the rectangle a click is tested
-against: the widget knows where its labels are only once it has been drawn, and a click is tested
-against the areas of the frame before it.
+message dialog is drawn in, the `DialogFrame` and `TextInput` of the open, save, export, and custom
+terminal glyph dialogs, and the `DialogFrame` and `TextArea` of the text editor are widgets, and
+what they look like, how they are drawn and which keys they answer to are theirs. So is the
+rectangle a click is tested against: the widget knows where its labels are only once it has been
+drawn, and a click is tested against the areas of the frame before it.
 
 **The scrollbar is the framework's.** The bar is the helper's, with its own symbols, style and
 thumb, its own mapping from a cell of the track to an offset, and its own reading of the wheel and
@@ -784,9 +817,10 @@ framework's buffer one at a time.
   `Undo` restores and `Redo` re-applies; on failure the active session stays untouched and
   `ShowError` opens the error dialog.
 - Launching with no arguments starts with a blank diagram (`nothing drawn`).
-- An overlay (the message dialog, the open dialog, the save dialog, the export dialog, or the text
-  editor) is drawn last of all, sets the terminal's screen cursor when a field or buffer holds the
-  focus, and leaves the region byte-identical when it closes.
+- An overlay (the message dialog, the open dialog, the save dialog, the export dialog, the text
+  editor, or the custom terminal glyph dialog) is drawn last of all, sets the terminal's screen
+  cursor when a field or buffer holds the focus, and leaves the region byte-identical when it
+  closes.
 - `Esc` and `Ok` close the overlay, and the closing event reaches nothing else.
 - `Ctrl+Q` does nothing while an overlay is up, and a click on the bar behind it reaches nothing.
 - `OpenFile` reads and parses the file before mutating the session: with a valid file it applies the
@@ -834,14 +868,16 @@ framework's buffer one at a time.
 - Creating or duplicating a figure leaves only the new figure selected.
 - The selection survives a resize, because it is an identity rather than the cells it covered.
 - A click changes no diagram: it is not a command and it records no step.
-- `Delete` removes the selected figure, records one step, and leaves the state holding no selection:
-  the figure the selection named is gone.
+- `Delete` and `Backspace` both remove the selected figure in base selection states, record one
+  step, and leave the state holding no selection: the figure the selection named is gone.
 - A command that removes a figure the selection does not name leaves the selection where it was.
-- The contextual status bar offers `[Del] Delete` while a figure is selected (`SELECTED_BOX`,
-  `SELECTED_LINE`, `SELECTED_CONNECTOR`), and the key is answered by the region widget.
-- `Delete` with nothing selected or while in an ephemeral sub-mode performs no deletion.
+- The contextual status bar offers `[Del] Delete` (immediately after `[Ctrl+D] Duplicate` and before
+  `[Tab] Next [Shift+Tab] Prev · [Esc] Deselect`) while a figure is selected (`SELECTED_BOX`,
+  `SELECTED_LINE`, `SELECTED_CONNECTOR`), and both `Delete` and `Backspace` are answered by the
+  region widget.
+- `Delete` and `Backspace` with nothing selected or while in an ephemeral sub-mode perform no
+  deletion.
 - `Delete` is not an entry in the Edit menu and not a global unclaimed shortcut.
-- `Backspace` performs no deletion; `Delete` is the only delete key.
 - A frame after a removal draws what hung from the removed figure where it stood.
 - An arrow moves the selected figure one cell along its own axis, records one step, and leaves the
   selection on it.
@@ -865,19 +901,23 @@ framework's buffer one at a time.
 - `Shift` with an arrow while the bar holds the keyboard, or while an overlay is up, resizes
   nothing.
 - A resize with any modifier other than `Shift`, a release and a repeat resize nothing.
-- The command row offers `RESIZE: Shift+↑↓←→` beside `MOVE` and `TEXT: [t] Edit` beside `STROKE` for
-  a box, and `ORDER: [z]` for every selected figure while no sub-mode is active; a line, a
-  connector, the idle state without selection, and the stroke selection sub-mode do not offer text
-  editing.
-- Pressing `t` while a box is selected opens the text editor overlay; `Enter` remains ignored on the
-  canvas.
+- The command row offers `RESIZE: Shift+↑↓←→` beside `MOVE` and `TEXT: [Enter] Edit` beside `STROKE`
+  for a box, `INVERT: [x]` for a connector, and `ORDER: [z]` for every selected figure while no
+  sub-mode is active; a line, a connector, the idle state without selection, and the stroke
+  selection sub-mode do not offer text editing.
+- Pressing `Enter` while a box is selected opens the text editor overlay; bare `t` remains ignored
+  on a selected box.
+- Pressing `x` while a connector is selected swaps its `from` and `to` terminals via
+  `Command::InvertTerminals` and records one step unless both terminals are identical; bare `i` is
+  ignored.
 - The text editor is drawn over the region, leaves the status bar byte-identical to the preceding
   frame, and shows the terminal cursor only when the text buffer holds focus.
-- `Ok` in the text editor saves via `Command::SetText`, while `Esc` and `Cancel` discard edits
-  without recording a step; saving identical text records no step in history.
+- `Ok`, `Ctrl+Enter`, and `Ctrl+S` in the text editor save via `Command::SetText`, while `Esc` and
+  `Cancel` discard edits without recording a step; saving identical text records no step in history.
 - While the text editor overlay is up, buffer shortcuts (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`, `Ctrl+A`)
-  belong to the text editor, while application shortcuts (`Ctrl+Q`, `Ctrl+S`, `Ctrl+O`, `Ctrl+N`) do
-  nothing; `Ctrl+Shift+Q` terminates the application even while the editor is up.
+  belong to the text editor, `Ctrl+Enter` and `Ctrl+S` confirm and close the editor, while other
+  application shortcuts (`Ctrl+Q`, `Ctrl+O`, `Ctrl+N`) do nothing; `Ctrl+Shift+Q` terminates the
+  application even while the editor is up.
 - The view opens at `(0, 0)`, and a drawing inside the first screen does not scroll.
 - On each axis the origin lies in the content's range, and every frame puts it at the nearest value;
   a content change does not move the view unless the content no longer holds it.
@@ -892,9 +932,9 @@ framework's buffer one at a time.
   it still gives the region the keyboard.
 - A drawing larger than the window gains a bar on each axis without losing a cell of the window it
   had.
-- `Ctrl+Z` gives the step behind back and `Ctrl+Shift+Z` the step ahead, each with no other
-  modifier; both stop at the ends of the history, where a press still changes nothing and owes a
-  frame.
+- `Ctrl+Z` gives the step behind back and `Ctrl+Shift+Z` (or its alias `Ctrl+Y`) gives the step
+  ahead back, each with no other modifier; both stop at the ends of the history, where a press still
+  changes nothing and owes a frame.
 - `Edit > Undo` and `Edit > Redo` keep their text and positions at every position of the history,
   while their enabled/disabled styling (`Modifier::DIM` across disabled rows, `Modifier::REVERSED`
   only on the selected enabled entry), initial selection (first enabled entry or `None`), and
@@ -919,8 +959,8 @@ framework's buffer one at a time.
   Shift+arrows, letters, Delete, Tab, Enter, Home, End, function keys, other digits) is ignored
   (`Reply::Ignored`) and falls through; the chrome's keys are asked before the region.
 - In `StrokeSelect`, a key the unclaimed global shortcut table answers (`Ctrl+Z`, `Ctrl+Shift+Z`,
-  `Ctrl+S`, `Ctrl+Q`, `Ctrl+N`, `Ctrl+O`) is ignored by the region (`Reply::Ignored`) and falls
-  through to the global handler; `Ctrl+Shift+Q` is answered before the region.
+  `Ctrl+Y`, `Ctrl+S`, `Ctrl+Q`, `Ctrl+N`, `Ctrl+O`) is ignored by the region (`Reply::Ignored`) and
+  falls through to the global handler; `Ctrl+Shift+Q` is answered before the region.
 - A history walk ends an active sub-mode, even when the figure it selects is the one that was
   already selected ([#299](https://github.com/andresmoschini/monospace/issues/299)).
 - Losing or changing the selection (clicking another figure or outside, or removing the selected
@@ -957,10 +997,10 @@ framework's buffer one at a time.
   for attached endpoints, and
   `ENDPOINT <n>. <From|To> of Connector #<id> · Detached (<x>, <y>) [<Leaving>] · Term: <terminal>`
   for detached endpoints.
-- In `ENDPOINT_EDIT`, row 1 offers uncategorized `[0] Detach` (on attached endpoints, after
-  `OUT: [+] [-]` / `[r] Reset`) or `LEAVING: [d]` and `ATTACH: [a]` (on detached endpoints, after
-  `MOVE: ↑↓←→`, with `[a]` offered when at least one attachable shape exists), before
-  `TERMINAL: [t]` and the endpoint switch key (`[2] To` or `[1] From`).
+- In `ENDPOINT_EDIT`, row 1 offers uncategorized `[0] Detach` and `ATTACH: [a]` (on attached
+  endpoints, after `OUT: [+] [-]` / `[r] Reset`) or `LEAVING: [d]` and `ATTACH: [a]` (on detached
+  endpoints, after `MOVE: ↑↓←→`), with `[a]` offered whenever at least one attachable shape exists,
+  before `TERMINAL: [t]` and the endpoint switch key (`[2] To` or `[1] From`).
 - In `ENDPOINT_EDIT` on an attached endpoint, pressing `0` dispatches `Command::DetachEndpoint`,
   freezing the endpoint at its resolved canvas coordinates with `reference.anchor.leaving()`, and
   transitions the status bar to the detached layout while remaining in `SubMode::Endpoint(end)`.
@@ -981,11 +1021,13 @@ framework's buffer one at a time.
 - A click on another figure or outside, removing the selected connector, and an effective undo or
   redo end `LeavingSelect(End)`; moving focus to the menu bar or opening an application dialog keeps
   it while the connector remains selected.
-- Pressing `a` while in `ENDPOINT_EDIT` on an attachable detached endpoint transitions
-  `DiagramState` to `SubMode::AttachSelect { end, target }` with `target` focusing the first
-  candidate shape in drawing order and requests a repaint without recording history steps.
+- Pressing `a` while in `ENDPOINT_EDIT` on either a detached or an already-attached endpoint (when
+  at least one attachable shape exists) transitions `DiagramState` to
+  `SubMode::AttachSelect { end, target }` with `target` focusing the first candidate shape in
+  drawing order and requests a repaint without recording history steps; confirming on an already-
+  attached endpoint re-hangs it in one reversible `Command::Hang` step.
 - In `AttachSelect { end, target }`, row 0 formats
-  `ATTACH for <n>. <From|To> of Connector #<id> · Detached at (<x>, <y>), leaving <direction> · Target: <Box|Line> #<target> · <i> of <count>`.
+  `ATTACH for <n>. <From|To> of Connector #<id> · <endpoint_at> · Target: <Box|Line> #<target> · <i> of <count>`.
 - In `AttachSelect { end, target }`, row 1 offers
   `TARGET: [Tab] Next [Shift+Tab] Prev · ANCHOR: [1] Top [2] Right [3] Bottom [4] Left · [Esc] Cancel`.
 - In `AttachSelect { end, target }`, `Tab` advances candidate target focus to the next box or line
@@ -1011,10 +1053,18 @@ framework's buffer one at a time.
   `TERMINAL for <n>. <From|To> of Connector #<id> · Current: <terminal>` where `<terminal>`
   dynamically orients directional symbols against the endpoint's leaving direction.
 - In `TerminalSelect(end)`, row 1 offers
-  `TERMINAL: [1] arm ─ [2] solid ▶ [3] outline ▷ [4] ascii > [5] diamond ◆ · [Esc] Cancel`.
-- In `TerminalSelect(end)`, keys `1..=5` dispatch `Command::SetEndpointTerminal`, transition back to
+  `TERMINAL: [1] Arm ─ [2] Solid ▶ [3] Outline ▷ [4] Arrow → [5] Ptr ► [6] SmSol ▸ [7] SmOut ▹ [8] ASCII > [9] Glyph · [Esc] Cancel`.
+- In `TerminalSelect(end)`, keys `1..=8` dispatch `Command::SetEndpointTerminal`, transition back to
   `SubMode::Endpoint(end)`, and request a repaint. Selecting the terminal the endpoint already
   carries produces no change and records no step in history (#285).
+- In `TerminalSelect(end)`, pressing `9` opens the `GlyphDialogState` overlay (seeded and
+  pre-selected via `select_all()` when the active endpoint already carries a custom glyph) while
+  retaining `SubMode::TerminalSelect(end)`. Confirming empty or invalid input keeps the dialog open
+  with an inline validation error that clears on edit and returns focus to the input with cursor at
+  the end; confirming a valid single glyph closes the dialog, applies `Command::SetEndpointTerminal`
+  via `Action::SetEndpointGlyph` (reporting any defensive `PerformResult::Invalid` via
+  `MsgDialogState`), and transitions back to `SubMode::Endpoint(end)`; `Esc` and `Cancel` close the
+  dialog without mutating the session, while `Ctrl+Shift+Q` still forces exit.
 - In `TerminalSelect(end)`, pressing `Esc` cancels the selection, transitions back to
   `SubMode::Endpoint(end)`, and requests a repaint without altering the terminal or recording
   history steps.
@@ -1046,19 +1096,22 @@ framework's buffer one at a time.
   center, records one step in the session, and selects the new shape; pressing them while a shape is
   selected is ignored.
 - Base selection states (`SELECTED_BOX`, `SELECTED_LINE`, `SELECTED_CONNECTOR`) offer
-  `... · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect`.
+  `... · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect`.
 - An open drop-down does not keep either key.
-- The contextual status bar offers `[d] Duplicate` immediately before
-  `[Del] Delete · [Esc] Deselect` while a figure is selected (`SELECTED_BOX`, `SELECTED_LINE`,
-  `SELECTED_CONNECTOR`), and pressing `d` is answered by the region widget.
-- Pressing `d` while a box, line, or connector is selected clones the shape in place via
-  `Session::add` (`Command::Add`), places it at the front of the drawing order with a new `ShapeId`,
+- The contextual status bar offers `[Ctrl+D] Duplicate` immediately before
+  `[Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect` while a figure is selected
+  (`SELECTED_BOX`, `SELECTED_LINE`, `SELECTED_CONNECTOR`), and pressing `Ctrl+D` dispatches
+  `Action::Duplicate`.
+- Pressing `Ctrl+D` while a box, line, or detached connector is selected clones the shape displaced
+  by `Delta { dx: 2, dy: 1 }` via `Shape::displaced_by` (saturating safely at `i16` bounds), adds it
+  via `Session::add` (`Command::Add`) at the front of the drawing order with a new `ShapeId`,
   records one step in history, and immediately selects the duplicate.
-- Duplicating a shape preserves all properties (position, dimensions, orientation, stroke, fill,
-  text, and endpoint configurations); duplicating a box or line leaves existing connectors attached
-  to the original shape.
-- `d` with nothing selected (`IDLE`) or while in an ephemeral sub-mode performs no duplication and
-  is ignored (or typed in `TEXT_EDIT`).
+- Duplicating a box or line preserves its styling and content while leaving existing connectors
+  attached to the original shape; duplicating a connector with at least one `Reference` endpoint is
+  rejected without mutating the session or history and opens `MsgDialogState` via
+  `Action::ShowError`.
+- `Ctrl+D` with nothing selected (`IDLE`) or while in an ephemeral sub-mode performs no duplication
+  and is ignored; bare `d` is ignored in base selection states.
 - A frame after an undo draws the restored diagram.
 - The application keeps no history and reads no position: its whole use of the steps is the two
   walks.

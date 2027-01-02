@@ -64,12 +64,32 @@ pub(crate) enum Action {
     /// [`Self::ShowError`].
     Command(monospace_editing::Command),
 
+    /// Duplicates the selected figure displaced by `(+2, +1)`, or opens the error dialog when the
+    /// selected connector has an attached endpoint.
+    Duplicate,
+
     /// The text editor is opened over the selected box, and the frame is owed.
     ///
     /// **The chrome's own and no session**, as [`Self::About`] is: it opens an overlay and records no
     /// step. It is offered only for a box; the identity and its text are read from the state where the
     /// action is carried out.
     EditText,
+
+    /// The custom terminal glyph dialog is opened over the active connector endpoint, and the frame
+    /// is owed.
+    ///
+    /// **The chrome's own and no session**: opening the dialog records no step, and inline
+    /// validation runs inside [`crate::glyph::GlyphDialogState`] before [`Self::SetEndpointGlyph`]
+    /// is emitted.
+    EditEndpointGlyph,
+
+    /// Applies a validated [`monospace_core::Glyph`] to endpoint `end` of connector `id` via
+    /// `Command::SetEndpointTerminal`.
+    SetEndpointGlyph {
+        id: monospace_core::ShapeId,
+        end: monospace_diagram::End,
+        glyph: monospace_core::Glyph,
+    },
 
     /// The About dialog is opened, and the frame is owed.
     ///

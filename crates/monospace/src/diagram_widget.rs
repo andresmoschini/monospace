@@ -914,9 +914,9 @@ mod tests {
     /// Keys the region must never answer, whatever the context: another change's shortcuts and
     /// keys nobody claims.
     const NEVER_AN_ACTION: [(KeyCode, KeyModifiers); 4] = [
-        (KeyCode::Char('x'), KeyModifiers::NONE),
-        (KeyCode::Char('a'), KeyModifiers::NONE),
-        (KeyCode::Enter, KeyModifiers::NONE),
+        (KeyCode::Char('q'), KeyModifiers::NONE),
+        (KeyCode::Char('w'), KeyModifiers::NONE),
+        (KeyCode::Char('k'), KeyModifiers::NONE),
         (KeyCode::F(1), KeyModifiers::NONE),
     ];
 
@@ -1104,13 +1104,13 @@ mod tests {
     }
 
     #[test]
-    fn pressing_i_inverts_connector_terminals_when_selected() {
+    fn pressing_x_inverts_connector_terminals_when_selected_and_i_is_ignored() {
         let mut state = a_state_over(A_CONNECTOR);
         let id = ShapeId::new(NonZeroU16::new(1).unwrap());
         state.select(Some(id));
 
         let answer = handle(
-            &Event::Key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE)),
+            &Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)),
             &mut state,
             Focus::Region,
         );
@@ -1119,24 +1119,45 @@ mod tests {
             Reply::Act(Action::Command(Command::InvertTerminals { id: got })) if got == id
         ));
 
-        // Pressing i when a box is selected is ignored.
+        // Legacy `i` is ignored on a connector.
+        let legacy = handle(
+            &Event::Key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE)),
+            &mut state,
+            Focus::Region,
+        );
+        assert!(matches!(legacy, Reply::Ignored));
+
+        // Pressing x when a box is selected is ignored.
         let mut box_state = a_state_over(A_BOX);
         box_state.select(Some(id));
         let box_answer = handle(
-            &Event::Key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE)),
+            &Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)),
             &mut box_state,
             Focus::Region,
         );
         assert!(matches!(box_answer, Reply::Ignored));
 
-        // Pressing i when nothing is selected is ignored.
+        // Pressing x when nothing is selected is ignored.
         let mut idle_state = a_state_over(A_CONNECTOR);
         let idle_answer = handle(
-            &Event::Key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE)),
+            &Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)),
             &mut idle_state,
             Focus::Region,
         );
         assert!(matches!(idle_answer, Reply::Ignored));
+    }
+
+    #[test]
+    fn pressing_backspace_removes_selected_shape_like_delete() {
+        let mut state = a_state_over(A_BOX);
+        let id = ShapeId::new(NonZeroU16::new(1).unwrap());
+        state.select(Some(id));
+
+        let answer = handle(&key(KeyCode::Backspace), &mut state, Focus::Region);
+        assert!(matches!(
+            answer,
+            Reply::Act(Action::Command(Command::Remove { id: got })) if got == id
+        ));
     }
 
     #[test]
@@ -1555,13 +1576,31 @@ mod tests {
             (
                 '4',
                 Terminal::Symbol {
-                    style: SymbolStyleName::from("ascii"),
+                    style: SymbolStyleName::from("arrow"),
                 },
             ),
             (
                 '5',
-                Terminal::Glyph {
-                    glyph: monospace_core::Glyph::new("◆").unwrap(),
+                Terminal::Symbol {
+                    style: SymbolStyleName::from("solid-pointer"),
+                },
+            ),
+            (
+                '6',
+                Terminal::Symbol {
+                    style: SymbolStyleName::from("small-solid"),
+                },
+            ),
+            (
+                '7',
+                Terminal::Symbol {
+                    style: SymbolStyleName::from("small-outline"),
+                },
+            ),
+            (
+                '8',
+                Terminal::Symbol {
+                    style: SymbolStyleName::from("ascii"),
                 },
             ),
         ];
@@ -1579,7 +1618,7 @@ mod tests {
                     assert_eq!(end, End::From);
                     assert_eq!(terminal, expected_terminal);
                 }
-                _ => panic!("expected SetEndpointTerminal for From"),
+                _ => panic!("expected SetEndpointTerminal for From ({key_char})"),
             }
             assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
 
@@ -1595,10 +1634,38 @@ mod tests {
                     assert_eq!(end, End::To);
                     assert_eq!(terminal, expected_terminal);
                 }
-                _ => panic!("expected SetEndpointTerminal for To"),
+                _ => panic!("expected SetEndpointTerminal for To ({key_char})"),
             }
             assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::To)));
         }
+
+        // Key '9' opens the custom glyph dialog without leaving TerminalSelect yet.
+        state.set_sub_mode(Some(SubMode::TerminalSelect(End::From)));
+        let custom_reply = handle(&key(KeyCode::Char('9')), &mut state, Focus::Region);
+        assert!(matches!(
+            custom_reply,
+            Reply::Act(Action::EditEndpointGlyph)
+        ));
+        assert_eq!(state.sub_mode(), Some(SubMode::TerminalSelect(End::From)));
+    }
+
+    #[test]
+    fn pressing_a_on_attached_endpoint_enters_attach_select_for_direct_rehang() {
+        let mut state = a_state_over(AN_ATTACHED_CONNECTOR);
+        let id3 = ShapeId::new(NonZeroU16::new(3).unwrap());
+        let id1 = ShapeId::new(NonZeroU16::new(1).unwrap());
+        state.select(Some(id3));
+        state.set_sub_mode(Some(SubMode::Endpoint(End::From)));
+
+        let answer = handle(&key(KeyCode::Char('a')), &mut state, Focus::Region);
+        assert!(matches!(answer, Reply::Repaint));
+        assert_eq!(
+            state.sub_mode(),
+            Some(SubMode::AttachSelect {
+                end: End::From,
+                target: id1,
+            })
+        );
     }
 
     #[test]
@@ -2203,13 +2270,20 @@ mod tests {
     }
 
     #[test]
-    fn d_and_0_are_tested_in_guardian_and_ignored_where_they_do_not_belong() {
+    fn ctrl_d_d_and_0_are_tested_in_guardian_and_ignored_where_they_do_not_belong() {
         let universe = crate::context_table::all_offered_samples();
+        assert!(universe.contains(&(KeyCode::Char('d'), KeyModifiers::CONTROL)));
         assert!(universe.contains(&(KeyCode::Char('d'), KeyModifiers::NONE)));
         assert!(universe.contains(&(KeyCode::Char('0'), KeyModifiers::NONE)));
 
-        // In IDLE, neither 'd' nor '0' is offered, so both are ignored.
+        let ctrl_d = Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+
+        // In IDLE, neither 'Ctrl+D', 'd' nor '0' is offered, so all are ignored.
         let mut idle_state = a_state_over(A_BOX);
+        assert!(matches!(
+            handle(&ctrl_d, &mut idle_state, Focus::Region),
+            Reply::Ignored
+        ));
         assert!(matches!(
             handle(&key(KeyCode::Char('d')), &mut idle_state, Focus::Region),
             Reply::Ignored
@@ -2219,31 +2293,43 @@ mod tests {
             Reply::Ignored
         ));
 
-        // For a selected box, 'd' is offered (Duplicate) while '0' is ignored.
+        // For a selected box, 'Ctrl+D' is offered (Duplicate) while bare 'd' and '0' are ignored.
         let mut box_state = a_state_over(A_BOX);
         box_state.select(Some(ShapeId::new(NonZeroU16::new(1).unwrap())));
         assert!(matches!(
+            handle(&ctrl_d, &mut box_state, Focus::Region),
+            Reply::Act(Action::Duplicate)
+        ));
+        assert!(matches!(
             handle(&key(KeyCode::Char('d')), &mut box_state, Focus::Region),
-            Reply::Repaint
+            Reply::Ignored
         ));
         assert!(matches!(
             handle(&key(KeyCode::Char('0')), &mut box_state, Focus::Region),
             Reply::Ignored
         ));
 
-        // In StrokeSelect and OrderMode sub-modes, 'd' is not offered and is ignored.
+        // In StrokeSelect and OrderMode sub-modes, 'Ctrl+D' and 'd' are not offered and are ignored.
         box_state.set_sub_mode(Some(SubMode::StrokeSelect));
+        assert!(matches!(
+            handle(&ctrl_d, &mut box_state, Focus::Region),
+            Reply::Ignored
+        ));
         assert!(matches!(
             handle(&key(KeyCode::Char('d')), &mut box_state, Focus::Region),
             Reply::Ignored
         ));
         box_state.set_sub_mode(Some(SubMode::OrderMode));
         assert!(matches!(
+            handle(&ctrl_d, &mut box_state, Focus::Region),
+            Reply::Ignored
+        ));
+        assert!(matches!(
             handle(&key(KeyCode::Char('d')), &mut box_state, Focus::Region),
             Reply::Ignored
         ));
 
-        // On detached connector endpoint, 'd' is offered (leaving select), '0' is ignored.
+        // On detached connector endpoint, 'd' is offered (leaving select), 'Ctrl+D' and '0' are ignored.
         let mut detached_state = a_state_over(A_CONNECTOR);
         detached_state.select(Some(ShapeId::new(NonZeroU16::new(1).unwrap())));
         detached_state.set_sub_mode(Some(SubMode::Endpoint(End::From)));
@@ -2252,14 +2338,22 @@ mod tests {
             Reply::Ignored
         ));
         assert!(matches!(
+            handle(&ctrl_d, &mut detached_state, Focus::Region),
+            Reply::Ignored
+        ));
+        assert!(matches!(
             handle(&key(KeyCode::Char('0')), &mut detached_state, Focus::Region),
             Reply::Ignored
         ));
 
-        // On attached connector endpoint, '0' is offered (detach), 'd' is ignored.
+        // On attached connector endpoint, '0' is offered (detach), 'Ctrl+D' and 'd' are ignored.
         let mut attached_state = a_state_over(AN_ATTACHED_CONNECTOR);
         attached_state.select(Some(ShapeId::new(NonZeroU16::new(3).unwrap())));
         attached_state.set_sub_mode(Some(SubMode::Endpoint(End::From)));
+        assert!(matches!(
+            handle(&ctrl_d, &mut attached_state, Focus::Region),
+            Reply::Ignored
+        ));
         assert!(matches!(
             handle(&key(KeyCode::Char('d')), &mut attached_state, Focus::Region),
             Reply::Ignored
@@ -2747,13 +2841,14 @@ mod tests {
             key(KeyCode::Char(' ')),
             key(KeyCode::Char('s')),
             key(KeyCode::Char('z')),
-            key(KeyCode::Char('d')),
-            key(KeyCode::Char('t')),
+            Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
+            key(KeyCode::Enter),
             key(KeyCode::Char('r')),
-            key(KeyCode::Char('i')),
+            key(KeyCode::Char('x')),
             key(KeyCode::Char('1')),
             key(KeyCode::Char('2')),
             key(KeyCode::Delete),
+            key(KeyCode::Backspace),
             key(KeyCode::Left),
             key(KeyCode::Up),
             Event::Key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT)),
@@ -2803,8 +2898,8 @@ mod tests {
             (KeyCode::Char('z'), KeyModifiers::NONE),
             (KeyCode::Char('1'), KeyModifiers::NONE),
             (KeyCode::Char('2'), KeyModifiers::NONE),
-            (KeyCode::Char('i'), KeyModifiers::NONE),
-            (KeyCode::Char('t'), KeyModifiers::NONE),
+            (KeyCode::Char('x'), KeyModifiers::NONE),
+            (KeyCode::Enter, KeyModifiers::NONE),
             (KeyCode::Char('f'), KeyModifiers::NONE),
         ] {
             let event = Event::Key(KeyEvent::new(code, modifiers));

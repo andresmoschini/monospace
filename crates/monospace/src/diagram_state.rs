@@ -19,7 +19,7 @@ use monospace_core::{
     Buffer, CellReader, Direction, Footprint, FootprintSink, GlyphCatalog, Offset, Orientation,
     OwnerReader, Pos, ShapeId, Size, Stroke, SymbolStyleName, Terminal, Window,
 };
-use monospace_diagram::{Endpoint, Shape};
+use monospace_diagram::{Delta, Endpoint, EndpointAt, Shape};
 use monospace_editing::{Affected, Command, CommandError, PerformOutcome, Session};
 use rat_widget::event::ScrollOutcome;
 use rat_widget::scrolled::{ScrollAreaState, ScrollState};
@@ -100,6 +100,9 @@ pub(crate) struct DiagramState {
 
 pub(crate) use monospace_diagram::End;
 
+/// The displacement applied to a duplicated shape so it sits visibly apart from the original.
+const DUPLICATE_OFFSET: Delta = Delta { dx: 2, dy: 1 };
+
 /// The outcome of performing a command on a [`DiagramState`].
 ///
 /// Mirrors [`PerformOutcome`] without cloning the updated [`Session`] back to the caller.
@@ -111,6 +114,18 @@ pub(crate) enum PerformResult {
     Noop,
     /// The command violated a precondition of the diagram it was given.
     Invalid(CommandError),
+}
+
+/// The outcome of duplicating the currently selected figure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DuplicateOutcome {
+    /// The shape was displaced by `(+2, +1)`, added to the session at the front, and selected.
+    Duplicated(ShapeId),
+    /// Nothing (or a multi-selection) was selected, so nothing changed.
+    NoSelection,
+    /// The selected connector has at least one attached (`Reference`) endpoint and cannot be
+    /// duplicated.
+    AttachedConnector,
 }
 
 /// An inline sub-mode of the diagram region.
@@ -482,11 +497,26 @@ impl DiagramState {
         id
     }
 
-    /// Clones the currently selected shape, adds it to the session at the front of the drawing
-    /// order, selects the newly assigned identity, and returns it.
-    pub(crate) fn duplicate_selected(&mut self) -> Option<ShapeId> {
-        let shape = self.selected_shape()?.clone();
-        Some(self.add_shape(shape))
+    /// Clones the currently selected shape displaced by `(+2, +1)` via [`Shape::displaced_by`],
+    /// adds it to the session at the front of the drawing order, selects the newly assigned
+    /// identity, and returns the outcome.
+    ///
+    /// Connectors with at least one [`EndpointAt::Reference`] endpoint are rejected with
+    /// [`DuplicateOutcome::AttachedConnector`] without mutating the session.
+    pub(crate) fn duplicate_selected(&mut self) -> DuplicateOutcome {
+        let Some(shape) = self.selected_shape() else {
+            return DuplicateOutcome::NoSelection;
+        };
+
+        if let Shape::Connector { from, to, .. } = shape
+            && (matches!(from.at, EndpointAt::Reference(_))
+                || matches!(to.at, EndpointAt::Reference(_)))
+        {
+            return DuplicateOutcome::AttachedConnector;
+        }
+
+        let displaced = shape.displaced_by(DUPLICATE_OFFSET);
+        DuplicateOutcome::Duplicated(self.add_shape(displaced))
     }
 
     /// Creates a 5×5 box with `"light"` stroke at the viewport center and selects it.
@@ -2260,7 +2290,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_selected_clones_box_line_and_connector_properties_in_place() {
+    fn duplicate_selected_offsets_box_and_line_leaving_existing_attachments_intact() {
         let text = r#"{
             "next_id": 4,
             "shapes": [
@@ -2274,21 +2304,33 @@ mod tests {
         }"#;
         let mut state = a_diagram_over(text);
 
-        // When no shape is selected, duplicate_selected returns None.
+        // When no shape is selected, duplicate_selected returns NoSelection.
         assert_eq!(state.selected(), None);
-        assert_eq!(state.duplicate_selected(), None);
+        assert_eq!(state.duplicate_selected(), DuplicateOutcome::NoSelection);
 
         let box_id = ShapeId::new(NonZeroU16::new(1).unwrap());
         let line_id = ShapeId::new(NonZeroU16::new(2).unwrap());
         let conn_id = ShapeId::new(NonZeroU16::new(3).unwrap());
 
-        // 1. Duplicate the Box (#1 -> #4): exact properties preserved, placed at front, selected.
+        // 1. Duplicate the Box (#1 -> #4): displaced by (+2, +1), placed at front, selected.
         state.select(Some(box_id));
-        let original_box = state.selected_shape().unwrap().clone();
-        let dup_box_id = state.duplicate_selected().expect("box duplicated");
+        let expected_box = state
+            .selected_shape()
+            .unwrap()
+            .displaced_by(DUPLICATE_OFFSET);
+        let DuplicateOutcome::Duplicated(dup_box_id) = state.duplicate_selected() else {
+            panic!("expected box to duplicate");
+        };
         assert_eq!(dup_box_id, ShapeId::new(NonZeroU16::new(4).unwrap()));
         assert_eq!(state.selected(), Some(dup_box_id));
-        assert_eq!(state.selected_shape(), Some(&original_box));
+        assert_eq!(state.selected_shape(), Some(&expected_box));
+        assert!(matches!(
+            state.selected_shape(),
+            Some(Shape::Box {
+                at: Pos { x: 3, y: 2 },
+                ..
+            })
+        ));
         assert_eq!(
             state.session.diagram().shapes().last().map(|(id, _)| id),
             Some(dup_box_id)
@@ -2306,37 +2348,140 @@ mod tests {
         };
         assert_eq!(
             from.at,
-            monospace_diagram::EndpointAt::Reference(monospace_diagram::Reference {
+            EndpointAt::Reference(monospace_diagram::Reference {
                 id: box_id,
                 anchor: monospace_diagram::Anchor::Right,
-                offset: monospace_diagram::Delta { dx: 0, dy: 0 },
+                offset: Delta { dx: 0, dy: 0 },
                 out: 0,
             })
         );
 
-        // 2. Duplicate the Line (#2 -> #5): exact properties preserved, placed at front, selected.
+        // 2. Duplicate the Line (#2 -> #5): displaced by (+2, +1), placed at front, selected.
         state.select(Some(line_id));
-        let original_line = state.selected_shape().unwrap().clone();
-        let dup_line_id = state.duplicate_selected().expect("line duplicated");
+        let expected_line = state
+            .selected_shape()
+            .unwrap()
+            .displaced_by(DUPLICATE_OFFSET);
+        let DuplicateOutcome::Duplicated(dup_line_id) = state.duplicate_selected() else {
+            panic!("expected line to duplicate");
+        };
         assert_eq!(dup_line_id, ShapeId::new(NonZeroU16::new(5).unwrap()));
         assert_eq!(state.selected(), Some(dup_line_id));
-        assert_eq!(state.selected_shape(), Some(&original_line));
+        assert_eq!(state.selected_shape(), Some(&expected_line));
+        assert!(matches!(
+            state.selected_shape(),
+            Some(Shape::Line {
+                at: Pos { x: 12, y: 3 },
+                ..
+            })
+        ));
         assert_eq!(
             state.session.diagram().shapes().last().map(|(id, _)| id),
             Some(dup_line_id)
         );
+    }
 
-        // 3. Duplicate the Connector (#3 -> #6): retains Reference and Absolute endpoints and Terminals.
-        state.select(Some(conn_id));
-        let original_conn = state.selected_shape().unwrap().clone();
-        let dup_conn_id = state.duplicate_selected().expect("connector duplicated");
-        assert_eq!(dup_conn_id, ShapeId::new(NonZeroU16::new(6).unwrap()));
+    #[test]
+    fn duplicate_selected_offsets_detached_connector_and_rejects_attached_connector() {
+        let text = r#"{
+            "next_id": 4,
+            "shapes": [
+                { "kind": "box", "id": 1, "at": { "x": 1, "y": 1 }, "size": { "width": 6, "height": 3 }, "stroke": "light" },
+                { "kind": "connector", "id": 2,
+                  "from": { "at": { "kind": "reference", "shape": 1, "anchor": "right", "offset": { "dx": 0, "dy": 0 }, "out": 0 }, "terminal": { "kind": "arm" } },
+                  "to": { "at": { "kind": "point", "x": 10, "y": 3 }, "leaving": "left", "terminal": { "kind": "symbol", "style": "solid" } },
+                  "stroke": "double" },
+                { "kind": "connector", "id": 3,
+                  "from": { "at": { "kind": "point", "x": 2, "y": 5 }, "leaving": "right", "terminal": { "kind": "symbol", "style": "outline" } },
+                  "to": { "at": { "kind": "point", "x": 9, "y": 8 }, "leaving": "left", "terminal": { "kind": "symbol", "style": "solid" } },
+                  "stroke": "double" }
+            ]
+        }"#;
+        let mut state = a_diagram_over(text);
+
+        let attached_conn_id = ShapeId::new(NonZeroU16::new(2).unwrap());
+        let detached_conn_id = ShapeId::new(NonZeroU16::new(3).unwrap());
+
+        // Attached connector (#2) is rejected without mutating the session or selection.
+        state.select(Some(attached_conn_id));
+        let count_before = state.session.diagram().shape_count();
+        assert_eq!(
+            state.duplicate_selected(),
+            DuplicateOutcome::AttachedConnector
+        );
+        assert_eq!(state.session.diagram().shape_count(), count_before);
+        assert_eq!(state.selected(), Some(attached_conn_id));
+
+        // Detached connector (#3 -> #4): both endpoints displaced by (+2, +1), terminals kept.
+        state.select(Some(detached_conn_id));
+        let expected_conn = state
+            .selected_shape()
+            .unwrap()
+            .displaced_by(DUPLICATE_OFFSET);
+        let DuplicateOutcome::Duplicated(dup_conn_id) = state.duplicate_selected() else {
+            panic!("expected detached connector to duplicate");
+        };
+        assert_eq!(dup_conn_id, ShapeId::new(NonZeroU16::new(4).unwrap()));
         assert_eq!(state.selected(), Some(dup_conn_id));
-        assert_eq!(state.selected_shape(), Some(&original_conn));
+        assert_eq!(state.selected_shape(), Some(&expected_conn));
+        assert!(matches!(
+            state.selected_shape(),
+            Some(Shape::Connector {
+                from: Endpoint {
+                    at: EndpointAt::Absolute {
+                        at: Pos { x: 4, y: 6 },
+                        leaving: Direction::Right,
+                    },
+                    ..
+                },
+                to: Endpoint {
+                    at: EndpointAt::Absolute {
+                        at: Pos { x: 11, y: 9 },
+                        leaving: Direction::Left,
+                    },
+                    ..
+                },
+                ..
+            })
+        ));
         assert_eq!(
             state.session.diagram().shapes().last().map(|(id, _)| id),
             Some(dup_conn_id)
         );
+    }
+
+    #[test]
+    fn duplicate_selected_saturates_at_i16_max_coordinates() {
+        let mut state = DiagramState::new(Session::new(monospace_diagram::Diagram::new()));
+        let id = state.add_shape(Shape::Box {
+            at: Pos {
+                x: i16::MAX - 1,
+                y: i16::MAX,
+            },
+            size: Size {
+                width: 4,
+                height: 3,
+            },
+            stroke: Stroke::from("light"),
+            fill: None,
+            text: None,
+        });
+        assert_eq!(state.selected(), Some(id));
+
+        let DuplicateOutcome::Duplicated(dup_id) = state.duplicate_selected() else {
+            panic!("expected box at boundary to duplicate");
+        };
+        assert_eq!(state.selected(), Some(dup_id));
+        assert!(matches!(
+            state.selected_shape(),
+            Some(Shape::Box {
+                at: Pos {
+                    x: i16::MAX,
+                    y: i16::MAX,
+                },
+                ..
+            })
+        ));
     }
 
     /// The identity `n` names.
@@ -2461,7 +2606,9 @@ mod tests {
         );
 
         state.select(Some(shape_id(1)));
-        let duplicated = state.duplicate_selected().expect("the one member is one");
+        let DuplicateOutcome::Duplicated(duplicated) = state.duplicate_selected() else {
+            panic!("the one member is one");
+        };
         assert_eq!(
             state.selected_ids(),
             vec![duplicated],

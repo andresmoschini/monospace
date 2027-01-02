@@ -13,20 +13,21 @@
 //! or `Connector`). For a box or line, the lower row offers `MOVE: ↑↓←→`, with `RESIZE` between
 //! `MOVE` and `TEXT` or `STROKE` offering the cursor keys the figure can use — all four for a box
 //! (`Shift+↑↓←→`), the row's two for a horizontal line (`Shift+←→`), and the column's two for a
-//! vertical line (`Shift+↑↓`). `TEXT: [t] Edit` is offered only for a box. For a connector, `MOVE`
-//! is offered when at least one endpoint is fixed and the row begins with it; a connector attached
-//! at both ends has nothing to move, so its row begins with `ENDPOINTS: [1] From [2] To` and resizing
-//! is absent either way. All selected figures conclude with
-//! `STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect`.
+//! vertical line (`Shift+↑↓`). `TEXT: [Enter] Edit` is offered only for a box. For a connector,
+//! `MOVE` is offered when at least one endpoint is fixed and the row begins with it; a connector
+//! attached at both ends has nothing to move, so its row begins with `ENDPOINTS: [1] From [2] To`
+//! and resizing is absent either way. All selected figures conclude with
+//! `STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect`.
 //!
 //! **In `STROKE_SELECT`**, the upper row reports the figure and the stroke it carries, and the
 //! lower row offers the five catalog strokes and `[Esc] Cancel`. **In `ORDER_MODE`**, the upper
 //! row reports the figure's place in the order and the lower row offers the four order moves and
 //! `[Esc] Done`. **In `ENDPOINT_EDIT`**, the upper row inspects the focused endpoint, and the lower
-//! row offers offset/standoff adjustment or detached movement, resetting, detachment, terminal
-//! selection, endpoint switching, and `[Esc] Done`. **In `TERMINAL_SELECT`**, the lower row offers
-//! the five terminal styles and `[Esc] Cancel`. **In `LEAVING_SELECT`**, the lower row offers the
-//! four compass departure directions and `[Esc] Cancel`.
+//! row offers offset/standoff adjustment or detached movement, resetting, detachment, attach or
+//! re-hang, terminal selection, endpoint switching, and `[Esc] Done`. **In `TERMINAL_SELECT`**,
+//! the lower row offers Arm, all seven catalog symbol styles, custom glyph entry, and
+//! `[Esc] Cancel`. **In `LEAVING_SELECT`**, the lower row offers the four compass departure
+//! directions and `[Esc] Cancel`.
 
 use monospace_core::{Direction, Footprint, Orientation, Pos, ShapeId, Terminal};
 use monospace_diagram::{Anchor, Diagram, Endpoint, EndpointAt, Shape};
@@ -578,7 +579,7 @@ mod tests {
         );
         assert_eq!(
             command_line(&state),
-            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓←→ · TEXT: [t] Edit · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓←→ · TEXT: [Enter] Edit · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
 
         let mut state = a_state_over(
@@ -641,7 +642,7 @@ mod tests {
         );
         assert_eq!(
             command_line(&state),
-            "MOVE: ↑↓←→ · RESIZE: Shift+←→ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · RESIZE: Shift+←→ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
     }
 
@@ -662,7 +663,7 @@ mod tests {
         );
         assert_eq!(
             command_line(&state),
-            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
     }
 
@@ -693,7 +694,7 @@ mod tests {
         );
         assert_eq!(
             command_line(&state),
-            "ENDPOINTS: [1] From [2] To · INVERT: [i] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "ENDPOINTS: [1] From [2] To · INVERT: [x] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
 
         let mut state = a_state_over(
@@ -761,7 +762,7 @@ mod tests {
         state.select(Some(ShapeId::new(NonZeroU16::new(1).unwrap())));
         assert_eq!(
             command_line(&state),
-            "MOVE: ↑↓←→ · ENDPOINTS: [1] From [2] To · INVERT: [i] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · ENDPOINTS: [1] From [2] To · INVERT: [x] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
 
         let half_attached = r#"{
@@ -783,7 +784,7 @@ mod tests {
         state.select(Some(ShapeId::new(NonZeroU16::new(2).unwrap())));
         assert_eq!(
             command_line(&state),
-            "MOVE: ↑↓←→ · ENDPOINTS: [1] From [2] To · INVERT: [i] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · ENDPOINTS: [1] From [2] To · INVERT: [x] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
     }
 
@@ -813,7 +814,7 @@ mod tests {
         state.select(Some(ShapeId::new(NonZeroU16::new(3).unwrap())));
         assert_eq!(
             command_line(&state),
-            "ENDPOINTS: [1] From [2] To · INVERT: [i] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "ENDPOINTS: [1] From [2] To · INVERT: [x] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
     }
 
@@ -882,25 +883,25 @@ mod tests {
         state.select(Some(ShapeId::new(NonZeroU16::new(1).unwrap())));
         assert_eq!(
             command_line(&state),
-            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓←→ · TEXT: [t] Edit · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓←→ · TEXT: [Enter] Edit · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
 
         state.select(Some(ShapeId::new(NonZeroU16::new(2).unwrap())));
         assert_eq!(
             command_line(&state),
-            "MOVE: ↑↓←→ · RESIZE: Shift+←→ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · RESIZE: Shift+←→ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
 
         state.select(Some(ShapeId::new(NonZeroU16::new(3).unwrap())));
         assert_eq!(
             command_line(&state),
-            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
 
         state.select(Some(ShapeId::new(NonZeroU16::new(4).unwrap())));
         assert_eq!(
             command_line(&state),
-            "MOVE: ↑↓←→ · ENDPOINTS: [1] From [2] To · INVERT: [i] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · ENDPOINTS: [1] From [2] To · INVERT: [x] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
     }
 
@@ -980,7 +981,7 @@ mod tests {
         );
         assert_eq!(
             command_line(&state),
-            "OFFSET: ↑↓←→ · OUT: [+] [-] · [0] Detach · TERMINAL: [t] · [2] To · [Esc] Done"
+            "OFFSET: ↑↓←→ · OUT: [+] [-] · [0] Detach · ATTACH: [a] · TERMINAL: [t] · [2] To · [Esc] Done"
         );
 
         state.set_sub_mode(Some(SubMode::Endpoint(End::To)));
@@ -1013,18 +1014,18 @@ mod tests {
         let mut state = a_state_over(text);
         state.select(Some(ShapeId::new(NonZeroU16::new(3).unwrap())));
 
-        // From: Top anchor, offset 0, out 0 -> OFFSET: ↑↓←→ · OUT: [+] [-] · [0] Detach · TERMINAL: [t] · [2] To · [Esc] Done (no reset)
+        // From: Top anchor, offset 0, out 0 -> no reset, direct re-hang offered
         state.set_sub_mode(Some(SubMode::Endpoint(End::From)));
         assert_eq!(
             command_line(&state),
-            "OFFSET: ↑↓←→ · OUT: [+] [-] · [0] Detach · TERMINAL: [t] · [2] To · [Esc] Done"
+            "OFFSET: ↑↓←→ · OUT: [+] [-] · [0] Detach · ATTACH: [a] · TERMINAL: [t] · [2] To · [Esc] Done"
         );
 
-        // To: Left anchor, offset 1, out 2 -> OFFSET: ↑↓←→ · OUT: [+] [-] · [r] Reset · [0] Detach · TERMINAL: [t] · [1] From · [Esc] Done
+        // To: Left anchor, offset 1, out 2 -> reset shown, direct re-hang offered
         state.set_sub_mode(Some(SubMode::Endpoint(End::To)));
         assert_eq!(
             command_line(&state),
-            "OFFSET: ↑↓←→ · OUT: [+] [-] · [r] Reset · [0] Detach · TERMINAL: [t] · [1] From · [Esc] Done"
+            "OFFSET: ↑↓←→ · OUT: [+] [-] · [r] Reset · [0] Detach · ATTACH: [a] · TERMINAL: [t] · [1] From · [Esc] Done"
         );
     }
 
@@ -1061,8 +1062,9 @@ mod tests {
         );
     }
 
+    // cspell:ignore SmSol SmOut -- compact dock labels for small-solid and small-outline
     #[test]
-    fn terminal_select_sub_mode_offers_one_to_five_palette_and_cancel() {
+    fn terminal_select_sub_mode_offers_all_styles_custom_glyph_and_cancel() {
         let text = r#"{
             "next_id": 3,
             "shapes": [
@@ -1082,18 +1084,18 @@ mod tests {
         state.set_sub_mode(Some(SubMode::TerminalSelect(End::From)));
         assert_eq!(
             command_line(&state),
-            "TERMINAL: [1] arm ─ [2] solid ▶ [3] outline ▷ [4] ascii > [5] diamond ◆ · [Esc] Cancel"
+            "TERMINAL: [1] Arm ─ [2] Solid ▶ [3] Outline ▷ [4] Arrow → [5] Ptr ► [6] SmSol ▸ [7] SmOut ▹ [8] ASCII > [9] Glyph · [Esc] Cancel"
         );
 
         state.set_sub_mode(Some(SubMode::TerminalSelect(End::To)));
         assert_eq!(
             command_line(&state),
-            "TERMINAL: [1] arm ─ [2] solid ▶ [3] outline ▷ [4] ascii > [5] diamond ◆ · [Esc] Cancel"
+            "TERMINAL: [1] Arm ─ [2] Solid ▶ [3] Outline ▷ [4] Arrow → [5] Ptr ► [6] SmSol ▸ [7] SmOut ▹ [8] ASCII > [9] Glyph · [Esc] Cancel"
         );
     }
 
     #[test]
-    fn endpoint_sub_mode_offers_detach_when_attached_and_leaving_when_detached() {
+    fn endpoint_sub_mode_offers_detach_and_attach_when_attached_and_leaving_when_detached() {
         let text = r#"{
             "next_id": 3,
             "shapes": [
@@ -1110,11 +1112,11 @@ mod tests {
         let mut state = a_state_over(text);
         state.select(Some(ShapeId::new(NonZeroU16::new(2).unwrap())));
 
-        // From (attached): offers [0] Detach, not LEAVING
+        // From (attached): offers [0] Detach and ATTACH: [a], not LEAVING
         state.set_sub_mode(Some(SubMode::Endpoint(End::From)));
         assert_eq!(
             command_line(&state),
-            "OFFSET: ↑↓←→ · OUT: [+] [-] · [0] Detach · TERMINAL: [t] · [2] To · [Esc] Done"
+            "OFFSET: ↑↓←→ · OUT: [+] [-] · [0] Detach · ATTACH: [a] · TERMINAL: [t] · [2] To · [Esc] Done"
         );
 
         // To (detached): offers LEAVING: [d] and ATTACH: [a], not Detach or Offset/Out
@@ -1185,7 +1187,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_shapes_offer_tab_next_and_shift_tab_prev_before_delete_and_deselect() {
+    fn selected_shapes_offer_duplicate_and_delete_before_tab_navigation_and_deselect() {
         let text = r#"{
             "next_id": 5,
             "shapes": [
@@ -1209,7 +1211,7 @@ mod tests {
             state.select(Some(ShapeId::new(NonZeroU16::new(id).unwrap())));
             assert!(
                 command_line(&state).ends_with(
-                    " · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+                    " · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
                 ),
                 "unexpected command row for shape #{id}: {}",
                 command_line(&state)
