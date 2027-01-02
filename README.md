@@ -290,6 +290,7 @@ keyboard:
 | `Ctrl+Q`       | Quits                                               |
 | `Ctrl+Z`       | Undoes                                              |
 | `Ctrl+Shift+Z` | Redoes                                              |
+| `Ctrl+Y`       | Redoes                                              |
 | `Ctrl+Shift+Q` | Quits whatever is holding the keyboard, no question |
 
 In the diagram, where the third column says when a key applies:
@@ -308,14 +309,14 @@ In the diagram, where the third column says when a key applies:
 | `Shift+←→`   | Lengthens or shortens it                | it is a horizontal line         |
 | `Shift+↑↓`   | Lengthens or shortens it                | it is a vertical line           |
 | `r`          | Rotates it                              | it is a line                    |
-| `t`          | Edits its text                          | it is a box                     |
+| `Enter`      | Edits its text                          | it is a box                     |
 | `1`          | Edits the end the connector leaves from | it is a connector               |
 | `2`          | Edits the end it arrives at             | it is a connector               |
-| `i`          | Swaps its two terminals                 | it is a connector               |
+| `x`          | Swaps its two terminals                 | it is a connector               |
 | `s`          | Picks its stroke                        | a shape is selected             |
 | `z`          | Moves it through the order              | a shape is selected             |
-| `d`          | Duplicates it                           | a shape is selected             |
-| `Del`        | Deletes it                              | a shape is selected             |
+| `Ctrl+D`     | Duplicates it                           | a shape is selected             |
+| `Del`        | Deletes it (or `Backspace`)             | a shape is selected             |
 | `Esc`        | Deselects                               | a shape is selected             |
 
 The menu bar is the other keyboard: `F10` opens it, `Alt` plus the underlined character of a label

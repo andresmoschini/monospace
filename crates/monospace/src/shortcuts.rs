@@ -172,7 +172,7 @@ const SHORTCUTS: &[Shortcut] = &[
             KeyCode::Char('Z'),
             KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
         ),
-        aliases: &[],
+        aliases: &[KeyChord::new(KeyCode::Char('y'), KeyModifiers::CONTROL)],
         reply: Reply::Act(Action::Redo),
         reach: Reach::Unclaimed,
     },
@@ -253,6 +253,15 @@ pub(crate) fn documented() -> Vec<String> {
         .iter()
         .flat_map(Shortcut::chords)
         .map(KeyChord::format)
+        .collect()
+}
+
+/// How each primary shortcut is written for the menu bar.
+#[cfg(test)]
+fn primary_documented() -> Vec<String> {
+    SHORTCUTS
+        .iter()
+        .map(|shortcut| shortcut.primary.format())
         .collect()
 }
 
@@ -395,11 +404,11 @@ mod tests {
         }
     }
 
-    /// The string every one of these keys is written as, which the README's table is held to.
+    /// The primary string every one of these keys is written as, which the menu draws.
     #[test]
     fn the_shortcuts_read_as_the_menu_draws_them() {
         assert_eq!(
-            documented(),
+            primary_documented(),
             [
                 "Ctrl+Shift+Q",
                 "Ctrl+N",
@@ -410,5 +419,34 @@ mod tests {
                 "Ctrl+Shift+Z",
             ]
         );
+    }
+
+    /// Every documented shortcut includes all primary chords and any aliases.
+    #[test]
+    fn documented_includes_primary_and_alias_shortcuts() {
+        assert_eq!(
+            documented(),
+            [
+                "Ctrl+Shift+Q",
+                "Ctrl+N",
+                "Ctrl+O",
+                "Ctrl+S",
+                "Ctrl+Q",
+                "Ctrl+Z",
+                "Ctrl+Shift+Z",
+                "Ctrl+Y",
+            ]
+        );
+    }
+
+    #[test]
+    fn ctrl_y_is_an_unclaimed_alias_for_redo() {
+        let ctrl_y = key(KeyCode::Char('y'), KeyModifiers::CONTROL);
+
+        assert!(matches!(
+            handle_unclaimed(&ctrl_y),
+            Reply::Act(Action::Redo)
+        ));
+        assert!(matches!(handle_always(&ctrl_y), Reply::Ignored));
     }
 }

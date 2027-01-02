@@ -64,12 +64,16 @@ pub(crate) enum KeyPattern {
     ShiftVerticalArrows,
     /// A single key code with no modifiers.
     Code(KeyCode),
+    /// One of two bare key codes, displaying the first in the contextual bar.
+    CodeOrCode(KeyCode, KeyCode),
     /// `Shift+Tab` (`KeyCode::BackTab` with `NONE` or `SHIFT`, or `KeyCode::Tab` with `SHIFT`).
     BackTab,
     /// A single bare character key.
     Char(char),
     /// A single character key with no modifiers or Shift.
     CharOrShift(char),
+    /// `Ctrl` plus a single character key.
+    CtrlChar(char),
 }
 
 impl KeyPattern {
@@ -81,9 +85,10 @@ impl KeyPattern {
             Self::ShiftArrows => "Shift+↑↓←→".to_string(),
             Self::ShiftHorizontalArrows => "Shift+←→".to_string(),
             Self::ShiftVerticalArrows => "Shift+↑↓".to_string(),
-            Self::Code(code) => format!("[{}]", key_name(code)),
+            Self::Code(code) | Self::CodeOrCode(code, _) => format!("[{}]", key_name(code)),
             Self::BackTab => "[Shift+Tab]".to_string(),
             Self::Char(c) | Self::CharOrShift(c) => format!("[{c}]"),
+            Self::CtrlChar(c) => format!("[Ctrl+{}]", c.to_ascii_uppercase()),
         }
     }
 
@@ -114,6 +119,10 @@ impl KeyPattern {
                     && matches!(event.code, KeyCode::Up | KeyCode::Down)
             }
             Self::Code(code) => event.modifiers == KeyModifiers::NONE && event.code == code,
+            Self::CodeOrCode(primary, alias) => {
+                event.modifiers == KeyModifiers::NONE
+                    && (event.code == primary || event.code == alias)
+            }
             Self::BackTab => {
                 (matches!(event.modifiers, KeyModifiers::NONE | KeyModifiers::SHIFT)
                     && event.code == KeyCode::BackTab)
@@ -125,6 +134,9 @@ impl KeyPattern {
             Self::CharOrShift(c) => {
                 (event.modifiers == KeyModifiers::NONE || event.modifiers == KeyModifiers::SHIFT)
                     && event.code == KeyCode::Char(c)
+            }
+            Self::CtrlChar(c) => {
+                event.modifiers == KeyModifiers::CONTROL && event.code == KeyCode::Char(c)
             }
         }
     }
@@ -153,6 +165,9 @@ impl KeyPattern {
                 (KeyCode::Down, KeyModifiers::SHIFT),
             ],
             Self::Code(code) => vec![(code, KeyModifiers::NONE)],
+            Self::CodeOrCode(primary, alias) => {
+                vec![(primary, KeyModifiers::NONE), (alias, KeyModifiers::NONE)]
+            }
             Self::BackTab => vec![
                 (KeyCode::BackTab, KeyModifiers::SHIFT),
                 (KeyCode::BackTab, KeyModifiers::NONE),
@@ -163,6 +178,7 @@ impl KeyPattern {
                 (KeyCode::Char(c), KeyModifiers::NONE),
                 (KeyCode::Char(c), KeyModifiers::SHIFT),
             ],
+            Self::CtrlChar(c) => vec![(KeyCode::Char(c), KeyModifiers::CONTROL)],
         }
     }
 }
@@ -170,6 +186,7 @@ impl KeyPattern {
 fn key_name(code: KeyCode) -> &'static str {
     match code {
         KeyCode::Tab => "Tab",
+        KeyCode::Enter => "Enter",
         KeyCode::Delete => "Del",
         KeyCode::Esc => "Esc",
         KeyCode::Home => "Home",
@@ -469,7 +486,7 @@ static SELECTION: &[ContextBlock] = &[
         category: Some("TEXT"),
         condition: Condition::Box,
         actions: &[ContextAction {
-            trigger: Trigger::Key(KeyPattern::Char('t')),
+            trigger: Trigger::Key(KeyPattern::Code(KeyCode::Enter)),
             label: "Edit",
             meaning: ContextMeaning::Act(Action::EditText),
         }],
@@ -494,7 +511,7 @@ static SELECTION: &[ContextBlock] = &[
         category: Some("INVERT"),
         condition: Condition::Connector,
         actions: &[ContextAction {
-            trigger: Trigger::Key(KeyPattern::Char('i')),
+            trigger: Trigger::Key(KeyPattern::Char('x')),
             label: "",
             meaning: ContextMeaning::InvertTerminals,
         }],
@@ -520,13 +537,8 @@ static SELECTION: &[ContextBlock] = &[
     ContextBlock {
         category: None,
         condition: Condition::Always,
-        actions: CYCLE_SELECTION,
-    },
-    ContextBlock {
-        category: None,
-        condition: Condition::Always,
         actions: &[ContextAction {
-            trigger: Trigger::Key(KeyPattern::Char('d')),
+            trigger: Trigger::Key(KeyPattern::CtrlChar('d')),
             label: "Duplicate",
             meaning: ContextMeaning::Duplicate,
         }],
@@ -535,10 +547,15 @@ static SELECTION: &[ContextBlock] = &[
         category: None,
         condition: Condition::Always,
         actions: &[ContextAction {
-            trigger: Trigger::Key(KeyPattern::Code(KeyCode::Delete)),
+            trigger: Trigger::Key(KeyPattern::CodeOrCode(KeyCode::Delete, KeyCode::Backspace)),
             label: "Delete",
             meaning: ContextMeaning::Remove,
         }],
+    },
+    ContextBlock {
+        category: None,
+        condition: Condition::Always,
+        actions: CYCLE_SELECTION,
     },
     ContextBlock {
         category: None,
@@ -1393,7 +1410,12 @@ mod tests {
         assert_eq!(KeyPattern::ShiftHorizontalArrows.notation(), "Shift+←→");
         assert_eq!(KeyPattern::ShiftVerticalArrows.notation(), "Shift+↑↓");
         assert_eq!(KeyPattern::Code(KeyCode::Tab).notation(), "[Tab]");
+        assert_eq!(KeyPattern::Code(KeyCode::Enter).notation(), "[Enter]");
         assert_eq!(KeyPattern::Code(KeyCode::Delete).notation(), "[Del]");
+        assert_eq!(
+            KeyPattern::CodeOrCode(KeyCode::Delete, KeyCode::Backspace).notation(),
+            "[Del]"
+        );
         assert_eq!(KeyPattern::Code(KeyCode::Esc).notation(), "[Esc]");
         assert_eq!(KeyPattern::Code(KeyCode::Home).notation(), "[Home]");
         assert_eq!(KeyPattern::Code(KeyCode::End).notation(), "[End]");
@@ -1403,6 +1425,7 @@ mod tests {
         assert_eq!(KeyPattern::BackTab.notation(), "[Shift+Tab]");
         assert_eq!(KeyPattern::Char('b').notation(), "[b]");
         assert_eq!(KeyPattern::CharOrShift('+').notation(), "[+]");
+        assert_eq!(KeyPattern::CtrlChar('d').notation(), "[Ctrl+D]");
     }
 
     #[test]
@@ -1642,7 +1665,7 @@ mod tests {
         box_selected.select(Some(id1));
         assert_eq!(
             format_command_line(&box_selected),
-            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓←→ · TEXT: [t] Edit · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓←→ · TEXT: [Enter] Edit · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
 
         // 4. Selection: Horizontal Line
@@ -1650,7 +1673,7 @@ mod tests {
         horizontal_line_selected.select(Some(id1));
         assert_eq!(
             format_command_line(&horizontal_line_selected),
-            "MOVE: ↑↓←→ · RESIZE: Shift+←→ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · RESIZE: Shift+←→ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
 
         // 5. Selection: Vertical Line
@@ -1658,7 +1681,7 @@ mod tests {
         vertical_line_selected.select(Some(id1));
         assert_eq!(
             format_command_line(&vertical_line_selected),
-            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · RESIZE: Shift+↑↓ · ROTATE: [r] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
 
         // 6. Selection: Connector with a fixed endpoint offers MOVE first
@@ -1666,7 +1689,7 @@ mod tests {
         conn_selected.select(Some(id1));
         assert_eq!(
             format_command_line(&conn_selected),
-            "MOVE: ↑↓←→ · ENDPOINTS: [1] From [2] To · INVERT: [i] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "MOVE: ↑↓←→ · ENDPOINTS: [1] From [2] To · INVERT: [x] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
 
         // 7. Selection: Connector with two references has nothing fixed to move
@@ -1675,7 +1698,7 @@ mod tests {
         hanging_selected.select(Some(id3));
         assert_eq!(
             format_command_line(&hanging_selected),
-            "ENDPOINTS: [1] From [2] To · INVERT: [i] · STROKE: [s] · ORDER: [z] · [Tab] Next [Shift+Tab] Prev · [d] Duplicate · [Del] Delete · [Esc] Deselect"
+            "ENDPOINTS: [1] From [2] To · INVERT: [x] · STROKE: [s] · ORDER: [z] · [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
         );
     }
 

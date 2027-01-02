@@ -2359,7 +2359,7 @@ mod tests {
         // The text editor is up: the overlay takes every control but this one.
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
-        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
         assert!(state.text().is_up(), "the text editor is not open");
 
         let outcome = send(
@@ -4307,7 +4307,7 @@ mod tests {
     }
 
     #[test]
-    fn t_opens_the_text_editor_on_a_box() {
+    fn enter_opens_the_text_editor_on_a_box() {
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
         assert!(
@@ -4315,10 +4315,10 @@ mod tests {
             "the box was not selected"
         );
 
-        let outcome = send(&key(KeyCode::Char('t')), &mut state);
+        let outcome = send(&key(KeyCode::Enter), &mut state);
 
         assert!(matches!(outcome, Control::Changed), "{outcome:?}");
-        assert!(state.text().is_up(), "t opened no editor");
+        assert!(state.text().is_up(), "Enter opened no editor");
         assert!(
             !state.diagram().can_undo(),
             "opening the editor recorded a step"
@@ -4326,7 +4326,7 @@ mod tests {
     }
 
     #[test]
-    fn t_is_ignored_off_a_box() {
+    fn enter_is_ignored_off_a_box() {
         // **A line**, selected by clicking it. `click(1, 3)` would select nothing here, and on
         // `A_BOX_AND_WHAT_HANGS_FROM_IT` it is inside a box, so neither fixture is usable as-is.
         let mut line = a_drawn_state_over(A_HORIZONTAL_LINE);
@@ -4335,36 +4335,39 @@ mod tests {
             line.diagram().selected().is_some(),
             "the line was not selected"
         );
-        let outcome = send(&key(KeyCode::Char('t')), &mut line);
+        let outcome = send(&key(KeyCode::Enter), &mut line);
         assert!(matches!(outcome, Control::Continue), "line: {outcome:?}");
-        assert!(!line.text().is_up(), "line: t opened an editor");
+        assert!(!line.text().is_up(), "line: Enter opened an editor");
 
         // **A connector**, selected directly: its route is the drawing's, and what this test says
-        // is that `t` is not accepted for it, not how a press selects one.
+        // is that `Enter` is not accepted for it, not how a press selects one.
         let mut connector = a_drawn_state_over(A_CONNECTOR);
         connector
             .diagram_mut()
             .select(Some(ShapeId::new(NonZeroU16::new(1).unwrap())));
-        let outcome = send(&key(KeyCode::Char('t')), &mut connector);
+        let outcome = send(&key(KeyCode::Enter), &mut connector);
         assert!(
             matches!(outcome, Control::Continue),
             "connector: {outcome:?}"
         );
-        assert!(!connector.text().is_up(), "connector: t opened an editor");
+        assert!(
+            !connector.text().is_up(),
+            "connector: Enter opened an editor"
+        );
 
         // **Nothing selected.**
         let mut nothing = a_drawn_state_over(A_BOX);
-        let outcome = send(&key(KeyCode::Char('t')), &mut nothing);
+        let outcome = send(&key(KeyCode::Enter), &mut nothing);
         assert!(
             matches!(outcome, Control::Continue),
             "nothing selected: {outcome:?}"
         );
         assert!(
             !nothing.text().is_up(),
-            "nothing selected: t opened an editor"
+            "nothing selected: Enter opened an editor"
         );
 
-        // **A box in the stroke sub-mode**: that bar offers digits and `Esc`, and not `t` (rule 2).
+        // **A box in the stroke sub-mode**: that bar offers digits and `Esc`, and not `Enter`.
         let mut sub_mode = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut sub_mode);
         let _ = send(&key(KeyCode::Char('s')), &mut sub_mode);
@@ -4372,16 +4375,16 @@ mod tests {
             sub_mode.diagram().sub_mode(),
             Some(crate::diagram_state::SubMode::StrokeSelect)
         );
-        let outcome = send(&key(KeyCode::Char('t')), &mut sub_mode);
+        let outcome = send(&key(KeyCode::Enter), &mut sub_mode);
         assert!(
             matches!(outcome, Control::Continue),
             "sub-mode: {outcome:?}"
         );
-        assert!(!sub_mode.text().is_up(), "sub-mode: t opened an editor");
+        assert!(!sub_mode.text().is_up(), "sub-mode: Enter opened an editor");
     }
 
     #[test]
-    fn pressing_i_on_selected_connector_inverts_terminals() {
+    fn pressing_x_on_selected_connector_inverts_terminals() {
         let fixture = r#"{
             "next_id": 2,
             "shapes": [ { "kind": "connector", "id": 1,
@@ -4395,8 +4398,8 @@ mod tests {
         let id = ShapeId::new(NonZeroU16::new(1).unwrap());
         state.diagram_mut().select(Some(id));
 
-        let i_key = Event::Key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
-        let outcome = send(&i_key, &mut state);
+        let x_key = Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        let outcome = send(&x_key, &mut state);
         assert!(matches!(outcome, Control::Changed));
 
         let shape = state.diagram().session().diagram().get(id);
@@ -4498,21 +4501,21 @@ mod tests {
     }
 
     #[test]
-    fn enter_remains_ignored_on_a_box() {
+    fn t_remains_ignored_on_a_box() {
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
 
-        let outcome = send(&key(KeyCode::Enter), &mut state);
+        let outcome = send(&key(KeyCode::Char('t')), &mut state);
 
         assert!(matches!(outcome, Control::Continue), "{outcome:?}");
-        assert!(!state.text().is_up(), "Enter opened the editor");
+        assert!(!state.text().is_up(), "t opened the editor");
     }
 
     #[test]
     fn ok_saves_and_escape_discards() {
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
-        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
 
         for character in ['h', 'i'] {
             let _ = send(&key(KeyCode::Char(character)), &mut state);
@@ -4530,7 +4533,7 @@ mod tests {
         );
 
         // The second opening starts from the saved text; Escape closes it without a step.
-        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
         let _ = send(&key(KeyCode::Char('x')), &mut state);
         let outcome = send(&key(KeyCode::Esc), &mut state);
 
@@ -4538,7 +4541,7 @@ mod tests {
         assert!(!state.text().is_up(), "Escape did not close the editor");
 
         // **`Cancel` with `Enter` discards too** (rule 7): two `Tab`s reach it from the buffer.
-        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
         let _ = send(&key(KeyCode::Char('y')), &mut state);
         let _ = send(&key(KeyCode::Tab), &mut state);
         let _ = send(&key(KeyCode::Tab), &mut state);
@@ -4569,7 +4572,7 @@ mod tests {
     fn saving_the_same_text_records_no_step() {
         let mut state = a_drawn_state_over(A_BOX_WITH_TEXT);
         let _ = send(&click(3, 3), &mut state);
-        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
         let _ = send(&key(KeyCode::Tab), &mut state);
         let outcome = send(&key(KeyCode::Enter), &mut state);
 
@@ -4585,7 +4588,7 @@ mod tests {
     fn ctrl_c_copies_while_the_text_editor_is_up() {
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
-        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
 
         for character in ['h', 'i'] {
             let _ = send(&key(KeyCode::Char(character)), &mut state);
@@ -4612,16 +4615,11 @@ mod tests {
 
     #[test]
     fn the_editor_consumes_every_key() {
-        // Ctrl+Q/S/O/N: nothing behind the overlay moves.
-        for code in [
-            KeyCode::Char('q'),
-            KeyCode::Char('s'),
-            KeyCode::Char('o'),
-            KeyCode::Char('n'),
-        ] {
+        // Ctrl+Q/O/N: nothing behind the overlay moves.
+        for code in [KeyCode::Char('q'), KeyCode::Char('o'), KeyCode::Char('n')] {
             let mut state = a_drawn_state_over(A_BOX);
             let _ = send(&click(3, 3), &mut state);
-            let _ = send(&key(KeyCode::Char('t')), &mut state);
+            let _ = send(&key(KeyCode::Enter), &mut state);
 
             let outcome = send(&key_with(code, KeyModifiers::CONTROL), &mut state);
 
@@ -4639,10 +4637,28 @@ mod tests {
             assert!(!state.diagram().can_undo(), "{code:?}: the diagram changed");
         }
 
-        // `t` inside the editor is a character, not the key that opens it.
+        // Ctrl+Enter and Ctrl+S confirm and close the text editor without opening Save.
+        for code in [KeyCode::Enter, KeyCode::Char('s')] {
+            let mut state = a_drawn_state_over(A_BOX);
+            let _ = send(&click(3, 3), &mut state);
+            let _ = send(&key(KeyCode::Enter), &mut state);
+            let _ = send(&key(KeyCode::Char('o')), &mut state);
+            let _ = send(&key(KeyCode::Char('k')), &mut state);
+
+            let outcome = send(&key_with(code, KeyModifiers::CONTROL), &mut state);
+            assert!(matches!(outcome, Control::Changed), "{code:?}: {outcome:?}");
+            assert!(!state.text().is_up(), "{code:?}: the editor did not close");
+            assert!(!state.save().is_up(), "{code:?}: the save dialog opened");
+            assert!(
+                state.diagram().can_undo(),
+                "{code:?}: saving recorded no step"
+            );
+        }
+
+        // `t` inside the editor is a character, not a command.
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
-        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
         let outcome = send(&key(KeyCode::Char('t')), &mut state);
 
         assert!(matches!(outcome, Control::Changed), "{outcome:?}");
@@ -5468,7 +5484,7 @@ mod tests {
     }
 
     #[test]
-    fn pressing_d_duplicates_selected_shape_selects_new_id_and_undoes_in_one_step() {
+    fn pressing_ctrl_d_duplicates_selected_shape_selects_new_id_and_undoes_in_one_step() {
         let fixture = r#"{
             "next_id": 2,
             "shapes": [ { "kind": "box", "id": 1, "at": { "x": 1, "y": 1 },
@@ -5478,10 +5494,12 @@ mod tests {
         let id1 = ShapeId::new(NonZeroU16::new(1).unwrap());
         let id2 = ShapeId::new(NonZeroU16::new(2).unwrap());
 
-        // In IDLE, 'd' is ignored.
-        let d_key = Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
-        let idle_outcome = send(&d_key, &mut state);
-        assert!(matches!(idle_outcome, Control::Continue));
+        let ctrl_d = Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        let bare_d = Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+
+        // In IDLE, 'Ctrl+D' and bare 'd' are ignored.
+        assert!(matches!(send(&ctrl_d, &mut state), Control::Continue));
+        assert!(matches!(send(&bare_d, &mut state), Control::Continue));
         assert_eq!(state.diagram().session().diagram().shape_count(), 1);
 
         // Select Box #1.
@@ -5490,13 +5508,16 @@ mod tests {
             crate::status::status_line(state.diagram()),
             "Box #1 \"API\" · Pos: (1, 1) · Size: 6×3 · Stroke: double · Fill: None"
         );
-        assert!(
-            crate::status::command_line(state.diagram())
-                .ends_with("· [d] Duplicate · [Del] Delete · [Esc] Deselect")
-        );
+        assert!(crate::status::command_line(state.diagram()).ends_with(
+            "· [Ctrl+D] Duplicate · [Del] Delete · [Tab] Next [Shift+Tab] Prev · [Esc] Deselect"
+        ));
 
-        // Pressing 'd' duplicates Box #1 into Box #2 and selects #2.
-        let dup_outcome = send(&d_key, &mut state);
+        // Bare 'd' is ignored in SELECTION.
+        assert!(matches!(send(&bare_d, &mut state), Control::Continue));
+        assert_eq!(state.diagram().session().diagram().shape_count(), 1);
+
+        // Pressing 'Ctrl+D' duplicates Box #1 into Box #2 and selects #2.
+        let dup_outcome = send(&ctrl_d, &mut state);
         assert!(matches!(dup_outcome, Control::Changed));
         assert_eq!(state.diagram().session().diagram().shape_count(), 2);
         assert_eq!(state.diagram().selected(), Some(id2));
@@ -5513,14 +5534,24 @@ mod tests {
         assert_eq!(state.diagram().selected(), None);
         assert!(!state.diagram().session().can_undo());
 
-        // Redo (Ctrl+Shift+Z) restores the duplicate in a single step.
-        let redo_key = Event::Key(KeyEvent::new(
-            KeyCode::Char('Z'),
-            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
-        ));
+        // Redo (Ctrl+Y alias) restores the duplicate in a single step.
+        let redo_key = Event::Key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
         let redo_outcome = send(&redo_key, &mut state);
         assert!(matches!(redo_outcome, Control::Changed));
         assert_eq!(state.diagram().session().diagram().shape_count(), 2);
         assert!(state.diagram().session().diagram().get(id2).is_some());
+    }
+
+    #[test]
+    fn backspace_deletes_selected_shape_like_delete() {
+        let mut state = a_drawn_state_over(A_BOX);
+        let id1 = ShapeId::new(NonZeroU16::new(1).unwrap());
+        state.diagram_mut().select(Some(id1));
+
+        let outcome = send(&key(KeyCode::Backspace), &mut state);
+        assert!(matches!(outcome, Control::Changed));
+        assert_eq!(state.diagram().session().diagram().shape_count(), 0);
+        assert_eq!(state.diagram().selected(), None);
+        assert!(state.diagram().can_undo());
     }
 }
