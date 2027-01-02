@@ -69,10 +69,10 @@ the bottom (the top row for diagram or shape status, the bottom row for contextu
 whatever the size of the screen; the region between them takes the rest of it, and a screen too
 short to hold the three of them gives the region what is left over. The bar offers the menus —
 `File` (holding `New`, `Open`, `Save`, `Export as Text`, `Open Demo`, and `Quit`), `Edit` (holding
-`Undo` and `Redo`), `View` (holding `Center View`, `Pan Up`, `Pan Down`, `Pan Left`, and
-`Pan Right`), and `Help` (holding `About`). `Delete` is not a menu entry: it is a contextual action
-of the selected figure on the canvas and is offered in the status bar's command row rather than in
-the global menu.
+`Undo`, `Redo`, and `Copy as Markdown`), `View` (holding `Center View`, `Pan Up`, `Pan Down`,
+`Pan Left`, and `Pan Right`), and `Help` (holding `About`). `Delete` is not a menu entry: it is a
+contextual action of the selected figure on the canvas and is offered in the status bar's command
+row rather than in the global menu.
 
 **Every cell of the screen is painted on every frame.** The terminal diffs against the previous
 frame rather than clearing, so a cell that is not painted keeps whatever was last in it. The frame
@@ -695,15 +695,29 @@ footprint (or produces `""` for an empty diagram) and writes the plain text to t
 the file is written and the current session, selection, and history remain untouched; on any failure
 it leaves the current session untouched and opens the message dialog via `ShowError(String)`.
 
+**`CopyMarkdown` copies the diagram as fenced Markdown via `global_clipboard()` and OSC-52.** Taking
+`Edit > Copy as Markdown` or pressing `Ctrl+Shift+M` (or its terminal-safe alias `Alt+M`, which
+avoids colliding with `Alt+F`, `Alt+E`, `Alt+V`, and `Alt+H` menu mnemonics) is the unclaimed global
+action `CopyMarkdown`. Carrying out `CopyMarkdown` renders the session's diagram over its tight
+footprint using the same `&global.catalog`-backed helper as `ExportTextFile`: when the diagram has
+nothing drawn, it returns silently without touching the clipboard sink; otherwise, it wraps the
+plain text in a fenced Markdown block with the `text` info string (normalizing `\r\n`, stripping one
+trailing newline, and choosing `max(3, longest_backtick_run + 1)` backticks to escape any backtick
+runs inside the diagram) and passes it to `AppGlobal`'s injectable `ClipboardSink` (which in
+production updates `rat_widget::text::clipboard::global_clipboard()` and emits an OSC-52 sequence
+`\x1b]52;c;<base64>\x07` encoded with pure `std` RFC 4648 Base64 to standard output). A successful
+copy is silent and leaves the session, selection, and history untouched; any rendering, clipboard,
+or OSC-52 error opens the message dialog via `ShowError(String)`.
+
 **A meaning that is carried out leaves the keyboard on the region.** `Undo`, `Redo`, `CenterView`,
 `Pan`, `Command`, `Duplicate`, `About`, `New`, `Open`, `OpenFile`, `OpenDemo`, `Save`, `SaveFile`,
-`ExportText`, `ExportTextFile`, `ShowError`, `EditText`, `EditEndpointGlyph`, and `SetEndpointGlyph`
-are asked for with the keyboard on the bar and leave nothing to do there — a walk changes what the
-drawing shows, a removal takes out what was selected, a move displaces it, and the dialog takes the
-whole screen while it is up — so carrying them out puts the leaf back where the person is looking,
-and the drop-down the bar was showing closes with it. **Only two things are not that**: a change of
-the screen, which is `Reply::Repaint` and not a meaning, and the way out, which is not carried out
-at all. The rule is one place and not a line in each action (rule 13 of
+`ExportText`, `ExportTextFile`, `CopyMarkdown`, `ShowError`, `EditText`, `EditEndpointGlyph`, and
+`SetEndpointGlyph` are asked for with the keyboard on the bar and leave nothing to do there — a walk
+changes what the drawing shows, a removal takes out what was selected, a move displaces it, and the
+dialog takes the whole screen while it is up — so carrying them out puts the leaf back where the
+person is looking, and the drop-down the bar was showing closes with it. **Only two things are not
+that**: a change of the screen, which is `Reply::Repaint` and not a meaning, and the way out, which
+is not carried out at all. The rule is one place and not a line in each action (rule 13 of
 [#189](https://github.com/andresmoschini/monospace/issues/189)).
 
 **`Ctrl+Shift+Q` is not the way out.** It is the forced exit: it ends the application whatever the
@@ -736,9 +750,10 @@ shortcut is asked rather than which leaf answers it.
 
 **The table of shortcuts and the menu are two places that can disagree.** The menu shows the
 shortcut of each entry on the right of it, and the application answers to the shortcut with a table
-of its own (where an entry may also carry key-chord aliases such as `Ctrl+Y` for `Redo` without
-duplicating the menu label). **Two meanings are written in both** — the menu draws `Ctrl+Z` and
-`Ctrl+Shift+Z`, and the table answers `Undo` and `Redo` — so the two places can disagree about two,
+of its own (where an entry may also carry key-chord aliases such as `Ctrl+Y` for `Redo` and `Alt+M`
+for `CopyMarkdown` without duplicating the menu label). **Three Edit meanings are written in both**
+— the menu draws `Ctrl+Z`, `Ctrl+Shift+Z`, and `Ctrl+Shift+M`, and the table answers `Undo`, `Redo`,
+and `CopyMarkdown` (plus `Ctrl+Y` and `Alt+M` aliases) — so the two places can disagree about them,
 and nothing checks that they do not. (Contextual actions such as `Delete` are offered exclusively in
 the status bar's command row and dispatched by the region, leaving the global shortcut table for
 application-wide shortcuts). Joining them is left open in §8.
@@ -868,6 +883,14 @@ framework's buffer one at a time.
 - `ExportTextFile` renders the current diagram over its footprint to plain text and writes it to
   disk; on success the current session, selection, and history remain untouched; on any failure the
   current session is untouched and `ShowError` opens the error dialog.
+- `Edit > Copy as Markdown`, `Ctrl+Shift+M`, and `Alt+M` carry out `CopyMarkdown` across states
+  without colliding with `Alt+F`/`Alt+E`/`Alt+V`/`Alt+H` menu mnemonics: on an empty diagram they
+  return silently without touching the clipboard sink; on a non-empty diagram they wrap the
+  footprint text in fenced Markdown (escaping runs of `k >= 3` backticks with `k + 1` backticks),
+  deliver it through `AppGlobal`'s injectable `ClipboardSink` (updating `global_clipboard()` and
+  emitting OSC-52 in production), stay silent on success while leaving the session, selection, and
+  history untouched, and open `MsgDialogState` via `ShowError` on any rendering, clipboard, or
+  OSC-52 failure.
 - The palette is the dark BASE16 theme, read once.
 - The way out is reached by the shortcut and by the menu's entry.
 - A click on the entry and its shortcut apply the same action.
@@ -1169,7 +1192,7 @@ framework's buffer one at a time.
   are joined: a table of shortcuts that the menu reads would be one place, and a menu that reads a
   table of actions would be another. Contextual actions (such as `Delete`) are removed from the
   global menu and managed by the unified context table (Option D), leaving only universal actions
-  (`Undo`, `Redo`) in the Edit menu.
+  (`Undo`, `Redo`, `Copy as Markdown`) in the Edit menu.
 - **What the status bar says.** The contextual two-row bar format and its idle and selection content
   are settled by [#279](https://github.com/andresmoschini/monospace/issues/279). The non-binding
   design direction and three-stage roadmap for the remaining contextual states and connector editing
