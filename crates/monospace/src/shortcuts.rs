@@ -196,6 +196,17 @@ const SHORTCUTS: &[Shortcut] = &[
         reply: Reply::Act(Action::Redo),
         reach: Reach::Unclaimed,
     },
+    // **The shifted character, not `m` with `SHIFT` set**, matching `Ctrl+Shift+Z` and
+    // `Ctrl+Shift+Q` above; `Alt+M` provides a terminal-safe alias when `Ctrl+Shift+M` is folded.
+    Shortcut {
+        primary: KeyChord::new(
+            KeyCode::Char('M'),
+            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+        ),
+        aliases: &[KeyChord::new(KeyCode::Char('m'), KeyModifiers::ALT)],
+        reply: Reply::Act(Action::CopyMarkdown),
+        reach: Reach::Unclaimed,
+    },
     Shortcut {
         primary: KeyChord::new(KeyCode::Char('f'), KeyModifiers::CONTROL),
         aliases: &[],
@@ -303,8 +314,8 @@ pub(crate) fn events_unclaimed() -> Vec<Event> {
     events_at(Reach::Unclaimed)
 }
 
-/// How every active shortcut (primary and alias) is written for a reader: `Ctrl+` and then
-/// `Shift+`, in that order, then the character the key carries in upper case.
+/// How every active shortcut (primary and alias) is written for a reader: `Ctrl+`, `Alt+`, and
+/// then `Shift+`, in that order, then the character the key carries in upper case (or arrow glyph).
 ///
 /// Compiled for tests alone: it is what holds the README's table to this one. A row that is not a
 /// character is refused rather than given a `Debug` name nobody chose — the next row of that kind
@@ -479,6 +490,7 @@ mod tests {
                 "Ctrl+Q",
                 "Ctrl+Z",
                 "Ctrl+Shift+Z",
+                "Ctrl+Shift+M",
                 "Ctrl+F",
                 "Alt+↑",
                 "Alt+↓",
@@ -502,6 +514,8 @@ mod tests {
                 "Ctrl+Z",
                 "Ctrl+Shift+Z",
                 "Ctrl+Y",
+                "Ctrl+Shift+M",
+                "Alt+M",
                 "Ctrl+F",
                 "Alt+↑",
                 "Alt+↓",
@@ -552,5 +566,22 @@ mod tests {
             Reply::Act(Action::Redo)
         ));
         assert!(matches!(handle_always(&ctrl_y), Reply::Ignored));
+    }
+
+    #[test]
+    fn ctrl_shift_m_and_alt_m_are_unclaimed_copy_markdown_shortcuts() {
+        let ctrl_shift_m = key(
+            KeyCode::Char('M'),
+            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+        );
+        let alt_m = key(KeyCode::Char('m'), KeyModifiers::ALT);
+
+        for event in [ctrl_shift_m, alt_m] {
+            assert!(matches!(
+                handle_unclaimed(&event),
+                Reply::Act(Action::CopyMarkdown)
+            ));
+            assert!(matches!(handle_always(&event), Reply::Ignored));
+        }
     }
 }

@@ -1313,8 +1313,8 @@ mod tests {
         );
     }
 
-    /// **The Edit drop-down lists Undo and Redo in that order**, each with the shortcut the table
-    /// answers to.
+    /// **The Edit drop-down lists Undo, Redo, and Copy as Markdown in that order**, each with the
+    /// shortcut the table answers to.
     #[test]
     fn the_edit_drop_down() {
         let mut state = a_state();

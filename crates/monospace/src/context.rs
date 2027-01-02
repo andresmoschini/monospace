@@ -6,6 +6,7 @@
 use monospace_core::GlyphCatalog;
 use rat_salsa::{SalsaAppContext, SalsaContext};
 
+use crate::clipboard::{ClipboardSink, SystemClipboardSink};
 use crate::config::Config;
 use crate::event::AppEvent;
 use crate::vocabulary::AppError;
@@ -22,21 +23,41 @@ pub(crate) struct AppGlobal {
     /// The glyphs the diagram is drawn with, read once at startup like the configuration.
     pub catalog: GlyphCatalog,
 
+    /// Destination for clipboard copy actions (local clipboard plus terminal OSC-52 in
+    /// production; injectable in tests).
+    clipboard: Box<dyn ClipboardSink>,
+
     /// The failure the error handler took, kept to be written out with the terminal back.
     failure: Option<AppError>,
 }
 
 impl AppGlobal {
-    /// Builds the global from its configuration. The loop installs the context itself, before
-    /// `init` is called.
+    /// Builds the global from its configuration using the production clipboard sink. The loop
+    /// installs the context itself, before `init` is called.
     #[must_use]
     pub(crate) fn new(cfg: Config, catalog: GlyphCatalog) -> Self {
+        Self::with_clipboard(cfg, catalog, SystemClipboardSink)
+    }
+
+    /// Builds the global with an explicit [`ClipboardSink`] implementation.
+    #[must_use]
+    pub(crate) fn with_clipboard(
+        cfg: Config,
+        catalog: GlyphCatalog,
+        clipboard: impl ClipboardSink + 'static,
+    ) -> Self {
         Self {
             ctx: SalsaAppContext::default(),
             cfg,
             catalog,
+            clipboard: Box::new(clipboard),
             failure: None,
         }
+    }
+
+    /// Copies `text` to the configured clipboard sink.
+    pub(crate) fn copy_to_clipboard(&self, text: &str) -> Result<(), AppError> {
+        self.clipboard.copy(text)
     }
 
     /// Keeps the failure the error handler was given.

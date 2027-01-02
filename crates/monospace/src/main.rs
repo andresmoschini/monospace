@@ -11,6 +11,7 @@ mod about;
 mod callbacks;
 mod camera;
 mod chrome;
+mod clipboard;
 mod config;
 mod context;
 mod context_table;
@@ -185,20 +186,35 @@ pub(crate) fn save(path: &str, session: &Session) -> Result<(), AppError> {
 /// **The path is part of every failure**: an empty path, an unrepresentable span and a file that
 /// cannot be written all name it, so the error dialog can show `{path}: {error}` directly. An
 /// empty diagram writes an empty file `""`.
-pub(crate) fn export_text(path: &str, session: &Session) -> Result<(), AppError> {
+pub(crate) fn export_text(
+    path: &str,
+    session: &Session,
+    catalog: &monospace_core::GlyphCatalog,
+) -> Result<(), AppError> {
     if path.is_empty() {
         return Err(": a file name is needed".into());
     }
 
-    let text =
-        render_diagram_text(session.diagram()).map_err(|error| format!("{path}: {error}"))?;
+    let text = render_session_text(session, catalog).map_err(|error| format!("{path}: {error}"))?;
     std::fs::write(path, text).map_err(|error| format!("{path}: {error}"))?;
     Ok(())
 }
 
+/// Renders `session`'s current diagram over its tight [`monospace_core::FootprintSink`] bounding
+/// box, or returns `""` when nothing is drawn.
+pub(crate) fn render_session_text(
+    session: &Session,
+    catalog: &monospace_core::GlyphCatalog,
+) -> Result<String, AppError> {
+    render_diagram_text(session.diagram(), catalog)
+}
+
 /// Renders `diagram` over its tight [`monospace_core::FootprintSink`] bounding box, or returns `""`
 /// when empty.
-fn render_diagram_text(diagram: &monospace_diagram::Diagram) -> Result<String, AppError> {
+fn render_diagram_text(
+    diagram: &monospace_diagram::Diagram,
+    catalog: &monospace_core::GlyphCatalog,
+) -> Result<String, AppError> {
     use monospace_core::{Buffer, FootprintSink, Pos, Size, Window};
 
     let mut measure_buf = Buffer::new(Window {
@@ -228,8 +244,7 @@ fn render_diagram_text(diagram: &monospace_diagram::Diagram) -> Result<String, A
     let mut buffer = Buffer::new(window);
     diagram.draw(&mut buffer);
 
-    let catalog = monospace_glyph_sets::all();
-    Ok(monospace_core::render(&buffer, &catalog, window))
+    Ok(monospace_core::render(&buffer, catalog, window))
 }
 
 #[cfg(test)]
@@ -347,7 +362,8 @@ mod tests {
     #[test]
     fn exporting_to_an_empty_path_fails_naming_empty_prefix() {
         let session = start(None).expect("blank session starts");
-        let Err(error) = export_text("", &session) else {
+        let catalog = monospace_glyph_sets::all();
+        let Err(error) = export_text("", &session, &catalog) else {
             panic!("exporting to an empty path succeeded");
         };
         assert_eq!(error.to_string(), ": a file name is needed");
@@ -356,13 +372,14 @@ mod tests {
     #[test]
     fn exporting_an_empty_diagram_writes_an_empty_file() {
         let session = start(None).expect("blank session starts");
+        let catalog = monospace_glyph_sets::all();
         let path = std::env::temp_dir().join(format!(
             "monospace-test-export-empty-{}.txt",
             std::process::id()
         ));
         let path_str = path.to_str().expect("valid utf8");
 
-        assert!(export_text(path_str, &session).is_ok());
+        assert!(export_text(path_str, &session, &catalog).is_ok());
         let read = std::fs::read_to_string(&path).expect("file was written");
         assert_eq!(read, "");
 
@@ -381,6 +398,7 @@ mod tests {
         );
         let session =
             start(Some(description.to_str().expect("valid utf8"))).expect("session starts");
+        let catalog = monospace_glyph_sets::all();
         let path = std::env::temp_dir().join(format!(
             "monospace-test-export-box-{}.txt",
             std::process::id()
@@ -388,7 +406,7 @@ mod tests {
         let path_str = path.to_str().expect("valid utf8");
         std::fs::write(&path, "old content").expect("temp file is writable");
 
-        assert!(export_text(path_str, &session).is_ok());
+        assert!(export_text(path_str, &session, &catalog).is_ok());
         let read = std::fs::read_to_string(&path).expect("file was written");
         assert_eq!(read, "┌────┐\n│Node│\n└────┘\n");
 
