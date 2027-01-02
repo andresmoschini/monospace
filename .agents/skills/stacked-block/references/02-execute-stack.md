@@ -140,8 +140,8 @@ Each branch subagent returns **<=10 lines** with these minimum fields:
 - `blockers`: none, or concrete blocker / deviation recorded in `04-plan-de-commits.md`
 
 When the stack finishes, the coordinator outputs a concise summary table ordered **bottom-up** (from
-the base PR targeting `main` or the agreed base up to the tip): `| PR | Branch | Base | Gate (`cargo
-xtask check`) | Notes / Deviations |` plus explicit confirmation that no PR was merged, no deploy
-ran, no `--no-verify` was used, no dependencies were added, and `04-plan-de-commits.md` was not
-committed. Close by pointing explicitly to `prompts-post-stack/ps1-revisor-pr.md` as the next step
-once CI workflows finish on the opened PRs.
+the base PR targeting `main` or the agreed base up to the tip):
+``| PR | Branch | Base | Gate (`cargo xtask check`) | Notes / Deviations |`` plus explicit
+confirmation that no PR was merged, no deploy ran, no `--no-verify` was used, no dependencies were
+added, and `04-plan-de-commits.md` was not committed. Close by pointing explicitly to
+`prompts-post-stack/ps1-revisor-pr.md` as the next step once CI workflows finish on the opened PRs.
