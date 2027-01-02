@@ -227,6 +227,15 @@ fn apply(action: &Action, state: &mut AppState) {
 
         Action::Redo => state.diagram_mut().redo(),
 
+        // **Viewport navigation changes no session and keeps selection and sub-mode intact.**
+        Action::CenterView => {
+            state.diagram_mut().center_on_footprint();
+        }
+
+        Action::Pan { dx, dy } => {
+            state.diagram_mut().pan_by(*dx, *dy);
+        }
+
         Action::Command(command) => {
             let _ = perform_command(command.clone(), state);
         }
@@ -296,14 +305,15 @@ fn apply(action: &Action, state: &mut AppState) {
         // **The path is read and parsed before anything changes**: a file that cannot be read or
         // parsed leaves the active session intact and reports the failure via `ShowError`. On
         // success, the diagram replaces the canvas atomically as one reversible `Affected::Whole`
-        // step (`Batch([Clear, Import])`) and resets the scroll origin to `(0, 0)`.
+        // step (`Batch([Clear, Import])`), resetting the scroll origin to `(0, 0)` and centering
+        // on the footprint if it falls completely outside the initial viewport.
         Action::OpenFile(path) => match crate::load_diagram(path) {
             Ok(diagram) => {
                 let batch = Command::Batch {
                     commands: vec![Command::Clear, Command::Import { diagram }],
                 };
                 if !matches!(perform_command(batch, state), PerformResult::Invalid(_)) {
-                    state.diagram_mut().reset_origin();
+                    state.diagram_mut().position_after_open();
                 }
             }
             Err(error) => apply(&Action::ShowError(error.to_string()), state),
@@ -323,14 +333,15 @@ fn apply(action: &Action, state: &mut AppState) {
 
         // **Parses the built-in demonstration and replaces the canvas atomically** as one reversible
         // `Affected::Whole` step (`Batch([Clear, Import])`), resetting the scroll origin to
-        // `(0, 0)`. On failure, the active session stays intact and reports via `ShowError`.
+        // `(0, 0)` and centering on the footprint if it falls completely outside the viewport. On
+        // failure, the active session stays intact and reports via `ShowError`.
         Action::OpenDemo => match crate::demo_diagram() {
             Ok(diagram) => {
                 let batch = Command::Batch {
                     commands: vec![Command::Clear, Command::Import { diagram }],
                 };
                 if !matches!(perform_command(batch, state), PerformResult::Invalid(_)) {
-                    state.diagram_mut().reset_origin();
+                    state.diagram_mut().position_after_open();
                 }
             }
             Err(error) => apply(&Action::ShowError(error.to_string()), state),
@@ -3384,10 +3395,10 @@ mod tests {
         );
     }
 
-    /// **A figure moved past the window's edge is not drawn** (D2): its cells fall outside the
-    /// window, and the frame draws what the window holds, which is nothing.
+    /// **Moving a figure past the viewport's left edge auto-follows into negative coordinates**,
+    /// keeping the moved figure visible at the viewport's edge rather than clipping it away.
     #[test]
-    fn a_frame_after_a_move_out_of_the_window_draws_nothing() {
+    fn a_frame_after_a_move_past_the_left_edge_auto_follows_into_negative_coordinates() {
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
 
@@ -3397,25 +3408,29 @@ mod tests {
         let _ = draw(&mut state);
 
         assert!(state.diagram().can_undo(), "the presses recorded no step");
-
-        // The region's own border is a box too, so the window is what is asked: no offset of the
-        // drawing answers a glyph, and the copy therefore writes none.
+        assert_eq!(
+            state.diagram().origin(),
+            Pos { x: -5, y: 0 },
+            "auto-follow did not shift the origin to keep the moved box visible"
+        );
         let catalog = monospace_glyph_sets::all();
-        for y in 0..6 {
-            for x in 0..38 {
-                assert!(
-                    state.diagram().glyph(Offset { x, y }, &catalog).is_none(),
-                    "({x}, {y}) still draws the figure that left the window"
-                );
-            }
-        }
+        assert_eq!(
+            state.diagram().glyph(Offset { x: 0, y: 1 }, &catalog),
+            Some("┌"),
+            "the moved box's top-left corner is not visible at the viewport's left edge"
+        );
     }
 
     /// **`Alt` and a label's character gives the bar the keyboard and opens that label's
     /// drop-down in one press** (D4), from the region.
     #[test]
     fn alt_and_a_labels_character_opens_that_labels_drop_down() {
-        for (label, text) in [('f', "Quit"), ('e', "Undo"), ('h', "About")] {
+        for (label, text) in [
+            ('f', "Quit"),
+            ('e', "Undo"),
+            ('v', "Center View"),
+            ('h', "About"),
+        ] {
             let mut state = a_drawn_state();
             assert_eq!(
                 state.chrome().leaf(),
@@ -5378,7 +5393,7 @@ mod tests {
         let _ = send(&wheel(MouseEventKind::ScrollDown, 5, 4), &mut state);
         assert_eq!(
             state.diagram().origin(),
-            Pos { x: 0, y: 1 },
+            Pos { x: 1, y: 1 },
             "the wheel did not move the view, so the test proves nothing"
         );
 
@@ -5391,7 +5406,7 @@ mod tests {
         );
         assert_eq!(
             state.diagram().origin(),
-            Pos { x: 0, y: 1 },
+            Pos { x: 1, y: 1 },
             "the undo restored a view"
         );
 
@@ -5404,7 +5419,7 @@ mod tests {
         );
         assert_eq!(
             state.diagram().origin(),
-            Pos { x: 0, y: 1 },
+            Pos { x: 1, y: 1 },
             "the redo restored a view"
         );
     }
@@ -5872,5 +5887,214 @@ mod tests {
                 "error dialog should explain attached-connector rejection: {screen}"
             );
         }
+    }
+
+    #[test]
+    fn ctrl_f_and_alt_arrows_work_in_idle_selection_multi_and_sub_modes_without_history() {
+        // 1. IDLE: Alt+Arrows pan (2 cols H, 1 row V) and Ctrl+F centers on footprint.
+        let mut state = a_drawn_state_over(A_BOX);
+        assert_eq!(state.diagram().origin(), Pos { x: 0, y: 0 });
+
+        assert!(matches!(
+            send(&key_with(KeyCode::Left, KeyModifiers::ALT), &mut state),
+            Control::Changed
+        ));
+        assert_eq!(state.diagram().origin(), Pos { x: -2, y: 0 });
+        assert!(matches!(
+            send(&key_with(KeyCode::Up, KeyModifiers::ALT), &mut state),
+            Control::Changed
+        ));
+        assert_eq!(state.diagram().origin(), Pos { x: -2, y: -1 });
+        assert!(matches!(
+            send(&key_with(KeyCode::Right, KeyModifiers::ALT), &mut state),
+            Control::Changed
+        ));
+        assert_eq!(state.diagram().origin(), Pos { x: 0, y: -1 });
+        assert!(matches!(
+            send(&key_with(KeyCode::Down, KeyModifiers::ALT), &mut state),
+            Control::Changed
+        ));
+        assert_eq!(state.diagram().origin(), Pos { x: 0, y: 0 });
+        assert!(!state.diagram().can_undo());
+
+        // Ctrl+F centers A_BOX [2..=5, 1..=3] inside 38×5 viewport -> (-15, 0).
+        assert!(matches!(
+            send(
+                &key_with(KeyCode::Char('f'), KeyModifiers::CONTROL),
+                &mut state
+            ),
+            Control::Changed
+        ));
+        assert_eq!(state.diagram().origin(), Pos { x: -15, y: 0 });
+        assert!(!state.diagram().can_undo());
+
+        // Bare `f` stays free (reserved for future #306 Fill) and is ignored.
+        assert!(matches!(
+            send(&key(KeyCode::Char('f')), &mut state),
+            Control::Continue
+        ));
+        assert_eq!(state.diagram().origin(), Pos { x: -15, y: 0 });
+
+        // 2. SELECTION + OrderMode: Alt+Arrows and Ctrl+F preserve selection and sub-mode.
+        let mut state = a_drawn_state_over(A_BOX);
+        let box_id = ShapeId::new(NonZeroU16::new(1).unwrap());
+        state.diagram_mut().select(Some(box_id));
+        state.diagram_mut().set_sub_mode(Some(SubMode::OrderMode));
+
+        assert!(matches!(
+            send(&key_with(KeyCode::Right, KeyModifiers::ALT), &mut state),
+            Control::Changed
+        ));
+        assert_eq!(state.diagram().origin(), Pos { x: 2, y: 0 });
+        assert_eq!(state.diagram().selected(), Some(box_id));
+        assert_eq!(state.diagram().sub_mode(), Some(SubMode::OrderMode));
+
+        assert!(matches!(
+            send(
+                &key_with(KeyCode::Char('f'), KeyModifiers::CONTROL),
+                &mut state
+            ),
+            Control::Changed
+        ));
+        assert_eq!(state.diagram().origin(), Pos { x: -15, y: 0 });
+        assert_eq!(state.diagram().selected(), Some(box_id));
+        assert_eq!(state.diagram().sub_mode(), Some(SubMode::OrderMode));
+        assert!(!state.diagram().can_undo());
+
+        // 3. Endpoint sub-mode: Alt+Arrows and Ctrl+F preserve connector selection and Endpoint sub-mode.
+        let mut conn_state = a_drawn_state_over(A_CONNECTOR);
+        let conn_id = ShapeId::new(NonZeroU16::new(1).unwrap());
+        conn_state.diagram_mut().select(Some(conn_id));
+        conn_state
+            .diagram_mut()
+            .set_sub_mode(Some(SubMode::Endpoint(End::From)));
+
+        assert!(matches!(
+            send(&key_with(KeyCode::Down, KeyModifiers::ALT), &mut conn_state),
+            Control::Changed
+        ));
+        assert_eq!(conn_state.diagram().origin(), Pos { x: 0, y: 1 });
+        assert_eq!(conn_state.diagram().selected(), Some(conn_id));
+        assert_eq!(
+            conn_state.diagram().sub_mode(),
+            Some(SubMode::Endpoint(End::From))
+        );
+
+        assert!(matches!(
+            send(
+                &key_with(KeyCode::Char('f'), KeyModifiers::CONTROL),
+                &mut conn_state,
+            ),
+            Control::Changed
+        ));
+        assert_eq!(conn_state.diagram().selected(), Some(conn_id));
+        assert_eq!(
+            conn_state.diagram().sub_mode(),
+            Some(SubMode::Endpoint(End::From))
+        );
+        assert!(!conn_state.diagram().can_undo());
+    }
+
+    #[test]
+    fn view_menu_entries_match_shortcuts_and_are_blocked_when_a_modal_is_open() {
+        let mut state = a_drawn_state_over(A_BOX);
+        let outcome = take_the_entry(&mut state, 'v', "Pan Right");
+        assert!(matches!(outcome, Control::Changed));
+        assert_eq!(state.diagram().origin(), Pos { x: 2, y: 0 });
+        assert_eq!(state.chrome().leaf(), Focus::Region);
+        assert!(!state.chrome().popup_active());
+
+        let outcome = take_the_entry(&mut state, 'v', "Center View");
+        assert!(matches!(outcome, Control::Changed));
+        assert_eq!(state.diagram().origin(), Pos { x: -15, y: 0 });
+        assert_eq!(state.chrome().leaf(), Focus::Region);
+
+        // Open a modal (About dialog): Ctrl+F and Alt+Right must not move the camera.
+        open_the_about_dialog(&mut state);
+        let before = state.diagram().origin();
+        let _ = send(&key_with(KeyCode::Right, KeyModifiers::ALT), &mut state);
+        let _ = send(
+            &key_with(KeyCode::Char('f'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert_eq!(
+            state.diagram().origin(),
+            before,
+            "View shortcuts must be blocked while a modal dialog is open"
+        );
+    }
+
+    #[test]
+    fn open_keeps_origin_at_zero_when_visible_and_centers_when_outside_viewport_while_new_stays_zero()
+     {
+        // 1. Open diagram inside viewport at (0, 0) -> stays at (0, 0).
+        let in_view_path = write_description("open-in-view", A_BOX);
+        let mut state = a_drawn_state_over(A_BOX);
+        state.diagram_mut().pan_by(10, 6);
+        open_the_open_dialog(&mut state);
+        state
+            .open_mut()
+            .get_mut()
+            .expect("open dialog is up")
+            .set_path(in_view_path.to_str().expect("UTF-8 temp path"));
+        let _ = send(&key(KeyCode::Enter), &mut state);
+        assert_eq!(
+            state.diagram().origin(),
+            Pos { x: 0, y: 0 },
+            "Open with diagram intersecting [0..w, 0..h) should stay at (0, 0)"
+        );
+
+        // 2. Open diagram completely outside viewport (far positive) -> centers on footprint.
+        let far_box = r#"{
+            "next_id": 2,
+            "shapes": [ { "kind": "box", "id": 1, "at": { "x": 100, "y": 50 },
+                          "size": { "width": 4, "height": 3 }, "stroke": "light" } ]
+        }"#;
+        let far_path = write_description("open-far-away", far_box);
+        open_the_open_dialog(&mut state);
+        state
+            .open_mut()
+            .get_mut()
+            .expect("open dialog is up")
+            .set_path(far_path.to_str().expect("UTF-8 temp path"));
+        let _ = send(&key(KeyCode::Enter), &mut state);
+        // Box [100..=103, 50..=52] centered in 38×5 viewport -> (100 + (4-38)/2, 50 + (3-5)/2) = (83, 49).
+        assert_eq!(
+            state.diagram().origin(),
+            Pos { x: 83, y: 49 },
+            "Open with diagram outside [0..w, 0..h) should center on footprint"
+        );
+
+        // 3. Open diagram completely outside viewport (negative coordinates) -> centers on footprint.
+        let neg_box = r#"{
+            "next_id": 2,
+            "shapes": [ { "kind": "box", "id": 1, "at": { "x": -30, "y": -20 },
+                          "size": { "width": 4, "height": 3 }, "stroke": "light" } ]
+        }"#;
+        let neg_path = write_description("open-negative", neg_box);
+        open_the_open_dialog(&mut state);
+        state
+            .open_mut()
+            .get_mut()
+            .expect("open dialog is up")
+            .set_path(neg_path.to_str().expect("UTF-8 temp path"));
+        let _ = send(&key(KeyCode::Enter), &mut state);
+        // Box [-30..=-27, -20..=-18] centered in 38×5 -> (-47, -21).
+        assert_eq!(
+            state.diagram().origin(),
+            Pos { x: -47, y: -21 },
+            "Open with negative-coordinate diagram outside [0..w, 0..h) should center on footprint"
+        );
+
+        // 4. New from panned/centered state always resets to (0, 0).
+        let _ = send(
+            &key_with(KeyCode::Char('n'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert_eq!(
+            state.diagram().origin(),
+            Pos { x: 0, y: 0 },
+            "New must keep origin at (0, 0)"
+        );
     }
 }

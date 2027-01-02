@@ -9,6 +9,7 @@
 
 mod about;
 mod callbacks;
+mod camera;
 mod chrome;
 mod config;
 mod context;

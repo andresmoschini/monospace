@@ -1333,6 +1333,26 @@ mod tests {
         );
     }
 
+    /// **The View drop-down lists Center View and the four Pan entries in order**, each with the
+    /// shortcut the table answers to.
+    #[test]
+    fn the_view_drop_down() {
+        let mut state = a_state();
+        let global = a_global();
+        let area = Rect::new(0, 0, WIDTH, HEIGHT);
+
+        open_the_drop_down(&mut state, &global, 'v');
+        let buffer = paint(&mut state, &global, WIDTH, HEIGHT);
+
+        snap(
+            "the_view_drop_down",
+            &format!(
+                "the View drop-down open over the region, {WIDTH}x{HEIGHT}\n{}",
+                described(&buffer, regions(area))
+            ),
+        );
+    }
+
     #[test]
     fn the_status_bar_below_the_region() {
         let mut state = a_state();

@@ -69,9 +69,10 @@ the bottom (the top row for diagram or shape status, the bottom row for contextu
 whatever the size of the screen; the region between them takes the rest of it, and a screen too
 short to hold the three of them gives the region what is left over. The bar offers the menus —
 `File` (holding `New`, `Open`, `Save`, `Export as Text`, `Open Demo`, and `Quit`), `Edit` (holding
-`Undo` and `Redo`), and `Help` (holding `About`). `Delete` is not a menu entry: it is a contextual
-action of the selected figure on the canvas and is offered in the status bar's command row rather
-than in the global menu.
+`Undo` and `Redo`), `View` (holding `Center View`, `Pan Up`, `Pan Down`, `Pan Left`, and
+`Pan Right`), and `Help` (holding `About`). `Delete` is not a menu entry: it is a contextual action
+of the selected figure on the canvas and is offered in the status bar's command row rather than in
+the global menu.
 
 **Every cell of the screen is painted on every frame.** The terminal diffs against the previous
 frame rather than clearing, so a cell that is not painted keeps whatever was last in it. The frame
@@ -142,9 +143,12 @@ in place rather than discarding its history: `New` runs `Command::Clear`, while 
 `OpenDemo` parse the description first and then run an atomic `Command::Batch([Clear, Import])`
 step. Each records one reversible `Affected::Whole` step (clearing selection and any active
 sub-mode) whenever the diagram changes, acts as a no-op on the session when the diagram is
-unchanged, and resets the scroll origin to `(0, 0)`. Saving via `SaveFile` writes the description to
-disk and exporting via `ExportTextFile` renders the diagram over its footprint to plain text; both
-leave the session, its selection, and its history untouched.
+unchanged, and resets the scroll origin to `(0, 0)` — and on `OpenFile` and `OpenDemo`, if the
+loaded diagram is non-empty and its footprint falls completely outside the initial viewport
+`[0..w, 0..h)` (when the interior is non-empty), centers the viewport on that footprint instead.
+Saving via `SaveFile` writes the description to disk and exporting via `ExportTextFile` renders the
+diagram over its footprint to plain text; both leave the session, its selection, and its history
+untouched.
 
 **The drawing of the last frame is kept because a click is a question about it.** A click on the
 diagram asks which shape decided the position it landed on, and the answer belongs to the drawing
@@ -155,18 +159,33 @@ is kept beside it because the status bar is drawn after the region and speaks ab
 drawing. **It is not the document** — the diagram is the document, the drawing is one rendering of
 it, and keeping it changes nothing about what a person can undo.
 
-**The scroll origin is what survives a frame, and each bar's offset is derived from it.** The
-content is the smallest rectangle holding the drawing's footprint and the window at `(0, 0)` — the
-first screen, which is where the view opens — so on each axis the origin lies in
-`[min(0, first), max(0, last − window + 1)]`, and every frame puts it at the nearest value of that
-range. A drawing inside the first screen does not scroll, one away from the origin still opens
-there, and a content change does not carry the view unless the content no longer holds it. **The
-offset a bar shows is derived rather than kept** — the origin counted from the content's first cell
-— because a person's place is a place in the plane rather than a distance from a figure: a content
-change that moved the drawing's first cell would otherwise carry the view with it. **The measurement
-comes first**: the window a frame draws through depends on the drawing rather than the other way
-round, so the frame measures the session into a window of no size, clamps the origin, and draws at
-it.
+**The scroll origin is a free `i16` camera, and each bar's offset is derived from it** (amending
+[#176](https://github.com/andresmoschini/monospace/issues/176) for
+[#237](https://github.com/andresmoschini/monospace/issues/237)). The view opens at `(0, 0)` and may
+move freely anywhere within the `i16` plane (clamping only to `i16::MIN..=i16::MAX` with saturating
+arithmetic so coordinates never overflow, including negative origins and centering small diagrams).
+Each axis's scrollbar range is derived from
+`footprint ∪ first_screen((0, 0), window) ∪ current_viewport(origin, window)`: when the diagram's
+footprint and the current viewport both fit inside the first screen, the range has zero span and the
+bar collapses (preserving the plain border at rest); when the diagram extends past the first screen
+or the camera has panned away, the bar spans the union so wheel scrolling and thumb drags remain
+coherent. Removing figures does not snap the camera back to `(0, 0)`. **The offset a bar shows is
+derived rather than kept** — the origin counted from the range's first cell — because a person's
+place is a place in the plane rather than a distance from a figure. **Single draw per frame**:
+because the free camera does not clamp `origin` during `redraw`, each frame traverses the diagram
+once through `FootprintSink`, captures `footprint`, and synchronizes both scrollbars from the
+captured footprint. **Orthogonal scrollbar updates**: applying a `ScrollOutcome` updates only the
+axis it belongs to (vertical scroll updates only `origin.y`; horizontal scroll updates only
+`origin.x`) without clobbering the orthogonal axis, and every camera mutation (`pan_by`,
+`center_on_footprint`, `ensure_bounds_visible`, `reset_origin`, and `position_after_open`) keeps
+`hscroll` and `vscroll` synchronized immediately. **`center_on_footprint` guards an empty
+viewport**: when `interior` is `0×0`, centering is a no-op that leaves `origin` untouched; otherwise
+it centers on the diagram's footprint or resets to `(0, 0)` when the diagram is empty. **Auto-follow
+(`ensure_bounds_visible`)**: after geometry-changing mutations (`Move`, `Resize`, `RotateLine`,
+`MoveEndpoint`, creation via `b`/`l`/`c`, and duplication via `Ctrl+D`), the camera shifts `origin`
+by the minimal delta along each axis needed to keep the affected shape's bounds (or the moved
+endpoint's resolved position) visible inside the viewport, leaving `origin` unchanged when already
+visible or while the interior is empty.
 
 **The selection is a set of members and not a rectangle.** The state holds the identities in drawing
 order, and what the frame inverts is recomputed from the drawing of each frame: a resize gives the
@@ -354,9 +373,17 @@ the session is read and never changed and no step is recorded, so an undo or a r
 drawing without restoring a view, and the selection survives the scroll because it is an identity
 rather than a cell. **The bars are asked before the region**, so a press on the border is the bar's
 and not a click on the drawing, and it still gives the region the keyboard, because a press on the
-border is the region's. **No key moves the view**:
-[#237](https://github.com/andresmoschini/monospace/issues/237) decides which keys do and how far a
-press moves, and the plain arrows stay what #179 made them.
+border is the region's. **The `View` menu (`Alt+V`) and its global shortcuts also move the view**
+([#237](https://github.com/andresmoschini/monospace/issues/237)): `View > Center View` (`Ctrl+F`)
+emits `Action::CenterView` to center on the diagram footprint (or reset to `(0, 0)` when empty),
+while `View > Pan Up` (`Alt+↑`), `View > Pan Down` (`Alt+↓`), `View > Pan Left` (`Alt+←`), and
+`View > Pan Right` (`Alt+→`) emit `Action::Pan` (2 columns horizontal, 1 row vertical, saturating at
+`i16` bounds). All five are registered in `shortcuts` with `Reach::Unclaimed`, so they work across
+`IDLE`, selection, multi-selection, and sub-modes without changing selection, sub-mode, or undo
+history, remain blocked while any modal overlay is open, keep the contextual status bar free of a
+`VIEW:` block, and leave bare `f` free for
+[#306](https://github.com/andresmoschini/monospace/issues/306) (Fill). Plain arrows stay what #179
+made them.
 
 **A multi-selection is inert to editing actions until a later slice makes an action work on it**
 ([#378](https://github.com/andresmoschini/monospace/issues/378)). With more than one member the
@@ -521,12 +548,13 @@ sub-mode (such as `STROKE_SELECT`) is active:
 2. Any key the context table does not offer answers `Reply::Ignored`. The routing chain in
    `callbacks::route` offers the event to `shortcuts::handle_unclaimed`, allowing universal
    shortcuts (`Ctrl+Z` Undo, `Ctrl+Shift+Z` and `Ctrl+Y` Redo, `Ctrl+S` Save, `Ctrl+Q` Quit,
-   `Ctrl+N` New, `Ctrl+O` Open) to be carried out without coupling the context table to the shortcut
-   table. Keys unclaimed by any layer are ignored by the application (`Control::Continue`),
-   preserving the active sub-mode and canvas state without unwanted mutation. The forced exit
-   `Ctrl+Shift+Q` is `Reach::Always` and is answered before the region, so it is not part of this
-   rule. A history walk selects the figure a single-target step touched — or clears selection for a
-   whole-diagram step (`Affected::Whole`, #478) — and drops any active sub-mode
+   `Ctrl+N` New, `Ctrl+O` Open, `Ctrl+F` Center View, and `Alt+↑`/`Alt+↓`/`Alt+←`/`Alt+→` Pan) to be
+   carried out without coupling the context table to the shortcut table. Keys unclaimed by any layer
+   are ignored by the application (`Control::Continue`), preserving the active sub-mode and canvas
+   state without unwanted mutation. The forced exit `Ctrl+Shift+Q` is `Reach::Always` and is
+   answered before the region, so it is not part of this rule. A history walk selects the figure a
+   single-target step touched — or clears selection for a whole-diagram step (`Affected::Whole`,
+   #478) — and drops any active sub-mode
    ([#299](https://github.com/andresmoschini/monospace/issues/299)).
 
 **A sub-mode ends when the thing it edits stops being the thing selected, and a walk ends it whether
@@ -554,8 +582,8 @@ and the next frame inverts the cells it now owns. **An arrow with nothing select
 (`Control::Continue`) and dispatches no command: the selection is what the arrow is about, and the
 bar offers only selection while nothing is selected. **The arrows are the region's only while it
 holds the keyboard**, and the application names no position and clamps nothing — what a displacement
-does to a reference is `docs/diagram-model.md` §4's, and a figure moved past the window's edge is
-not drawn.
+does to a reference is `docs/diagram-model.md` §4's, and moving a figure past a viewport edge
+auto-follows `origin` by the minimal delta so the figure stays visible.
 
 **`Shift` with cursor keys resizes the selected figure, dispatched as `Command::Resize`.** A press
 of `Shift` plus an arrow while the region holds the keyboard and a box is selected resizes the box
@@ -638,17 +666,19 @@ and any active sub-mode, and records one `Affected::Whole` step that `Ctrl+Z` re
 canvas is already empty, it is a no-op on the session and records no step. Taking `File > Open Demo`
 is the action `OpenDemo`, which parses the built-in demonstration first and applies it via an atomic
 `Command::Batch([Clear, Import])` step, clearing selection and any active sub-mode, resetting the
-scroll origin to `(0, 0)`, and recording one reversible `Affected::Whole` step; on parse failure,
-the active session stays intact and reports via `ShowError(String)`.
+scroll origin to `(0, 0)` (and centering on the footprint if a non-empty diagram falls completely
+outside the viewport at `(0, 0)`), and recording one reversible `Affected::Whole` step; on parse
+failure, the active session stays intact and reports via `ShowError(String)`.
 
 **`Open` is the chrome's own, and `OpenFile` is the load.** Taking `File > Open` or pressing
 `Ctrl+O` is the action `Open`, which opens the prompt without touching the session; accepting the
 dialog closes it and answers `OpenFile(String)` with the path typed in the field. Carrying out
 `OpenFile(String)` reads and parses the file before touching the session: on success it applies the
 loaded diagram atomically via `Command::Batch([Clear, Import])`, clearing selection and any active
-sub-mode, resetting the scroll origin to `(0, 0)`, and recording one reversible `Affected::Whole`
-step; on any read or parse failure it leaves the active session untouched and opens the message
-dialog via `ShowError(String)`.
+sub-mode, resetting the scroll origin to `(0, 0)` (and centering on the footprint if a non-empty
+diagram falls completely outside the viewport at `(0, 0)`), and recording one reversible
+`Affected::Whole` step; on any read or parse failure it leaves the active session untouched and
+opens the message dialog via `ShowError(String)`.
 
 **`Save` is the chrome's own, and `SaveFile` is the write.** Taking `File > Save` or pressing
 `Ctrl+S` is the action `Save`, which opens the prompt without touching the session; accepting the
@@ -665,15 +695,15 @@ footprint (or produces `""` for an empty diagram) and writes the plain text to t
 the file is written and the current session, selection, and history remain untouched; on any failure
 it leaves the current session untouched and opens the message dialog via `ShowError(String)`.
 
-**A meaning that is carried out leaves the keyboard on the region.** `Undo`, `Redo`, `Command`,
-`Duplicate`, `About`, `New`, `Open`, `OpenFile`, `OpenDemo`, `Save`, `SaveFile`, `ExportText`,
-`ExportTextFile`, `ShowError`, `EditText`, `EditEndpointGlyph`, and `SetEndpointGlyph` are asked for
-with the keyboard on the bar and leave nothing to do there — a walk changes what the drawing shows,
-a removal takes out what was selected, a move displaces it, and the dialog takes the whole screen
-while it is up — so carrying them out puts the leaf back where the person is looking, and the
-drop-down the bar was showing closes with it. **Only two things are not that**: a change of the
-screen, which is `Reply::Repaint` and not a meaning, and the way out, which is not carried out at
-all. The rule is one place and not a line in each action (rule 13 of
+**A meaning that is carried out leaves the keyboard on the region.** `Undo`, `Redo`, `CenterView`,
+`Pan`, `Command`, `Duplicate`, `About`, `New`, `Open`, `OpenFile`, `OpenDemo`, `Save`, `SaveFile`,
+`ExportText`, `ExportTextFile`, `ShowError`, `EditText`, `EditEndpointGlyph`, and `SetEndpointGlyph`
+are asked for with the keyboard on the bar and leave nothing to do there — a walk changes what the
+drawing shows, a removal takes out what was selected, a move displaces it, and the dialog takes the
+whole screen while it is up — so carrying them out puts the leaf back where the person is looking,
+and the drop-down the bar was showing closes with it. **Only two things are not that**: a change of
+the screen, which is `Reply::Repaint` and not a meaning, and the way out, which is not carried out
+at all. The rule is one place and not a line in each action (rule 13 of
 [#189](https://github.com/andresmoschini/monospace/issues/189)).
 
 **`Ctrl+Shift+Q` is not the way out.** It is the forced exit: it ends the application whatever the
@@ -813,7 +843,8 @@ framework's buffer one at a time.
   and record no step (`!can_undo()`).
 - `File > Open Demo` applies `OpenDemo` by parsing the built-in demonstration and running an atomic
   `Command::Batch([Clear, Import])` step on the active session, clearing selection and any active
-  sub-mode, resetting the scroll origin to `(0, 0)`, and recording one `Affected::Whole` step that
+  sub-mode, resetting the scroll origin to `(0, 0)` (and centering on the footprint if a non-empty
+  diagram falls completely outside `[0..w, 0..h)`), and recording one `Affected::Whole` step that
   `Undo` restores and `Redo` re-applies; on failure the active session stays untouched and
   `ShowError` opens the error dialog.
 - Launching with no arguments starts with a blank diagram (`nothing drawn`).
@@ -825,7 +856,8 @@ framework's buffer one at a time.
 - `Ctrl+Q` does nothing while an overlay is up, and a click on the bar behind it reaches nothing.
 - `OpenFile` reads and parses the file before mutating the session: with a valid file it applies the
   diagram atomically via `Command::Batch([Clear, Import])`, clearing selection and any active
-  sub-mode, resetting the scroll origin to `(0, 0)`, and recording one `Affected::Whole` step that
+  sub-mode, resetting the scroll origin to `(0, 0)` (and centering on the footprint if a non-empty
+  diagram falls completely outside `[0..w, 0..h)`), and recording one `Affected::Whole` step that
   `Undo` restores and `Redo` re-applies; on any failure the active session is untouched and
   `ShowError` opens the error dialog.
 - A `CommandError` returned from `Session::try_perform` leaves the active session, selection, and
@@ -885,7 +917,9 @@ framework's buffer one at a time.
 - An arrow while the bar holds the keyboard, or while an overlay is up, moves nothing.
 - A move with a modifier, a release and a repeat move nothing.
 - A carried-out move leaves the keyboard on the region.
-- A figure moved past the window's edge is not drawn.
+- Moving, resizing, rotating, duplicating, creating (`b`/`l`/`c`), or moving a connector endpoint
+  past a viewport edge auto-follows `origin` by the minimal delta so the affected shape or endpoint
+  stays visible, while leaving `origin` unchanged when already visible.
 - `Shift` with an arrow resizes the selected box one cell along the arrow's axis, or a selected line
   one cell along its orientation, records one step, and leaves the selection on it.
 - An unmodified `r` while a line is selected toggles its orientation between horizontal and
@@ -918,9 +952,20 @@ framework's buffer one at a time.
   belong to the text editor, `Ctrl+Enter` and `Ctrl+S` confirm and close the editor, while other
   application shortcuts (`Ctrl+Q`, `Ctrl+O`, `Ctrl+N`) do nothing; `Ctrl+Shift+Q` terminates the
   application even while the editor is up.
-- The view opens at `(0, 0)`, and a drawing inside the first screen does not scroll.
-- On each axis the origin lies in the content's range, and every frame puts it at the nearest value;
-  a content change does not move the view unless the content no longer holds it.
+- The view opens at `(0, 0)`, and a drawing inside the first screen has collapsed scrollbars.
+- The scroll origin moves freely anywhere within the `i16` plane (including negative coordinates and
+  saturating at `i16` limits); removing shapes keeps `origin` where the user left it, each frame
+  renders the diagram once through `FootprintSink`, and each scrollbar range covers
+  `footprint ∪ first_screen((0, 0), window) ∪ current_viewport(origin, window)`.
+- `DiagramState::scrolled` updates only the axis belonging to the received `ScrollOutcome` (vertical
+  updates only `origin.y`; horizontal updates only `origin.x`), and `hscroll`/`vscroll` stay
+  synchronized whenever `origin` changes via pan, center, auto-follow, or reset.
+- The `View` menu (`Alt+V`, between `Edit` and `Help`) offers `Center View` (`Ctrl+F`) and
+  `Pan Up`/`Pan Down`/`Pan Left`/`Pan Right` (`Alt+↑`/`Alt+↓`/`Alt+←`/`Alt+→`: 1 row vertical, 2
+  columns horizontal). All five are `Reach::Unclaimed` global shortcuts that work across `IDLE`,
+  selection, multi-selection, and sub-modes without changing selection, sub-mode, or undo history,
+  are blocked when any modal overlay is open, guard a `0×0` viewport on centering, and leave bare
+  `f` free for `#306` (Fill).
 - The wheel moves the view by a tenth of the window, at least one cell, and `Alt` moves it across; a
   turn the content refuses changes nothing and owes no frame.
 - A bar sits on the region's border, takes no cell from the window, keeps the block's corners, and
@@ -959,8 +1004,9 @@ framework's buffer one at a time.
   Shift+arrows, letters, Delete, Tab, Enter, Home, End, function keys, other digits) is ignored
   (`Reply::Ignored`) and falls through; the chrome's keys are asked before the region.
 - In `StrokeSelect`, a key the unclaimed global shortcut table answers (`Ctrl+Z`, `Ctrl+Shift+Z`,
-  `Ctrl+Y`, `Ctrl+S`, `Ctrl+Q`, `Ctrl+N`, `Ctrl+O`) is ignored by the region (`Reply::Ignored`) and
-  falls through to the global handler; `Ctrl+Shift+Q` is answered before the region.
+  `Ctrl+Y`, `Ctrl+S`, `Ctrl+Q`, `Ctrl+N`, `Ctrl+O`, `Ctrl+F`, `Alt+↑`, `Alt+↓`, `Alt+←`, `Alt+→`) is
+  ignored by the region (`Reply::Ignored`) and falls through to the global handler; `Ctrl+Shift+Q`
+  is answered before the region.
 - A history walk ends an active sub-mode, even when the figure it selects is the one that was
   already selected ([#299](https://github.com/andresmoschini/monospace/issues/299)).
 - Losing or changing the selection (clicking another figure or outside, or removing the selected

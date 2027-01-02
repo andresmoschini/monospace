@@ -4,7 +4,7 @@ description: "A picture of the screen, as the frame paints it. The three regions
 expression: body
 ---
 the Edit drop-down open over the region, 40x10
-File Edit Help
+File Edit View Help
 ┌──┌────────────────────┐──────────────┐
 │  │ Undo        Ctrl+Z │              │
 │  │ Redo  Ctrl+Shift+Z │              │
@@ -15,4 +15,4 @@ File Edit Help
 monospace 0.2.0 · Footprint: nothing dra
 CREATE: [b] Box [l] Line [c] Connector
 the bar is 1 row, the region is 7 rows and the status is 2 rows
-221 of 400 cells are not blank
+225 of 400 cells are not blank
