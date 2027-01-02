@@ -22,6 +22,7 @@ gtag
 HAMT
 insta
 ISIG
+jsdom
 keymap
 kofi
 lastmod

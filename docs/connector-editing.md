@@ -104,19 +104,19 @@ reserved for Stage 3:
 
 ```mermaid
 stateDiagram-v2
-    SELECTED_CONNECTOR --> ENDPOINT_EDIT: "1 (From) or 2 (To)"
-    SELECTED_CONNECTOR --> SELECTED_CONNECTOR: "i (Invert terminals)"
-    ENDPOINT_EDIT --> SELECTED_CONNECTOR: "Esc (Done)"
-    ENDPOINT_EDIT --> ENDPOINT_EDIT: "1 or 2 (Switch endpoint)"
-    ENDPOINT_EDIT --> TERMINAL_SELECT: "t (Terminal)"
-    TERMINAL_SELECT --> ENDPOINT_EDIT: "1..=5 or Esc"
-    ENDPOINT_EDIT --> LEAVING_SELECT: "d (Leaving, detached only)"
-    LEAVING_SELECT --> ENDPOINT_EDIT: "1..=4 or Esc"
-    ENDPOINT_EDIT --> ATTACH_SELECT: "a (detached only)"
-    ATTACH_SELECT --> ENDPOINT_EDIT: "1..=4 or Esc"
-    TERMINAL_SELECT --> GLYPH_PALETTE_DIALOG: "m (More..., Deferred to Stage 3)"
-    GLYPH_PALETTE_DIALOG --> ENDPOINT_EDIT: "Ok"
-    GLYPH_PALETTE_DIALOG --> TERMINAL_SELECT: "Cancel or Esc"
+    SELECTED_CONNECTOR --> ENDPOINT_EDIT: 1 (From) or 2 (To)
+    SELECTED_CONNECTOR --> SELECTED_CONNECTOR: i (Invert terminals)
+    ENDPOINT_EDIT --> SELECTED_CONNECTOR: Esc (Done)
+    ENDPOINT_EDIT --> ENDPOINT_EDIT: 1 or 2 (Switch endpoint)
+    ENDPOINT_EDIT --> TERMINAL_SELECT: t (Terminal)
+    TERMINAL_SELECT --> ENDPOINT_EDIT: 1..=5 or Esc
+    ENDPOINT_EDIT --> LEAVING_SELECT: d (Leaving, detached only)
+    LEAVING_SELECT --> ENDPOINT_EDIT: 1..=4 or Esc
+    ENDPOINT_EDIT --> ATTACH_SELECT: a (detached only)
+    ATTACH_SELECT --> ENDPOINT_EDIT: 1..=4 or Esc
+    TERMINAL_SELECT --> GLYPH_PALETTE_DIALOG: m (More..., Deferred to Stage 3)
+    GLYPH_PALETTE_DIALOG --> ENDPOINT_EDIT: Ok
+    GLYPH_PALETTE_DIALOG --> TERMINAL_SELECT: Cancel or Esc
 ```
 
 > [!NOTE] **Attached and Detached are model states, not UI modes.** In the application

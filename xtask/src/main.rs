@@ -23,6 +23,7 @@ use std::process::{Command, ExitCode};
 mod change;
 mod eol;
 mod hooks;
+mod mermaid;
 mod numbering;
 mod pr;
 mod process;
@@ -40,10 +41,13 @@ const NPM: &str = "npm.cmd";
 #[cfg(not(windows))]
 const NPM: &str = "npm";
 
-/// One step of the quality gate: a label to report it by, and what implements it.
+/// One step of the quality gate: a label to report it by, whether it requires the pinned Node
+/// tooling, and what implements it.
 struct Step {
     /// Short name shown in the output and in the failure summary.
     name: &'static str,
+    /// Whether this step depends on packages installed under `node_modules/`.
+    needs_node_tooling: bool,
     /// What running this step does.
     action: Action,
 }
@@ -85,6 +89,7 @@ enum Action {
 const GATE: &[Step] = &[
     Step {
         name: "fmt",
+        needs_node_tooling: false,
         action: Action::Spawn {
             program: "cargo",
             args: &["fmt", "--all", "--check"],
@@ -92,6 +97,7 @@ const GATE: &[Step] = &[
     },
     Step {
         name: "prettier",
+        needs_node_tooling: true,
         // Invoked from node_modules/.bin rather than through npx, which costs about a second per
         // call for nothing. Formatting and line width for Markdown and JSON are decided here;
         // .editorconfig supplies indentation and line endings, so the editor and this step read the
@@ -108,6 +114,7 @@ const GATE: &[Step] = &[
     },
     Step {
         name: "markdownlint",
+        needs_node_tooling: true,
         // Globs and ignores live in .markdownlint-cli2.jsonc, so this takes no arguments and the
         // configuration has one home. It checks structure only; prettier owns formatting.
         action: Action::Spawn {
@@ -116,7 +123,16 @@ const GATE: &[Step] = &[
         },
     },
     Step {
+        name: "mermaid",
+        needs_node_tooling: true,
+        // Parses every `mermaid` fenced code block in tracked Markdown through one `node` process
+        // backed by `mermaid` and `jsdom`, so syntax errors and unclosed fences fail the gate
+        // instead of rendering broken diagrams on GitHub.
+        action: Action::Here(|root| crate::report_failure(mermaid::check(root))),
+    },
+    Step {
         name: "editorconfig",
+        needs_node_tooling: true,
         // With no file arguments it checks everything git tracks, so it needs no globs and no
         // ignore list of its own. It is the only step that looks at LICENSE, the TOML files and the
         // dotfiles: prettier cannot even infer a parser for those, and rustfmt does not see them.
@@ -130,18 +146,21 @@ const GATE: &[Step] = &[
     },
     Step {
         name: "hooks",
+        needs_node_tooling: false,
         // Asks Git's index directly so a hook added on Windows as 100644, or a hook that lost its
         // `#!/bin/sh` line, fails the gate instead of being silently skipped at commit time.
         action: Action::Here(hooks::check),
     },
     Step {
         name: "numbering",
+        needs_node_tooling: false,
         // It sits beside `editorconfig` rather than with the steps that compile: it reads the
         // tracked tree the way that step does, and costs one `git ls-files` over two directories.
         action: Action::Here(numbering::check),
     },
     Step {
         name: "specs",
+        needs_node_tooling: false,
         // It sits beside `numbering` rather than with the steps that compile: both read the tracked
         // tree the way `editorconfig` does, and this one is about the shape of a document rather
         // than about Rust. Renaming one of a spec's nine sections is what it catches, and there is
@@ -150,6 +169,7 @@ const GATE: &[Step] = &[
     },
     Step {
         name: "cspell",
+        needs_node_tooling: true,
         action: Action::Spawn {
             program: "node_modules/.bin/cspell",
             // Everything tracked, not just Markdown and source. Restricting the glob was measured to
@@ -165,6 +185,7 @@ const GATE: &[Step] = &[
     },
     Step {
         name: "clippy",
+        needs_node_tooling: false,
         action: Action::Spawn {
             program: "cargo",
             // The lints themselves live in [workspace.lints]; `-D warnings` is what turns the warnings
@@ -182,6 +203,7 @@ const GATE: &[Step] = &[
     },
     Step {
         name: "build",
+        needs_node_tooling: false,
         action: Action::Spawn {
             program: "cargo",
             args: &["build", "--workspace", "--all-targets"],
@@ -189,6 +211,7 @@ const GATE: &[Step] = &[
     },
     Step {
         name: "wasm",
+        needs_node_tooling: false,
         action: Action::Spawn {
             program: "cargo",
             // The core is asked to stay free of terminal and command-line assumptions so it can back
@@ -216,6 +239,7 @@ const GATE: &[Step] = &[
     },
     Step {
         name: "types",
+        needs_node_tooling: true,
         action: Action::Spawn {
             program: "node_modules/.bin/tsc",
             // The wasm slice's example typechecked against its hand-written facade, so the
@@ -228,6 +252,7 @@ const GATE: &[Step] = &[
     },
     Step {
         name: "test",
+        needs_node_tooling: false,
         action: Action::Spawn {
             program: "cargo",
             // This also runs the doctests, so there is no separate step for them.
@@ -236,6 +261,7 @@ const GATE: &[Step] = &[
     },
     Step {
         name: "doc",
+        needs_node_tooling: false,
         action: Action::Spawn {
             program: "cargo",
             // The rustdoc lints are set to "deny" in [workspace.lints.rustdoc], so a broken intra-doc
@@ -245,6 +271,7 @@ const GATE: &[Step] = &[
     },
     Step {
         name: "render",
+        needs_node_tooling: false,
         // This is what stops a picture in a document from lying: it re-renders every description a
         // tracked Markdown file carries and fails where the picture beside it has moved. It sits
         // last because it builds and runs the workspace's own binary, so it belongs with the steps
@@ -268,6 +295,7 @@ const GATE: &[Step] = &[
 const FIX: &[Step] = &[
     Step {
         name: "fmt",
+        needs_node_tooling: false,
         action: Action::Spawn {
             program: "cargo",
             args: &["fmt", "--all"],
@@ -275,6 +303,7 @@ const FIX: &[Step] = &[
     },
     Step {
         name: "render",
+        needs_node_tooling: false,
         // Ahead of the Markdown formatters, so that whatever it writes into a fence is theirs to
         // normalize rather than the other way round. It qualifies as a fixer by one test: a picture's one
         // right answer is what its description renders.
@@ -282,6 +311,7 @@ const FIX: &[Step] = &[
     },
     Step {
         name: "prettier",
+        needs_node_tooling: true,
         action: Action::Spawn {
             program: "node_modules/.bin/prettier",
             args: &["--write", "--ignore-unknown", "."],
@@ -289,6 +319,7 @@ const FIX: &[Step] = &[
     },
     Step {
         name: "markdownlint",
+        needs_node_tooling: true,
         action: Action::Spawn {
             program: "node_modules/.bin/markdownlint-cli2",
             args: &["--fix"],
@@ -296,6 +327,7 @@ const FIX: &[Step] = &[
     },
     Step {
         name: "editorconfig",
+        needs_node_tooling: true,
         action: Action::Spawn {
             program: "node_modules/.bin/editorconfig-checker",
             args: &["-fix"],
@@ -303,6 +335,7 @@ const FIX: &[Step] = &[
     },
     Step {
         name: "eol",
+        needs_node_tooling: false,
         // It sits beside `editorconfig` rather than inside it, after every file-writing formatter
         // and ahead of `hooks`. `editorconfig-checker` reads the same rule, so this is
         // belt-and-braces rather than the only reach, and it is asked which files Git would stage
@@ -312,6 +345,7 @@ const FIX: &[Step] = &[
     },
     Step {
         name: "hooks",
+        needs_node_tooling: false,
         // Runs last because it repairs the Git index mode after every file-writing fixer (including
         // `eol`) has settled the hook bytes on disk.
         action: Action::Here(hooks::fix),
@@ -602,6 +636,7 @@ fn run_setup(args: impl Iterator<Item = String>) -> ExitCode {
     let root = workspace_root();
     let step = Step {
         name: "setup",
+        needs_node_tooling: false,
         action: Action::Spawn {
             program: NPM,
             // `npm ci` installs strictly from the lockfile and deletes anything that does not belong,
@@ -776,12 +811,9 @@ fn select_steps(names: &[&str]) -> Result<Vec<&'static Step>, String> {
         .collect())
 }
 
-/// Whether any step in `steps` spawns an executable from `node_modules/.bin`.
+/// Whether any step in `steps` requires the pinned Node tooling under `node_modules/`.
 fn needs_node_tooling(steps: &[&Step]) -> bool {
-    steps.iter().any(|step| match step.action {
-        Action::Spawn { program, .. } => program.starts_with("node_modules/.bin/"),
-        Action::Here(_) => false,
-    })
+    steps.iter().any(|step| step.needs_node_tooling)
 }
 
 /// Opening line printed before the first step of a partial gate run.
@@ -893,6 +925,7 @@ mod tests {
         for node_step in [
             "prettier",
             "markdownlint",
+            "mermaid",
             "editorconfig",
             "cspell",
             "types",
@@ -921,8 +954,8 @@ mod tests {
         assert_eq!(
             gate_summary(&selected, &[]).unwrap(),
             format!(
-                "4 of {} checks passed; {} not run: fmt, editorconfig, hooks, numbering, clippy, \
-                 build, wasm, types, test, doc, render\n\
+                "4 of {} checks passed; {} not run: fmt, mermaid, editorconfig, hooks, numbering, \
+                 clippy, build, wasm, types, test, doc, render\n\
                  This was not the gate. Run `cargo xtask check` with no arguments before \
                  committing.",
                 GATE.len(),
