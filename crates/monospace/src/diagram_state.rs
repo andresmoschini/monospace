@@ -20,7 +20,7 @@ use monospace_core::{
     OwnerReader, Pos, ShapeId, Size, Stroke, SymbolStyleName, Terminal, Window,
 };
 use monospace_diagram::{Endpoint, Shape};
-use monospace_editing::{Affected, Command, Session};
+use monospace_editing::{Affected, Command, CommandError, PerformOutcome, Session};
 use rat_widget::event::ScrollOutcome;
 use rat_widget::scrolled::{ScrollAreaState, ScrollState};
 use ratatui_core::layout::{Position, Rect};
@@ -99,6 +99,19 @@ pub(crate) struct DiagramState {
 }
 
 pub(crate) use monospace_diagram::End;
+
+/// The outcome of performing a command on a [`DiagramState`].
+///
+/// Mirrors [`PerformOutcome`] without cloning the updated [`Session`] back to the caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PerformResult {
+    /// The command changed the diagram and recorded one step.
+    Applied,
+    /// The command was applicable to the diagram but changed nothing.
+    Noop,
+    /// The command violated a precondition of the diagram it was given.
+    Invalid(CommandError),
+}
 
 /// An inline sub-mode of the diagram region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -535,10 +548,12 @@ impl DiagramState {
             .and_then(|position| self.buffer.owner(position))
     }
 
-    /// Performs `command` on the session, recording a step when it changes the diagram.
+    /// Performs `command` on the session via [`Session::try_perform`], recording a step when it
+    /// changes the diagram and returning a lightweight [`PerformResult`].
     ///
-    /// **A command that changes nothing records no step** (#285): the session is handed back as it
-    /// was, and the action is still carried out, which is why the caller still owes the frame.
+    /// **A command that changes nothing records no step** (#285): `Noop` and `Invalid` leave the
+    /// session, selection, and redo branch untouched, and the caller receives the typed result so
+    /// it can report precondition failures.
     ///
     /// **The session is the only thing performed on, and the application keeps no copy of it.**
     /// Every command a slice adds goes through here, so the layer below stays the one that decides
@@ -548,35 +563,46 @@ impl DiagramState {
     /// meaning for each one: the client builds the `Command` and this is the one place the session
     /// is changed by it.
     ///
-    /// **A selection that named a figure the command took away stops being the selection.** The
-    /// question is the diagram's — is the figure still there? — and not the command's name, so
-    /// every command that removes a figure drops it without having to say so.
-    pub(crate) fn perform(&mut self, command: Command) {
-        self.session = self.session.perform(command);
-        self.reconcile_selection();
+    /// **Selection is reconciled from the step's scope**: a whole-diagram step (`Affected::Whole`)
+    /// clears the selection and drops any active sub-mode, matching [`Self::walked_to`], while a
+    /// single-figure step drops any selected identity that the diagram no longer holds.
+    pub(crate) fn perform(&mut self, command: Command) -> PerformResult {
+        match self.session.try_perform(command) {
+            PerformOutcome::Applied { session, affected } => {
+                self.session = session;
+                self.reconcile_selection(affected);
+                PerformResult::Applied
+            }
+            PerformOutcome::Noop => PerformResult::Noop,
+            PerformOutcome::Invalid(error) => PerformResult::Invalid(error),
+        }
     }
 
-    /// Drops the selection when the diagram no longer holds the figure it names.
+    /// Reconciles the selection and active sub-mode after an applied command of scope `affected`.
     ///
-    /// **The selection is a reference and a command may take its referent away without naming the
-    /// selection.** Asking the diagram whether the figure is still there is what makes the rule
-    /// hold for every command that removes a figure, not only the one whose name says remove.
+    /// **A whole-diagram step clears selection and sub-mode** (matching [`Self::walked_to`]):
+    /// commands such as `Clear`, `Import`, and whole-diagram batches replace or bulk-import the
+    /// drawing, so prior selection and sub-mode no longer apply even when earlier identities remain.
     ///
-    /// **A command that leaves the members in place changes nothing here**: Move, Resize,
-    /// `SetStroke` and `SetText` rewrite the figure under the same identity, and the selection
-    /// survives them as it did.
-    ///
-    /// **A removal drops only what it removed** (D6 of #378): a command that takes one figure of
-    /// several away leaves the rest selected, and no member left clears the set. A set that changed
-    /// ends any active sub-mode, because the figure the sub-mode belonged to may be the one gone.
-    fn reconcile_selection(&mut self) {
-        let diagram = self.session.diagram();
-        let before = self.selected.len();
-        self.selected
-            .retain(|&member| diagram.get(member).is_some());
+    /// **A single-figure step drops only what it removed** (D6 of #378): Move, Resize, `SetStroke`
+    /// and `SetText` rewrite the figure under the same identity so the selection survives, while a
+    /// removal drops the removed member and ends any active sub-mode.
+    fn reconcile_selection(&mut self, affected: Affected) {
+        match affected {
+            Affected::Whole => {
+                self.selected.clear();
+                self.sub_mode = None;
+            }
+            Affected::One(_) => {
+                let diagram = self.session.diagram();
+                let before = self.selected.len();
+                self.selected
+                    .retain(|&member| diagram.get(member).is_some());
 
-        if self.selected.len() != before {
-            self.sub_mode = None;
+                if self.selected.len() != before {
+                    self.sub_mode = None;
+                }
+            }
         }
     }
 
@@ -2578,5 +2604,93 @@ mod tests {
         assert_eq!(state.selected_ids(), Vec::new());
         assert_eq!(state.sub_mode(), None);
         assert_eq!(state.origin(), scrolled);
+    }
+
+    /// **`DiagramState::perform` surfaces `Applied`, `Noop`, and `Invalid` without touching the
+    /// session, selection, or redo branch on `Noop` or `Invalid`.**
+    #[test]
+    fn perform_distinguishes_applied_noop_and_invalid() {
+        let mut state = a_diagram_over(THE_EXAMPLE);
+        state.select(Some(shape_id(1)));
+        state.set_sub_mode(Some(SubMode::StrokeSelect));
+
+        // Move records a step and returns Applied.
+        assert_eq!(
+            state.perform(Command::Move {
+                id: shape_id(1),
+                by: (1, 0).into(),
+            }),
+            PerformResult::Applied
+        );
+        assert!(state.can_undo());
+
+        // Undo so a redo branch exists, then re-select and open a sub-mode.
+        state.undo();
+        assert!(state.can_redo());
+        state.select(Some(shape_id(1)));
+        state.set_sub_mode(Some(SubMode::StrokeSelect));
+
+        // Zero-delta move is a Noop: redo branch, selection, and sub-mode survive.
+        assert_eq!(
+            state.perform(Command::Move {
+                id: shape_id(1),
+                by: (0, 0).into(),
+            }),
+            PerformResult::Noop
+        );
+        assert!(state.can_redo());
+        assert_eq!(state.selected_ids(), vec![shape_id(1)]);
+        assert_eq!(state.sub_mode(), Some(SubMode::StrokeSelect));
+
+        // Unknown shape id is Invalid: redo branch, selection, and sub-mode survive.
+        let missing = shape_id(99);
+        assert_eq!(
+            state.perform(Command::Remove { id: missing }),
+            PerformResult::Invalid(CommandError::ShapeNotFound(missing))
+        );
+        assert!(state.can_redo());
+        assert_eq!(state.selected_ids(), vec![shape_id(1)]);
+        assert_eq!(state.sub_mode(), Some(SubMode::StrokeSelect));
+    }
+
+    /// **`Affected::Whole` in `perform` clears selection and active sub-mode even when prior
+    /// shape identities remain in the diagram (e.g. `Command::Import`).**
+    #[test]
+    fn perform_whole_clears_selection_and_sub_mode_even_when_shapes_remain() {
+        let mut state = a_diagram_over(THE_EXAMPLE);
+        state.select(Some(shape_id(1)));
+        state.set_sub_mode(Some(SubMode::StrokeSelect));
+
+        let imported = monospace_diagram::Diagram::new()
+            .add(Shape::Box {
+                at: Pos { x: 10, y: 0 },
+                size: Size {
+                    width: 4,
+                    height: 3,
+                },
+                stroke: Stroke::from("light"),
+                fill: None,
+                text: None,
+            })
+            .0;
+
+        assert_eq!(
+            state.perform(Command::Import { diagram: imported }),
+            PerformResult::Applied
+        );
+        assert!(
+            state.session().diagram().get(shape_id(1)).is_some(),
+            "prior shape still exists in the diagram"
+        );
+        assert_eq!(
+            state.selected_ids(),
+            Vec::new(),
+            "Affected::Whole must clear selection even when prior shapes remain"
+        );
+        assert_eq!(
+            state.sub_mode(),
+            None,
+            "Affected::Whole must drop active sub-mode"
+        );
     }
 }
