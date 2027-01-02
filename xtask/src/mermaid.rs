@@ -229,7 +229,9 @@ fn is_fence_close(line: &str, marker: char, min_width: usize) -> bool {
 
 /// Returns whether a fence's trimmed info string designates a Mermaid block.
 fn is_mermaid_info(info: &str) -> bool {
-    info.split_whitespace().next() == Some("mermaid")
+    info.split_whitespace()
+        .next()
+        .is_some_and(|language| language.eq_ignore_ascii_case("mermaid"))
 }
 
 /// Spawns `node tools/mermaid_parse.mjs`, feeds `blocks` on `stdin`, and decodes `stdout`.
@@ -735,6 +737,41 @@ stateDiagram-v2
                 Block {
                     path: "docs/example.md".to_owned(),
                     line: 12,
+                    code: "stateDiagram-v2\n    [*] --> IDLE".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn matches_mermaid_info_case_insensitively() {
+        let md = "\
+```Mermaid
+flowchart LR
+    A --> B
+```
+
+~~~MERMAID title=caps
+stateDiagram-v2
+    [*] --> IDLE
+~~~
+
+```mermaid-extra
+not a mermaid block
+```
+";
+        let blocks = extract_blocks("docs/caps.md", md).expect("case-insensitive fences");
+        assert_eq!(
+            blocks,
+            vec![
+                Block {
+                    path: "docs/caps.md".to_owned(),
+                    line: 1,
+                    code: "flowchart LR\n    A --> B".to_owned(),
+                },
+                Block {
+                    path: "docs/caps.md".to_owned(),
+                    line: 6,
                     code: "stateDiagram-v2\n    [*] --> IDLE".to_owned(),
                 },
             ]
