@@ -14,6 +14,8 @@
 use rat_salsa::event::RenderedEvent;
 use ratatui_crossterm::crossterm::event::Event;
 
+use crate::ai::AiJobOutcome;
+
 /// What the loop hands the application.
 #[derive(Debug, PartialEq)]
 pub(crate) enum AppEvent {
@@ -22,6 +24,9 @@ pub(crate) enum AppEvent {
 
     /// A frame was painted.
     Rendered(RenderedEvent),
+
+    /// A background AI generation job completed.
+    Ai(AiJobOutcome),
 }
 
 impl From<Event> for AppEvent {

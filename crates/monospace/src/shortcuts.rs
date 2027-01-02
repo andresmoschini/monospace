@@ -208,6 +208,12 @@ const SHORTCUTS: &[Shortcut] = &[
         reach: Reach::Unclaimed,
     },
     Shortcut {
+        primary: KeyChord::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
+        aliases: &[],
+        reply: Reply::Act(Action::OpenAiContextual),
+        reach: Reach::Unclaimed,
+    },
+    Shortcut {
         primary: KeyChord::new(KeyCode::Char('f'), KeyModifiers::CONTROL),
         aliases: &[],
         reply: Reply::Act(Action::CenterView),
@@ -491,6 +497,7 @@ mod tests {
                 "Ctrl+Z",
                 "Ctrl+Shift+Z",
                 "Ctrl+Shift+M",
+                "Ctrl+J",
                 "Ctrl+F",
                 "Alt+↑",
                 "Alt+↓",
@@ -516,6 +523,7 @@ mod tests {
                 "Ctrl+Y",
                 "Ctrl+Shift+M",
                 "Alt+M",
+                "Ctrl+J",
                 "Ctrl+F",
                 "Alt+↑",
                 "Alt+↓",

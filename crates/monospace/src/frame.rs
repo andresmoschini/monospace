@@ -20,7 +20,7 @@ use ratatui_widgets::clear::Clear;
 
 use crate::context::AppGlobal;
 use crate::state::AppState;
-use crate::{diagram_widget, dialog, export, glyph, menu, open, save, status, text};
+use crate::{ai_prompt, diagram_widget, dialog, export, glyph, menu, open, save, status, text};
 
 /// The height of the bar across the top.
 pub(crate) const BAR_HEIGHT: u16 = 1;
@@ -72,6 +72,7 @@ pub(crate) fn draw(area: Rect, buf: &mut Buffer, state: &mut AppState, global: &
     let menu_flags = menu::MenuFlags {
         can_undo: state.diagram().can_undo(),
         can_redo: state.diagram().can_redo(),
+        has_shapes: state.diagram().session().diagram().shape_count() > 0,
     };
     menu::draw_bar(
         regions.bar,
@@ -116,13 +117,20 @@ pub(crate) fn draw(area: Rect, buf: &mut Buffer, state: &mut AppState, global: &
     let save_cursor = save::draw(regions.region, buf, state.save_mut(), &global.cfg.theme);
     let export_cursor = export::draw(regions.region, buf, state.export_mut(), &global.cfg.theme);
 
-    // **The text editor and custom glyph dialog are the last overlays**, after the open, save and
-    // export dialogs, and at most one overlay is up at a time. They set the terminal's cursor when
-    // their field or buffer holds the focus.
+    // **The text editor, custom glyph dialog, and AI prompt modal are the last overlays**, after
+    // the open, save and export dialogs, and at most one overlay is up at a time. They set the
+    // terminal's screen cursor when their field or buffer holds the focus.
     let text_cursor = text::draw(regions.region, buf, state.text_mut(), &global.cfg.theme);
     let glyph_cursor = glyph::draw(regions.region, buf, state.glyph_mut(), &global.cfg.theme);
+    let ai_cursor = ai_prompt::draw(
+        regions.region,
+        buf,
+        state.ai_prompt_mut(),
+        &global.cfg.theme,
+    );
     global.set_screen_cursor(
-        text_cursor
+        ai_cursor
+            .or(text_cursor)
             .or(glyph_cursor)
             .or(open_cursor)
             .or(save_cursor)
@@ -861,10 +869,12 @@ mod tests {
             frame.contains(&format!("About {}", status::NAME)),
             "the dialog is not on the frame: {frame:?}"
         );
-        assert!(
-            !frame.contains("Quit"),
-            "the drop-down is drawn over the dialog: {frame:?}"
-        );
+        for covered in ["New", "New from AI", "Open", "Save", "Export as Text"] {
+            assert!(
+                !frame.contains(covered),
+                "the drop-down entry {covered:?} is drawn over the dialog: {frame:?}"
+            );
+        }
     }
 
     /// **The palette is the dark BASE16 theme** (rule 12): the frame the default configuration

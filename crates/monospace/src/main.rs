@@ -8,6 +8,8 @@
 //! the whole of it: there is no library here, and the state is private to it.
 
 mod about;
+mod ai;
+mod ai_prompt;
 mod callbacks;
 mod camera;
 mod chrome;
@@ -35,12 +37,14 @@ mod text;
 mod vocabulary;
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use monospace_diagram::Diagram;
 use monospace_editing::Session;
 use rat_salsa::poll::{PollCrossterm, PollRendered};
 use rat_salsa::{RunConfig, run_tui};
 
+use crate::ai::client::UreqTransport;
 use crate::config::Config;
 use crate::context::AppGlobal;
 use crate::state::AppState;
@@ -110,8 +114,17 @@ fn run() -> Result<(), AppError> {
     // on the terminal a person is still looking at. The failure is not a frame, and no snapshot
     // can show it.
     let mut state = AppState::new(start(path)?);
-    let mut global = AppGlobal::new(Config::default(), monospace_glyph_sets::all());
-    let cfg = RunConfig::default()?.poll(PollCrossterm).poll(PollRendered);
+    let (ai_tx, poll_ai) = ai::channel();
+    let mut global = AppGlobal::new_with_ai(
+        Config::default(),
+        monospace_glyph_sets::all(),
+        ai_tx,
+        Arc::new(UreqTransport::from_env()),
+    );
+    let cfg = RunConfig::default()?
+        .poll(PollCrossterm)
+        .poll(poll_ai)
+        .poll(PollRendered);
 
     let outcome = run_tui(
         callbacks::init,

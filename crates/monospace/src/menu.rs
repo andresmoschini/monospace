@@ -62,6 +62,9 @@ pub(crate) struct MenuFlags {
 
     /// Whether `Edit > Redo` can walk a step forward.
     pub(crate) can_redo: bool,
+
+    /// Whether the diagram holds at least one shape (governs `Edit > Modify with AI`).
+    pub(crate) has_shapes: bool,
 }
 
 /// The per-frame menu structure built from [`MenuFlags`].
@@ -100,6 +103,7 @@ impl<'a> MenuStructure<'a> for Menu {
             FILE => {
                 submenu
                     .item_parsed("_New|Ctrl+N")
+                    .item_parsed("New from _AI")
                     .item_parsed("_Open|Ctrl+O")
                     .item_parsed("_Save|Ctrl+S")
                     .item_parsed("_Export as Text")
@@ -112,7 +116,9 @@ impl<'a> MenuStructure<'a> for Menu {
                     .disabled(!self.flags.can_undo)
                     .item_parsed("_Redo|Ctrl+Shift+Z")
                     .disabled(!self.flags.can_redo)
-                    .item_parsed("_Copy as Markdown|Ctrl+Shift+M");
+                    .item_parsed("_Copy as Markdown|Ctrl+Shift+M")
+                    .item_parsed("_Modify with AI|Ctrl+J")
+                    .disabled(!self.flags.has_shapes);
             }
             VIEW => {
                 submenu
@@ -146,20 +152,23 @@ const FILE: usize = 0;
 /// The entry that starts a fresh blank diagram.
 const NEW: usize = 0;
 
+/// The entry that generates a fresh diagram with AI.
+const NEW_FROM_AI: usize = 1;
+
 /// The entry that asks for a description by name.
-const OPEN: usize = 1;
+const OPEN: usize = 2;
 
 /// The entry that saves a description by name.
-const SAVE: usize = 2;
+const SAVE: usize = 3;
 
 /// The entry that exports the diagram as plain text by name.
-const EXPORT_TEXT: usize = 3;
+const EXPORT_TEXT: usize = 4;
 
 /// The entry that loads the demonstration description.
-const OPEN_DEMO: usize = 4;
+const OPEN_DEMO: usize = 5;
 
 /// The entry of the way out.
-const QUIT: usize = 5;
+const QUIT: usize = 6;
 
 /// The label of the editing commands.
 const EDIT: usize = 1;
@@ -172,6 +181,9 @@ const REDO: usize = 1;
 
 /// The entry that copies the rendered diagram as fenced Markdown.
 const COPY_MARKDOWN: usize = 2;
+
+/// The entry that modifies the current diagram with AI.
+const MODIFY_WITH_AI: usize = 3;
 
 /// The label of the viewport navigation commands.
 const VIEW: usize = 2;
@@ -447,6 +459,7 @@ fn navigation(label: &str) -> Option<char> {
 fn meaning(label: usize, entry: usize) -> Reply {
     match (label, entry) {
         (FILE, NEW) => Reply::Act(Action::New),
+        (FILE, NEW_FROM_AI) => Reply::Act(Action::NewFromAi),
         (FILE, OPEN) => Reply::Act(Action::Open),
         (FILE, SAVE) => Reply::Act(Action::Save),
         (FILE, EXPORT_TEXT) => Reply::Act(Action::ExportText),
@@ -455,6 +468,7 @@ fn meaning(label: usize, entry: usize) -> Reply {
         (EDIT, UNDO) => Reply::Act(Action::Undo),
         (EDIT, REDO) => Reply::Act(Action::Redo),
         (EDIT, COPY_MARKDOWN) => Reply::Act(Action::CopyMarkdown),
+        (EDIT, MODIFY_WITH_AI) => Reply::Act(Action::ModifyWithAi),
         (VIEW, CENTER_VIEW) => Reply::Act(Action::CenterView),
         (VIEW, PAN_UP) => Reply::Act(Action::Pan {
             dx: 0,
@@ -627,7 +641,11 @@ mod tests {
 
     /// What the session can give back, as the menu is told each frame.
     fn flags(can_undo: bool, can_redo: bool) -> MenuFlags {
-        MenuFlags { can_undo, can_redo }
+        MenuFlags {
+            can_undo,
+            can_redo,
+            has_shapes: false,
+        }
     }
 
     /// The bar and its drop-down, with the keyboard on the bar or not.
@@ -1272,6 +1290,10 @@ mod tests {
             "the Edit menu offers no Copy as Markdown: {frame:?}"
         );
         assert!(
+            frame.contains("Modify with AI"),
+            "the Edit menu offers no Modify with AI: {frame:?}"
+        );
+        assert!(
             frame.contains("Ctrl+Z"),
             "the undo entry shows no shortcut: {frame:?}"
         );
@@ -1283,17 +1305,54 @@ mod tests {
             frame.contains("Ctrl+Shift+M"),
             "the copy as markdown entry shows no shortcut: {frame:?}"
         );
+        assert!(
+            frame.contains("Ctrl+J"),
+            "the modify with AI entry shows no shortcut: {frame:?}"
+        );
 
         let undo = frame.find("Undo").expect("the undo entry is on the frame");
         let redo = frame.find("Redo").expect("the redo entry is on the frame");
         let copy_md = frame
             .find("Copy as Markdown")
             .expect("the copy as markdown entry is on the frame");
+        let modify_ai = frame
+            .find("Modify with AI")
+            .expect("the modify with AI entry is on the frame");
 
         assert!(
-            undo < redo && redo < copy_md,
-            "the entries are not Undo, Redo, Copy as Markdown: {frame:?}"
+            undo < redo && redo < copy_md && copy_md < modify_ai,
+            "the entries are not Undo, Redo, Copy as Markdown, Modify with AI: {frame:?}"
         );
+    }
+
+    #[test]
+    fn taking_new_from_ai_and_modify_with_ai_entries_mint_expected_actions() {
+        let mut chrome = drawn();
+        open(&mut chrome);
+        assert!(
+            matches!(
+                take(&mut chrome, "New from AI"),
+                Reply::Act(Action::NewFromAi)
+            ),
+            "File > New from AI did not mint NewFromAi"
+        );
+        assert!(!chrome.popup_active());
+
+        let mut chrome = drawn();
+        let with_shapes = MenuFlags {
+            can_undo: false,
+            can_redo: false,
+            has_shapes: true,
+        };
+        open_with_flags(&mut chrome, 'e', with_shapes);
+        assert!(
+            matches!(
+                take_with_flags(&mut chrome, "Modify with AI", with_shapes),
+                Reply::Act(Action::ModifyWithAi)
+            ),
+            "Edit > Modify with AI did not mint ModifyWithAi when shapes exist"
+        );
+        assert!(!chrome.popup_active());
     }
 
     #[test]
@@ -1450,24 +1509,32 @@ mod tests {
 
     #[test]
     fn edit_entries_follow_menu_flags_while_file_and_help_stay_enabled() {
-        for (can_undo, can_redo) in [(false, false), (true, false), (false, true), (true, true)] {
-            let menu = Menu::new(MenuFlags { can_undo, can_redo });
+        for has_shapes in [false, true] {
+            for (can_undo, can_redo) in [(false, false), (true, false), (false, true), (true, true)]
+            {
+                let menu = Menu::new(MenuFlags {
+                    can_undo,
+                    can_redo,
+                    has_shapes,
+                });
 
-            let mut edit = MenuBuilder::new();
-            menu.submenu(EDIT, &mut edit);
-            let edit_items = edit.items();
-            assert_eq!(edit_items.len(), 3);
-            assert_eq!(edit_items[UNDO].disabled, !can_undo);
-            assert_eq!(edit_items[REDO].disabled, !can_redo);
-            assert!(!edit_items[COPY_MARKDOWN].disabled);
+                let mut edit = MenuBuilder::new();
+                menu.submenu(EDIT, &mut edit);
+                let edit_items = edit.items();
+                assert_eq!(edit_items.len(), 4);
+                assert_eq!(edit_items[UNDO].disabled, !can_undo);
+                assert_eq!(edit_items[REDO].disabled, !can_redo);
+                assert!(!edit_items[COPY_MARKDOWN].disabled);
+                assert_eq!(edit_items[MODIFY_WITH_AI].disabled, !has_shapes);
 
-            for submenu_index in [FILE, VIEW, HELP] {
-                let mut builder = MenuBuilder::new();
-                menu.submenu(submenu_index, &mut builder);
-                assert!(
-                    builder.items().iter().all(|item| !item.disabled),
-                    "submenu {submenu_index} had a disabled entry for ({can_undo}, {can_redo})"
-                );
+                for submenu_index in [FILE, VIEW, HELP] {
+                    let mut builder = MenuBuilder::new();
+                    menu.submenu(submenu_index, &mut builder);
+                    assert!(
+                        builder.items().iter().all(|item| !item.disabled),
+                        "submenu {submenu_index} had a disabled entry for ({can_undo}, {can_redo}, {has_shapes})"
+                    );
+                }
             }
         }
     }
@@ -1605,7 +1672,7 @@ mod tests {
         open_with_flags(&mut chrome, 'f', flags);
         let _ = on_the_bar(&key(KeyCode::Down), &mut chrome);
         let _ = on_the_bar(&key(KeyCode::Down), &mut chrome);
-        assert_eq!(chrome.menu().popup.selected(), Some(SAVE));
+        assert_eq!(chrome.menu().popup.selected(), Some(OPEN));
 
         // Switch from File to Edit and paint a single frame.
         let _ = on_the_bar(&key(KeyCode::Right), &mut chrome);
