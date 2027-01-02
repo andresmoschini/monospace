@@ -68,11 +68,11 @@ status bar along the bottom.** The bar takes 1 row across the top, the status ba
 the bottom (the top row for diagram or shape status, the bottom row for contextual commands),
 whatever the size of the screen; the region between them takes the rest of it, and a screen too
 short to hold the three of them gives the region what is left over. The bar offers the menus —
-`File` (holding `New`, `Open`, `Save`, `Export as Text`, `Open Demo`, and `Quit`), `Edit` (holding
-`Undo`, `Redo`, and `Copy as Markdown`), `View` (holding `Center View`, `Pan Up`, `Pan Down`,
-`Pan Left`, and `Pan Right`), and `Help` (holding `About`). `Delete` is not a menu entry: it is a
-contextual action of the selected figure on the canvas and is offered in the status bar's command
-row rather than in the global menu.
+`File` (holding `New`, `New from AI`, `Open`, `Save`, `Export as Text`, `Open Demo`, and `Quit`),
+`Edit` (holding `Undo`, `Redo`, `Copy as Markdown`, and `Modify with AI`), `View` (holding
+`Center View`, `Pan Up`, `Pan Down`, `Pan Left`, and `Pan Right`), and `Help` (holding `About`).
+`Delete` is not a menu entry: it is a contextual action of the selected figure on the canvas and is
+offered in the status bar's command row rather than in the global menu.
 
 **Every cell of the screen is painted on every frame.** The terminal diffs against the previous
 frame rather than clearing, so a cell that is not painted keeps whatever was last in it. The frame
@@ -84,10 +84,11 @@ left in a cell is gone with the frame that follows it.
 status bar, then the drop-down, and the overlay last of all: a widget drawn later covers the one
 before it, and a drop-down drawn under the region could not be seen, let alone clicked. **The
 overlay layer at the end of the draw order holds the save dialog, the open dialog, the export
-dialog, the message dialog, the text editor, and the custom terminal glyph dialog** (at most one is
-up at a time), so it covers the drop-down as well, and it sets the terminal's screen cursor when an
-open, save, export, or custom glyph dialog's text field or the text editor's buffer holds the focus.
-A drop-down or a dialog that closes therefore leaves the region exactly as it was, byte for byte.
+dialog, the message dialog, the text editor, the custom terminal glyph dialog, and the AI prompt
+modal** (at most one is up at a time), so it covers the drop-down as well, and it sets the
+terminal's screen cursor when an open, save, export, or custom glyph dialog's text field or the text
+editor's or idle AI prompt modal's buffer holds the focus. A drop-down or a dialog that closes
+therefore leaves the region exactly as it was, byte for byte.
 
 **The region's interior is the diagram's window.** The frame is the region's, and the diagram is
 drawn inside it: the window is the interior, one cell in from each side, and a click's column and
@@ -132,23 +133,25 @@ is the shape that drawing answered with, and the chrome's own is what the widget
 between frames — which label of the bar is selected, whether the bar holds the keyboard with its
 drop-down open (one coupled state, [#416](https://github.com/andresmoschini/monospace/issues/416)),
 and what the message dialog, the open dialog, the save dialog, the export dialog, the text editor,
-and the custom terminal glyph dialog hold (`MsgDialogState`, `OpenDialogState`, `SaveDialogState`,
-`ExportDialogState`, `TextEditorState`, and `GlyphDialogState`). **Each of the six is an `Overlay`
-of its own state**: down, or up over the state of the widget inside it, so an overlay that is down
-holds no buffer, no field and no box. Opening the text editor selects all the text of the box, and
-opening the custom terminal glyph dialog over an existing custom glyph selects it via `select_all()`
-so typing immediately replaces it. They are one thing because they change together: a frame that
-changes one of them changes the others. `New`, `OpenFile`, and `OpenDemo` mutate the active session
-in place rather than discarding its history: `New` runs `Command::Clear`, while `OpenFile` and
-`OpenDemo` parse the description first and then run an atomic `Command::Batch([Clear, Import])`
-step. Each records one reversible `Affected::Whole` step (clearing selection and any active
-sub-mode) whenever the diagram changes, acts as a no-op on the session when the diagram is
-unchanged, and resets the scroll origin to `(0, 0)` — and on `OpenFile` and `OpenDemo`, if the
-loaded diagram is non-empty and its footprint falls completely outside the initial viewport
-`[0..w, 0..h)` (when the interior is non-empty), centers the viewport on that footprint instead.
-Saving via `SaveFile` writes the description to disk and exporting via `ExportTextFile` renders the
-diagram over its footprint to plain text; both leave the session, its selection, and its history
-untouched.
+the custom terminal glyph dialog, and the AI prompt modal hold (`MsgDialogState`, `OpenDialogState`,
+`SaveDialogState`, `ExportDialogState`, `TextEditorState`, `GlyphDialogState`, and `AiPromptState`).
+**Each of the seven is an `Overlay` of its own state**: down, or up over the state of the widget
+inside it, so an overlay that is down holds no buffer, no field and no box. Beside `ai_prompt`,
+`AppState` keeps a monotonic `next_ai_request_id: u64` and `active_ai_request_id: Option<u64>` so
+cancelling an in-flight AI request invalidates its identifier and ignores any late response. Opening
+the text editor selects all the text of the box, and opening the custom terminal glyph dialog over
+an existing custom glyph selects it via `select_all()` so typing immediately replaces it. They are
+one thing because they change together: a frame that changes one of them changes the others. `New`,
+`OpenFile`, and `OpenDemo` mutate the active session in place rather than discarding its history:
+`New` runs `Command::Clear`, while `OpenFile` and `OpenDemo` parse the description first and then
+run an atomic `Command::Batch([Clear, Import])` step. Each records one reversible `Affected::Whole`
+step (clearing selection and any active sub-mode) whenever the diagram changes, acts as a no-op on
+the session when the diagram is unchanged, and resets the scroll origin to `(0, 0)` — and on
+`OpenFile` and `OpenDemo`, if the loaded diagram is non-empty and its footprint falls completely
+outside the initial viewport `[0..w, 0..h)` (when the interior is non-empty), centers the viewport
+on that footprint instead. Saving via `SaveFile` writes the description to disk and exporting via
+`ExportTextFile` renders the diagram over its footprint to plain text; both leave the session, its
+selection, and its history untouched.
 
 **The drawing of the last frame is kept because a click is a question about it.** A click on the
 diagram asks which shape decided the position it landed on, and the answer belongs to the drawing
@@ -307,9 +310,13 @@ holds no position at all, so a press there answers nothing.
 **The configuration is not part of the state.** It is read once, when the application starts, and it
 does not change afterwards: what the state holds is the session, the drawing, the selection and the
 chrome's own, and the palette of the theme is none of those. **Neither is the glyph catalog the
-diagram is drawn with**, which is read once for the same reason and is what a cell becomes a
-character through. Whether the configuration is what holds that catalog is not settled here. A
-diagram does not carry a palette, and a palette does not change because a figure was moved.
+diagram is drawn with**, which is read once for the same reason, held as `Arc<GlyphCatalog>` on
+`AppGlobal` so both frame rendering and background AI validation share one loaded catalog without
+rebuilding it per job. `AppGlobal` also carries the injectable `AiTransport` (`UreqTransport`
+reusing one `ureq::Agent` over `rustls` / `aws-lc-rs` without `gzip` in production; a failing or
+scripted offline `MockAiTransport` in tests) and the `mpsc::Sender<AiJobOutcome>` paired with
+`PollAiChannel`. Whether the configuration is what holds that catalog is not settled here. A diagram
+does not carry a palette, and a palette does not change because a figure was moved.
 
 **The state survives between frames and nothing else does.** A frame is built from the state and
 discarded; the state is what the next frame is built from.
@@ -709,15 +716,47 @@ production updates `rat_widget::text::clipboard::global_clipboard()` and emits a
 copy is silent and leaves the session, selection, and history untouched; any rendering, clipboard,
 or OSC-52 error opens the message dialog via `ShowError(String)`.
 
+**`NewFromAi`, `ModifyWithAi`, `OpenAiContextual`, `SubmitAi`, and `CancelAi` drive background AI
+generation and modification via the Studio Worker (`POST /api/generate`).** Taking
+`File > New from AI` emits `NewFromAi` (`AiMode::Replace`); taking `Edit > Modify with AI` (disabled
+when `shape_count() == 0`) emits `ModifyWithAi` (`AiMode::Modify`); pressing `Ctrl+J`
+(`Reach::Unclaimed`) emits `OpenAiContextual`, opening `Modify` when the diagram has shapes or
+`Replace` when empty. Inside `AiPromptState`, the prompt is capped at 1,000 characters, empty
+submissions are refused locally, the profile selector cycles `luna-medium`, `luna-low`, and
+`mini-low`, `Ctrl+Enter` and `Ctrl+S` (or `Generate`) emit `SubmitAi`, and the 2-line footer enables
+`Wrap { trim: true }` so hints and error messages wrap instead of truncating. Submitting allocates a
+fresh monotonic `request_id: u64`, serializes `currentDiagram` (capped at 20,000 characters) in
+`Modify` mode, and spawns a worker thread via `std::thread::Builder` wrapped in `catch_unwind`
+(handling thread-spawn errors synchronously so `in_flight` never deadlocks). While a request is in
+flight, the open modal blocks edits, resubmits, menus, and diagram mutations while `Ctrl+Shift+Q`
+still exits immediately, and pressing `Esc` or clicking `Cancel` closes the modal and emits
+`CancelAi` to clear `active_ai_request_id` so any late `AppEvent::Ai` carrying an old `request_id`
+is silently ignored. The client reads `candidate` (ignoring server `telemetry`/`effort` fields),
+preserves real transport error details on `TransportError::Unreachable`, and runs core-aligned
+validation: raw-JSON `strip_null_fields`, `normalize_next_id`, and duplicate shape-id detection;
+`monospace_description::parse` first; then typed semantic diagnostics on `(&Diagram, &GlyphCatalog)`
+querying `GlyphCatalog` dynamically for standalone strokes and connector symbol styles, checking box
+minimum `2×2` and label overflow via `Text::width()`/`Text::height()`, allowing alphanumeric `fill`
+and negative `i16` coordinates, checking broken or connector-to-connector references, and enforcing
+`<= 65_535` footprint span per axis (without a throwaway proof-render), with at most one automatic
+repair round (`<= 20,000` / `<= 2,000` characters) and never sending `occupied`. When a matching
+`AppEvent::Ai` succeeds, the modal closes, the diagram is applied atomically in one Undo step via
+`Command::Batch([Clear, Import])` (defensive `PerformResult::Invalid` opens `MsgDialogState` via
+`Action::ShowError`), and `center_on_footprint()` runs only in `Replace` mode (`Modify` preserves
+the viewport `origin`). When a matching request fails, flight unlocks and the modal stays open with
+the prompt and profile intact, rendering the error inline in the wrapped footer (no toast and no
+`MsgDialogState`).
+
 **A meaning that is carried out leaves the keyboard on the region.** `Undo`, `Redo`, `CenterView`,
 `Pan`, `Command`, `Duplicate`, `About`, `New`, `Open`, `OpenFile`, `OpenDemo`, `Save`, `SaveFile`,
-`ExportText`, `ExportTextFile`, `CopyMarkdown`, `ShowError`, `EditText`, `EditEndpointGlyph`, and
-`SetEndpointGlyph` are asked for with the keyboard on the bar and leave nothing to do there — a walk
-changes what the drawing shows, a removal takes out what was selected, a move displaces it, and the
-dialog takes the whole screen while it is up — so carrying them out puts the leaf back where the
-person is looking, and the drop-down the bar was showing closes with it. **Only two things are not
-that**: a change of the screen, which is `Reply::Repaint` and not a meaning, and the way out, which
-is not carried out at all. The rule is one place and not a line in each action (rule 13 of
+`ExportText`, `ExportTextFile`, `CopyMarkdown`, `NewFromAi`, `ModifyWithAi`, `OpenAiContextual`,
+`CancelAi`, `SubmitAi`, `ShowError`, `EditText`, `EditEndpointGlyph`, and `SetEndpointGlyph` are
+asked for with the keyboard on the bar and leave nothing to do there — a walk changes what the
+drawing shows, a removal takes out what was selected, a move displaces it, and the dialog takes the
+whole screen while it is up — so carrying them out puts the leaf back where the person is looking,
+and the drop-down the bar was showing closes with it. **Only two things are not that**: a change of
+the screen, which is `Reply::Repaint` and not a meaning, and the way out, which is not carried out
+at all. The rule is one place and not a line in each action (rule 13 of
 [#189](https://github.com/andresmoschini/monospace/issues/189)).
 
 **`Ctrl+Shift+Q` is not the way out.** It is the forced exit: it ends the application whatever the
@@ -751,12 +790,12 @@ shortcut is asked rather than which leaf answers it.
 **The table of shortcuts and the menu are two places that can disagree.** The menu shows the
 shortcut of each entry on the right of it, and the application answers to the shortcut with a table
 of its own (where an entry may also carry key-chord aliases such as `Ctrl+Y` for `Redo` and `Alt+M`
-for `CopyMarkdown` without duplicating the menu label). **Three Edit meanings are written in both**
-— the menu draws `Ctrl+Z`, `Ctrl+Shift+Z`, and `Ctrl+Shift+M`, and the table answers `Undo`, `Redo`,
-and `CopyMarkdown` (plus `Ctrl+Y` and `Alt+M` aliases) — so the two places can disagree about them,
-and nothing checks that they do not. (Contextual actions such as `Delete` are offered exclusively in
-the status bar's command row and dispatched by the region, leaving the global shortcut table for
-application-wide shortcuts). Joining them is left open in §8.
+for `CopyMarkdown` without duplicating the menu label). **Four Edit meanings are written in both** —
+the menu draws `Ctrl+Z`, `Ctrl+Shift+Z`, `Ctrl+Shift+M`, and `Ctrl+J`, and the table answers `Undo`,
+`Redo`, `CopyMarkdown`, and `OpenAiContextual` (plus `Ctrl+Y` and `Alt+M` aliases) — so the two
+places can disagree about them, and nothing checks that they do not. (Contextual actions such as
+`Delete` are offered exclusively in the status bar's command row and dispatched by the region,
+leaving the global shortcut table for application-wide shortcuts). Joining them is left open in §8.
 
 **An error is reported once, and the loop does not spin on it.** The framework hands a failure to
 the application's handler and takes back a control; answering with the failure again is the
@@ -778,10 +817,10 @@ and the loop owns everything else about when they are asked.
 
 **The widgets are the framework's.** The menu bar, the drop-down it opens, the `MsgDialog` the
 message dialog is drawn in, the `DialogFrame` and `TextInput` of the open, save, export, and custom
-terminal glyph dialogs, and the `DialogFrame` and `TextArea` of the text editor are widgets, and
-what they look like, how they are drawn and which keys they answer to are theirs. So is the
-rectangle a click is tested against: the widget knows where its labels are only once it has been
-drawn, and a click is tested against the areas of the frame before it.
+terminal glyph dialogs, and the `DialogFrame` and `TextArea` of the text editor and the AI prompt
+modal are widgets, and what they look like, how they are drawn and which keys they answer to are
+theirs. So is the rectangle a click is tested against: the widget knows where its labels are only
+once it has been drawn, and a click is tested against the areas of the frame before it.
 
 **The scrollbar is the framework's.** The bar is the helper's, with its own symbols, style and
 thumb, its own mapping from a cell of the track to an offset, and its own reading of the wheel and
@@ -864,9 +903,9 @@ framework's buffer one at a time.
   `ShowError` opens the error dialog.
 - Launching with no arguments starts with a blank diagram (`nothing drawn`).
 - An overlay (the message dialog, the open dialog, the save dialog, the export dialog, the text
-  editor, or the custom terminal glyph dialog) is drawn last of all, sets the terminal's screen
-  cursor when a field or buffer holds the focus, and leaves the region byte-identical when it
-  closes.
+  editor, the custom terminal glyph dialog, or the AI prompt modal) is drawn last of all, sets the
+  terminal's screen cursor when a field or buffer holds the focus, and leaves the region
+  byte-identical when it closes.
 - `Esc` and `Ok` close the overlay, and the closing event reaches nothing else.
 - `Ctrl+Q` does nothing while an overlay is up, and a click on the bar behind it reaches nothing.
 - `OpenFile` reads and parses the file before mutating the session: with a valid file it applies the
@@ -891,6 +930,30 @@ framework's buffer one at a time.
   emitting OSC-52 in production), stay silent on success while leaving the session, selection, and
   history untouched, and open `MsgDialogState` via `ShowError` on any rendering, clipboard, or
   OSC-52 failure.
+- `File > New from AI` opens `AiPromptState` in `Replace` mode; `Edit > Modify with AI` is disabled
+  when `shape_count() == 0` and opens `Modify` mode when shapes exist; `Ctrl+J` (`Reach::Unclaimed`)
+  opens `Modify` when shapes exist or `Replace` when empty.
+- In `AiPromptState`, prompts are capped at 1,000 characters, empty submits are refused inline,
+  profiles cycle `luna-medium`/`luna-low`/`mini-low`, `Ctrl+Enter`/`Ctrl+S` submit, and the 2-line
+  footer wraps hints and error messages via `Wrap { trim: true }`.
+- While an AI request is in flight, the modal blocks edits, resubmits, menus, and diagram mutations
+  while `Ctrl+Shift+Q` still quits immediately; pressing `Esc` or clicking `Cancel` closes the modal
+  and clears `active_ai_request_id` (`Action::CancelAi`) so any late `AppEvent::Ai` with a stale
+  `request_id` is silently ignored; worker panics caught by `catch_unwind` and thread-spawn errors
+  surface cleanly without deadlocking `in_flight`.
+- Core-aligned AI validation strips `null` fields, normalizes `next_id`, detects duplicate shape ids
+  on raw JSON, calls `monospace_description::parse` first, then validates typed
+  `(&Diagram, &GlyphCatalog)` diagnostics (dynamic `GlyphCatalog` stroke and symbol checks,
+  `Text::width()`/`Text::height()` box/label checks, allowing alphanumeric `fill` and negative `i16`
+  coordinates, broken/connector-to-connector references, and `<= 65_535` footprint span per axis),
+  performs at most one automatic repair round (`<= 20,000` / `<= 2,000` characters) without
+  `occupied`, ignores server `telemetry`/`effort` fields, and preserves real transport error details
+  on `TransportError::Unreachable`.
+- A matching successful AI outcome closes `AiPromptState`, applies atomically in one Undo step via
+  `Command::Batch([Clear, Import])` (opening `MsgDialogState` via `ShowError` on defensive
+  `PerformResult::Invalid`), and calls `center_on_footprint()` only on `Replace` (`Modify` preserves
+  `origin`); a matching failure unlocks flight and keeps the modal open preserving prompt and
+  profile with the error shown inline in the wrapped footer (no toast).
 - The palette is the dark BASE16 theme, read once.
 - The way out is reached by the shortcut and by the menu's entry.
 - A click on the entry and its shortcut apply the same action.
@@ -1192,7 +1255,7 @@ framework's buffer one at a time.
   are joined: a table of shortcuts that the menu reads would be one place, and a menu that reads a
   table of actions would be another. Contextual actions (such as `Delete`) are removed from the
   global menu and managed by the unified context table (Option D), leaving only universal actions
-  (`Undo`, `Redo`, `Copy as Markdown`) in the Edit menu.
+  (`Undo`, `Redo`, `Copy as Markdown`, `Modify with AI`) in the Edit menu.
 - **What the status bar says.** The contextual two-row bar format and its idle and selection content
   are settled by [#279](https://github.com/andresmoschini/monospace/issues/279). The non-binding
   design direction and three-stage roadmap for the remaining contextual states and connector editing
