@@ -48,7 +48,7 @@ loops in the coordinator thread.
      dumping raw logs into the coordinator.
 4. **Self-contained per-branch brief:** pass only what that branch needs:
    - Exact branch name and base branch (`git checkout -b <branch> <base>`).
-   - Spec path (`specs/NNN-<slug>.md`), if any.
+   - Spec path (`specs/NNN-<slug>.md`), if any, and the owning living-doc sections.
    - That branch's exact checklist items from `04-plan-de-commits.md`.
    - Applicable risk/gotcha notes from `02-dudas-abiertas.md`.
    - Exact issue links (`Closes #N`, `Refs #T` — never invent numbers).
@@ -79,10 +79,12 @@ Every branch follows this exact discipline:
      - `beh:` one small cohesive behavior + its tests (mapping every rule in `## Behavior` to its
        proving test in `## What proves it` when serving a spec). Never bundle multiple independent
        changes, separate layers, or bulk test migrations with new behavior.
-     - `docs:` update `## What proves it` and resolve `_pending_` while keeping the spec in
-       `status: draft` until the PR number exists (see below). Do not amend historical specs as
-       living documentation; update `docs/model.md` / `docs/diagram-model.md` in the same increment
-       when domain rules change.
+     - `docs:` amend the owning living docs (`docs/model.md`, `docs/diagram-model.md`,
+       `docs/editing-model.md`, or `docs/application-model.md`) in the same PR and link the amended
+       sections in `## Model slice`; update `## What proves it` and resolve `_pending_` while
+       keeping a draft spec in `status: draft` (or preserving `status: agreed` and its `decided` PR
+       if already agreed) until the PR number exists (see below). Preserve historical specs as
+       records of their original changes.
    - **Stage new specs before running `verify`:** on any branch creating `specs/NNN-<slug>.md`, run
      `git add specs/...` before `cargo xtask verify` so `specs`, `numbering`, and `render` see the
      new file via `git ls-files`.
@@ -103,15 +105,17 @@ Every branch follows this exact discipline:
      sections of `.github/pull_request_template.md` verbatim (including `## Before / after` and
      `## The sweep`, mirroring `04-plan-de-commits.md` in `## Commit map`). Do **not** use
      `cargo xtask pr open`, which hardcodes `--base main` (`xtask/src/pr.rs`).
-   - **Close the spec after `#<PR>` is assigned:** when serving a spec, keep it in `status: draft`
-     through `gh pr create --base <previous-branch>` (`xtask/src/spec.rs` rejects
-     `status: implemented` without real `#<digits>` PR numbers in both `decided` and `implemented`).
-     Once `#<PR>` is returned, add a closing `docs(spec): mark NNN implemented in #<PR>` commit
-     setting `status: implemented`, `decided: "#<PR>"` (or the merged `-deciding` PR number — never
-     an unmerged Branch 0 draft PR), and `implemented: "#<PR>"`, run `cargo xtask verify`, and push
+   - **Close the spec after `#<PR>` is assigned:** when serving a spec, keep a draft spec in
+     `status: draft` (or preserve `status: agreed` and its `decided` PR if already agreed) through
+     `gh pr create --base <previous-branch>` (`xtask/src/spec.rs` rejects `status: implemented`
+     without real `#<digits>` PR numbers in both `decided` and `implemented`). Once `#<PR>` is
+     returned, add a closing `docs(spec): mark NNN implemented in #<PR>` commit setting
+     `status: implemented`, `decided: "#<PR>"` (or the merged `-deciding` PR number — never an
+     unmerged Branch 0 draft PR), and `implemented: "#<PR>"`, run `cargo xtask verify`, and push
      before cutting the next branch.
-3. **Final docs branch (`docs/<wave>-catchup`, when planned):**
-   - Sync consolidated architecture, README, and plan docs.
+3. **Optional final docs branch (`docs/<wave>-catchup`, when planned):**
+   - Update cross-cutting summaries such as the README or overview diagrams. Changes to rules belong
+     in the feature PRs that introduce them.
    - Keep any repo-specific coupled doc/test invariants in one atomic commit.
    - Never fabricate merge hashes, live checks, user counts, or deploys.
 
@@ -137,7 +141,9 @@ Each branch subagent returns **<=10 lines** with these minimum fields:
 - `files`: touched paths summary
 - `blockers`: none, or concrete blocker / deviation recorded in `04-plan-de-commits.md`
 
-When the stack finishes, the coordinator outputs a concise summary table:
-`| PR | Branch | Base | Gate (`cargo xtask check`) | Notes / Deviations |` plus explicit
+When the stack finishes, the coordinator outputs a concise summary table ordered **bottom-up** (from
+the base PR targeting `main` or the agreed base up to the tip):
+``| PR | Branch | Base | Gate (`cargo xtask check`) | Notes / Deviations |`` plus explicit
 confirmation that no PR was merged, no deploy ran, no `--no-verify` was used, no dependencies were
-added, and `04-plan-de-commits.md` was not committed.
+added, and `04-plan-de-commits.md` was not committed. Close by pointing explicitly to
+`prompts-post-stack/ps1-revisor-pr.md` as the next step once CI workflows finish on the opened PRs.

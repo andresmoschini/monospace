@@ -10,9 +10,9 @@ description: >-
 
 # Stacked Block Workflow
 
-> **Synced from:** `monospace-studio` commit `c3a92a0` (`monospace-studio` owns the canonical copy
+> **Synced from:** `monospace-studio` commit `d2455f9` (`monospace-studio` owns the canonical copy
 > of this skill; adapted here to Monospace's `cargo xtask verify` / `cargo xtask check` gate
-> commands and native `specs/NNN-<slug>.md` / stacked-PR contracts).
+> commands, native living models, and `specs/NNN-<slug>.md` / stacked-PR contracts).
 
 Run multi-feature increments as clean, bisectable PR stacks with an external planning dossier
 (`<drafts-root>/YYYY-MM-DD-<project>-<wave-slug>/`). This skill supports **any** kind of feature
@@ -23,11 +23,11 @@ not only migrations.
 
 Read **only** the reference file for the phase you are running:
 
-| User intent                                                                                        | Mode                   | Reference to read                                                            |
-| -------------------------------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------- |
-| Plan a new feature block, research codebase, run decision interview, write dossier and draft specs | **Plan & Interview**   | [references/01-plan-and-interview.md](./references/01-plan-and-interview.md) |
-| Execute a planned block unattended, or resume an interrupted stack from `04-plan-de-commits.md`    | **Execute / Continue** | [references/02-execute-stack.md](./references/02-execute-stack.md)           |
-| Address PR review comments across an open stack and re-stack cleanly                               | **Review & Re-stack**  | [references/03-review-and-restack.md](./references/03-review-and-restack.md) |
+| User intent                                                                                                    | Mode                                | Reference to read                                                                                                                                                            |
+| -------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plan a new feature block, research codebase, run decision interview, write dossier and draft specs             | **Plan & Interview**                | [references/01-plan-and-interview.md](./references/01-plan-and-interview.md) (loads [references/04-post-stack-prompts.md](./references/04-post-stack-prompts.md) in Step 1C) |
+| Execute a planned block unattended, or resume an interrupted stack from `04-plan-de-commits.md`                | **Execute / Continue**              | [references/02-execute-stack.md](./references/02-execute-stack.md)                                                                                                           |
+| Run post-stack review, fixes, re-stack, final `GO`/`NO-GO` audit, or explicitly authorized merge (`PS1`–`PS5`) | **Review & Re-stack (`PS1`–`PS5`)** | [references/03-review-and-restack.md](./references/03-review-and-restack.md)                                                                                                 |
 
 When starting a brand-new block from scratch, **always finish Plan & Interview (including user
 confirmation of open decisions)** before writing repo commits or opening PRs, unless the user
@@ -43,6 +43,11 @@ explicitly hands you an already-approved dossier and asks to execute directly.
 - **Respect the repo's language split.** Planning dossiers, interviews, and status reports use the
   maintainer's language; repository artifacts (code, specs, comments, commit messages, PR bodies)
   use the repository's required language (English).
+- **Living docs first.** Amend the owning living document (`docs/model.md`, `docs/diagram-model.md`,
+  `docs/editing-model.md`, or `docs/application-model.md`) in the same PR that changes a rule. In
+  `## Model slice`, list the changed rules and link to the amended sections, or explain why the
+  current models still apply. Follow `AGENTS.md` and `CONTRIBUTING.md`; this skill describes the
+  procedure.
 - **Verify preconditions before mutating.** Confirm clean working tree, synced base branch, and
   required prior PRs/tooling before cutting branches. If a precondition is missing, stop and report.
 - **One green definition.** Use `cargo xtask verify` (`fix` then `check`) during local iteration and
@@ -79,12 +84,17 @@ ask the maintainer before creating files.
 ├── 02-dudas-abiertas.md            # Open questions, risks, spec/test interactions, mitigations
 ├── 03-prompt-agente-desatendido.md # Self-contained execution (or post-merge resume) prompt
 ├── 04-plan-de-commits.md           # Living commit checklist (never committed to repo)
+├── prompts-post-stack/             # Always generated in Phase 1 (customized to the block)
+│   ├── ps1-revisor-pr.md           # Independent read-only PR reviewer
+│   ├── ps2-fixer-comentarios-pr.md # Bottom-up comment fixer (no intermediate rebase)
+│   ├── ps3-rebase-pila.md          # Worktree-safe linear re-stack & SHA reconciliation
+│   ├── ps4-auditoria-final-go-nogo.md # Final strong-tier audit & binding GO/NO-GO gate
+│   └── ps5-merge-pila.md           # Commit-merge executor (only after PS4 GO + explicit authorization)
 └── specs/
     └── NNN-<slug>.md               # Optional repo-ready draft specs (NNN = GitHub issue number)
 ```
 
-Optional files added only when needed: `05-prompt-continuacion.md` (mid-stack resume) and
-`prompt-review-n-fixes.md` (review pass).
+Optional file added only when needed: `05-prompt-continuacion.md` (mid-stack resume).
 
 ## Canonical Stack Topology
 
@@ -95,10 +105,13 @@ Optional files added only when needed: `05-prompt-continuacion.md` (mid-stack re
    `git ls-files`), and opens a draft PR via `gh pr create --base main` (**not merged standalone**).
    When upfront combined review is not needed, placing each spec directly on its implementing branch
    avoids leaving temporary `draft` specs on `main`.
-2. **Branches `1..N-1` (`feat/NNN-<slug>` or `chore/...`, base = previous branch):** implements one
-   slice per branch using Kent Beck commit order (`prep` → `beh` → `docs`). When serving a spec
-   (`specs/NNN-<slug>.md`), resolve `_pending_` and populate `## What proves it` with the tests
-   proving each rule in `## Behavior`, keeping the spec in `status: draft` through
+2. **Feature branches (`feat/NNN-<slug>` or `chore/...`, base = previous branch, or the agreed base
+   for the first branch without Branch 0):** implement one slice per branch using Kent Beck commit
+   order (`prep` → `beh` → `docs`). Amend the owning living docs (`docs/model.md`,
+   `docs/diagram-model.md`, `docs/editing-model.md`, or `docs/application-model.md`) in that PR.
+   When serving a spec (`specs/NNN-<slug>.md`), resolve `_pending_` and populate `## What proves it`
+   with the tests proving each rule in `## Behavior`, keeping a draft spec in `status: draft` (or
+   preserving `status: agreed` and its `decided` PR if already agreed) through
    `gh pr create --base <previous-branch>` (do **not** use `cargo xtask pr open`, which hardcodes
    `--base main`). Once GitHub assigns `#<PR>`, add a closing
    `docs(spec): mark NNN implemented in #<PR>` commit setting `status: implemented`,
@@ -106,5 +119,6 @@ Optional files added only when needed: `05-prompt-continuacion.md` (mid-stack re
    `decided` at an unmerged Branch 0 draft PR), and `implemented: "#<PR>"` (required by
    `xtask/src/spec.rs`), run `cargo xtask verify`, and push before cutting the next branch. Do not
    amend existing historical specs as living documentation.
-3. **Branch `N` (`docs/<wave>-catchup`, base = branch `N-1`):** syncs consolidated architecture,
-   README, and plan docs when the block's decisions call for a catch-up branch.
+3. **Optional final branch (`docs/<wave>-catchup`, base = last feature branch):** update
+   cross-cutting summaries such as the README or overview diagrams. Feature rules already live in
+   the owning documents.
