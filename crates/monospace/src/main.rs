@@ -21,6 +21,7 @@ mod error;
 mod event;
 mod export;
 mod frame;
+mod glyph;
 mod menu;
 mod open;
 mod overlay;

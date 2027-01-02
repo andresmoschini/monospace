@@ -324,11 +324,11 @@ The menu bar is the other keyboard: `F10` opens it, `Alt` plus the underlined ch
 takes the entry, and `Esc` closes it. A click does the same thing at the same places, and a click in
 the diagram selects the shape under the pointer, with `Ctrl+Click` adding to a multi-selection.
 
-A sub-mode is a second row of keys while it lasts: `1`–`5` pick a stroke or a terminal style,
-`Home`/`End` and `PgUp`/`PgDn` move a shape through the order, the arrows move an endpoint, `+` and
-`-` adjust how far it stands off, `0` detaches it, `a` attaches it, `d` picks the direction it
-leaves in, and `Esc` leaves the sub-mode. The row under the diagram offers exactly those, and
-nothing a sub-mode does not take.
+A sub-mode is a second row of keys while it lasts: `1`–`5` pick a stroke, `1`–`8` pick a terminal
+style (`9` enters a custom glyph), `Home`/`End` and `PgUp`/`PgDn` move a shape through the order,
+the arrows move an endpoint, `+` and `-` adjust how far it stands off, `0` detaches it, `a` attaches
+or re-hangs it, `d` picks the direction it leaves in, `t` picks its terminal, and `Esc` leaves the
+sub-mode. The row under the diagram offers exactly those, and nothing a sub-mode does not take.
 
 ## Getting started
 

@@ -20,7 +20,7 @@ use ratatui_widgets::clear::Clear;
 
 use crate::context::AppGlobal;
 use crate::state::AppState;
-use crate::{diagram_widget, dialog, export, menu, open, save, status, text};
+use crate::{diagram_widget, dialog, export, glyph, menu, open, save, status, text};
 
 /// The height of the bar across the top.
 pub(crate) const BAR_HEIGHT: u16 = 1;
@@ -116,12 +116,14 @@ pub(crate) fn draw(area: Rect, buf: &mut Buffer, state: &mut AppState, global: &
     let save_cursor = save::draw(regions.region, buf, state.save_mut(), &global.cfg.theme);
     let export_cursor = export::draw(regions.region, buf, state.export_mut(), &global.cfg.theme);
 
-    // **The text editor is the last overlay**, after the open, save and export dialogs, and at
-    // most one overlay is up at a time. It sets the terminal's cursor when its buffer holds the
-    // focus.
+    // **The text editor and custom glyph dialog are the last overlays**, after the open, save and
+    // export dialogs, and at most one overlay is up at a time. They set the terminal's cursor when
+    // their field or buffer holds the focus.
     let text_cursor = text::draw(regions.region, buf, state.text_mut(), &global.cfg.theme);
+    let glyph_cursor = glyph::draw(regions.region, buf, state.glyph_mut(), &global.cfg.theme);
     global.set_screen_cursor(
         text_cursor
+            .or(glyph_cursor)
             .or(open_cursor)
             .or(save_cursor)
             .or(export_cursor),

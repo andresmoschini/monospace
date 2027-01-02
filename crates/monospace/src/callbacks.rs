@@ -21,7 +21,7 @@ use ratatui_crossterm::crossterm::event::{Event, MouseButton, MouseEventKind};
 use crate::about;
 use crate::chrome::Target;
 use crate::context::AppGlobal;
-use crate::diagram_state::PerformResult;
+use crate::diagram_state::{End, PerformResult, SubMode};
 use crate::diagram_widget;
 use crate::dialog;
 use crate::error;
@@ -29,6 +29,8 @@ use crate::event::AppEvent;
 use crate::export;
 use crate::export::ExportDialogState;
 use crate::frame;
+use crate::glyph;
+use crate::glyph::GlyphDialogState;
 use crate::menu;
 use crate::open;
 use crate::open::OpenDialogState;
@@ -39,6 +41,7 @@ use crate::state::AppState;
 use crate::text;
 use crate::text::TextEditorState;
 use crate::vocabulary::{Action, AppError, Reply};
+use monospace_core::Terminal;
 use monospace_diagram::Shape;
 use monospace_editing::Command;
 
@@ -147,6 +150,7 @@ fn route(event: &Event, state: &mut AppState) -> Reply {
     // above has answered it.
     let before = shortcuts::handle_always(event)
         .or_else(|| text::handle(event, state.text_mut()))
+        .or_else(|| glyph::handle(event, state.glyph_mut()))
         .or_else(|| dialog::handle(event, state.dialog_mut()))
         .or_else(|| open::handle(event, state.open_mut()))
         .or_else(|| save::handle(event, state.save_mut()))
@@ -245,6 +249,28 @@ fn apply(action: &Action, state: &mut AppState) {
             }
         }
 
+        // **The custom glyph dialog is opened over the active connector endpoint and records no
+        // step.** Validation runs inline inside `GlyphDialogState` before `SetEndpointGlyph` is
+        // emitted.
+        Action::EditEndpointGlyph => open_glyph_dialog(state),
+
+        // **Applies a validated custom terminal glyph** via `Command::SetEndpointTerminal`; any
+        // defensive precondition failure opens `MsgDialogState` via `perform_command`.
+        Action::SetEndpointGlyph { id, end, glyph } => {
+            let command = Command::SetEndpointTerminal {
+                id: *id,
+                end: *end,
+                terminal: Terminal::Glyph {
+                    glyph: glyph.clone(),
+                },
+            };
+            if !matches!(perform_command(command, state), PerformResult::Invalid(_)) {
+                state
+                    .diagram_mut()
+                    .set_sub_mode(Some(SubMode::Endpoint(*end)));
+            }
+        }
+
         // **The two actions that open the overlay.** The dialog is the chrome's own, so the
         // session is untouched: no command is performed and no step is recorded (D5 of #189).
         Action::About => state.dialog_mut().show(about::open()),
@@ -321,6 +347,42 @@ fn apply(action: &Action, state: &mut AppState) {
                 apply(&Action::ShowError(error.to_string()), state);
             }
         }
+    }
+}
+
+/// Opens the custom terminal glyph dialog seeded with the active endpoint's current glyph (if any).
+fn open_glyph_dialog(state: &mut AppState) {
+    let opened = state
+        .diagram()
+        .sub_mode()
+        .and_then(|mode| match mode {
+            SubMode::TerminalSelect(end) => Some(end),
+            _ => None,
+        })
+        .and_then(|end| {
+            state
+                .diagram()
+                .selected_entry()
+                .and_then(|(id, shape)| match shape {
+                    Shape::Connector { from, to, .. } => {
+                        let endpoint = match end {
+                            End::From => from,
+                            End::To => to,
+                        };
+                        let current = match &endpoint.terminal {
+                            Terminal::Glyph { glyph } => Some(glyph.clone()),
+                            _ => None,
+                        };
+                        Some((id, end, current))
+                    }
+                    _ => None,
+                })
+        });
+
+    if let Some((id, end, current)) = opened {
+        state
+            .glyph_mut()
+            .show(GlyphDialogState::new(id, end, current.as_ref()));
     }
 }
 
@@ -5553,5 +5615,192 @@ mod tests {
         assert_eq!(state.diagram().session().diagram().shape_count(), 0);
         assert_eq!(state.diagram().selected(), None);
         assert!(state.diagram().can_undo());
+    }
+
+    #[test]
+    fn direct_rehang_on_attached_endpoint_reattaches_and_undoes_in_one_step() {
+        let mut state = a_drawn_state_over(A_BOX_AND_WHAT_HANGS_FROM_IT);
+        let id1 = ShapeId::new(NonZeroU16::new(1).expect("1 is non-zero"));
+        let id2 = ShapeId::new(NonZeroU16::new(2).expect("2 is non-zero"));
+        let id3 = ShapeId::new(NonZeroU16::new(3).expect("3 is non-zero"));
+
+        state.diagram_mut().select(Some(id3));
+        let _ = send(&key(KeyCode::Char('1')), &mut state);
+        assert_eq!(
+            state.diagram().sub_mode(),
+            Some(SubMode::Endpoint(End::From))
+        );
+
+        // Press 'a' directly on the already-attached From endpoint to enter AttachSelect.
+        assert!(matches!(
+            send(&key(KeyCode::Char('a')), &mut state),
+            Control::Changed
+        ));
+        assert_eq!(
+            state.diagram().sub_mode(),
+            Some(SubMode::AttachSelect {
+                end: End::From,
+                target: id1,
+            })
+        );
+
+        // Tab to Box #2 and attach to its Bottom anchor ('3').
+        let _ = send(&key(KeyCode::Tab), &mut state);
+        assert_eq!(
+            state.diagram().sub_mode(),
+            Some(SubMode::AttachSelect {
+                end: End::From,
+                target: id2,
+            })
+        );
+        let outcome = send(&key(KeyCode::Char('3')), &mut state);
+        assert!(matches!(outcome, Control::Changed));
+        assert_eq!(
+            state.diagram().sub_mode(),
+            Some(SubMode::Endpoint(End::From))
+        );
+
+        let Some(Shape::Connector { from, .. }) = state.diagram().session().diagram().get(id3)
+        else {
+            panic!("expected connector #3");
+        };
+        assert_eq!(
+            from.at,
+            monospace_diagram::EndpointAt::Reference(monospace_diagram::Reference {
+                id: id2,
+                anchor: monospace_diagram::Anchor::Bottom,
+                offset: monospace_diagram::Delta::ZERO,
+                out: 0,
+            })
+        );
+
+        // One Undo step restores the previous attachment to Box #1.
+        let _ = send(
+            &key_with(KeyCode::Char('z'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        let Some(Shape::Connector { from, .. }) = state.diagram().session().diagram().get(id3)
+        else {
+            panic!("expected connector #3");
+        };
+        assert!(matches!(
+            from.at,
+            monospace_diagram::EndpointAt::Reference(r) if r.id == id1
+        ));
+    }
+
+    #[test]
+    fn custom_glyph_dialog_validates_inline_replaces_existing_and_applies_terminal() {
+        let mut state = a_drawn_state_over(A_CONNECTOR);
+        let id1 = ShapeId::new(NonZeroU16::new(1).expect("1 is non-zero"));
+        state.diagram_mut().select(Some(id1));
+
+        // Enter Endpoint(From) -> TerminalSelect(From) -> [9] Glyph dialog.
+        let _ = send(&key(KeyCode::Char('1')), &mut state);
+        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let open_outcome = send(&key(KeyCode::Char('9')), &mut state);
+        assert!(matches!(open_outcome, Control::Changed));
+        assert!(state.glyph().is_up());
+        assert!(!state.diagram().can_undo());
+
+        // Confirming empty input stays open with an inline error and mutates no session.
+        let empty_outcome = send(&key(KeyCode::Enter), &mut state);
+        assert!(matches!(empty_outcome, Control::Changed));
+        assert!(state.glyph().is_up());
+        assert!(!state.dialog().is_up());
+        assert!(!state.diagram().can_undo());
+
+        // Typing '◆' clears the inline error and Enter applies Terminal::Glyph("◆").
+        let _ = send(&key(KeyCode::Char('◆')), &mut state);
+        let apply_outcome = send(&key(KeyCode::Enter), &mut state);
+        assert!(matches!(apply_outcome, Control::Changed));
+        assert!(!state.glyph().is_up());
+        assert_eq!(
+            state.diagram().sub_mode(),
+            Some(SubMode::Endpoint(End::From))
+        );
+        assert!(state.diagram().can_undo());
+
+        let Some(Shape::Connector { from, .. }) = state.diagram().session().diagram().get(id1)
+        else {
+            panic!("expected connector #1");
+        };
+        assert_eq!(
+            from.terminal,
+            Terminal::Glyph {
+                glyph: monospace_core::Glyph::new("◆").expect("valid glyph"),
+            }
+        );
+
+        // Re-opening the glyph dialog seeds and selects '◆' so typing '★' replaces it immediately.
+        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Char('9')), &mut state);
+        assert!(state.glyph().is_up());
+        assert_eq!(state.glyph().get().expect("dialog up").value(), "◆");
+        let _ = send(&key(KeyCode::Char('★')), &mut state);
+        let _ = send(&key(KeyCode::Enter), &mut state);
+        assert!(!state.glyph().is_up());
+
+        let Some(Shape::Connector { from, .. }) = state.diagram().session().diagram().get(id1)
+        else {
+            panic!("expected connector #1");
+        };
+        assert_eq!(
+            from.terminal,
+            Terminal::Glyph {
+                glyph: monospace_core::Glyph::new("★").expect("valid glyph"),
+            }
+        );
+    }
+
+    #[test]
+    fn custom_glyph_dialog_respects_escape_and_forced_quit() {
+        let mut state = a_drawn_state_over(A_CONNECTOR);
+        let id1 = ShapeId::new(NonZeroU16::new(1).expect("1 is non-zero"));
+        state.diagram_mut().select(Some(id1));
+        let _ = send(&key(KeyCode::Char('1')), &mut state);
+        let _ = send(&key(KeyCode::Char('t')), &mut state);
+        let _ = send(&key(KeyCode::Char('9')), &mut state);
+        assert!(state.glyph().is_up());
+
+        let _ = send(&key(KeyCode::Char('★')), &mut state);
+        let esc = send(&key(KeyCode::Esc), &mut state);
+        assert!(matches!(esc, Control::Changed));
+        assert!(!state.glyph().is_up());
+        assert!(!state.diagram().can_undo());
+
+        // Forced quit works even while glyph dialog is up.
+        let _ = send(&key(KeyCode::Char('9')), &mut state);
+        assert!(state.glyph().is_up());
+        let quit = send(
+            &key_with(
+                KeyCode::Char('Q'),
+                KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+            ),
+            &mut state,
+        );
+        assert!(matches!(quit, Control::Quit));
+    }
+
+    #[test]
+    fn set_endpoint_glyph_defensively_reports_invalid_command_via_error_dialog() {
+        let mut state = a_drawn_state_over(A_BOX);
+        let box_id = ShapeId::new(NonZeroU16::new(1).expect("1 is non-zero"));
+
+        apply(
+            &Action::SetEndpointGlyph {
+                id: box_id,
+                end: End::From,
+                glyph: monospace_core::Glyph::new("◆").expect("valid glyph"),
+            },
+            &mut state,
+        );
+
+        assert!(
+            state.dialog().is_up(),
+            "invalid SetEndpointTerminal should open MsgDialogState"
+        );
+        assert!(!state.diagram().can_undo());
+        assert_eq!(state.diagram().sub_mode(), None);
     }
 }

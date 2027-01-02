@@ -71,6 +71,22 @@ pub(crate) enum Action {
     /// action is carried out.
     EditText,
 
+    /// The custom terminal glyph dialog is opened over the active connector endpoint, and the frame
+    /// is owed.
+    ///
+    /// **The chrome's own and no session**: opening the dialog records no step, and inline
+    /// validation runs inside [`crate::glyph::GlyphDialogState`] before [`Self::SetEndpointGlyph`]
+    /// is emitted.
+    EditEndpointGlyph,
+
+    /// Applies a validated [`monospace_core::Glyph`] to endpoint `end` of connector `id` via
+    /// `Command::SetEndpointTerminal`.
+    SetEndpointGlyph {
+        id: monospace_core::ShapeId,
+        end: monospace_diagram::End,
+        glyph: monospace_core::Glyph,
+    },
+
     /// The About dialog is opened, and the frame is owed.
     ///
     /// **The chrome's own and no session** (D5 of #189): it opens an overlay and records no step,

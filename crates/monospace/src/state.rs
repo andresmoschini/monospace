@@ -15,6 +15,7 @@ use ratatui_core::layout::Position;
 use crate::chrome::{Chrome, Target};
 use crate::diagram_state::DiagramState;
 use crate::export::ExportDialogState;
+use crate::glyph::GlyphDialogState;
 use crate::open::OpenDialogState;
 use crate::overlay::Overlay;
 use crate::save::SaveDialogState;
@@ -59,6 +60,10 @@ pub(crate) struct AppState {
     /// **The dialog runs its own focus** while it is up, as the message, open and save dialogs do,
     /// so closing it gives the keyboard back unchanged. It is an overlay at the frame's top layer.
     text: Overlay<TextEditorState>,
+
+    /// The custom terminal glyph dialog, while it is up: the connector endpoint it edits, its
+    /// single-line input, inline validation state, and frame.
+    glyph: Overlay<GlyphDialogState>,
 }
 
 impl AppState {
@@ -78,6 +83,7 @@ impl AppState {
             save: Overlay::Down,
             export: Overlay::Down,
             text: Overlay::Down,
+            glyph: Overlay::Down,
         }
     }
 
@@ -188,6 +194,18 @@ impl AppState {
     /// that open it.
     pub(crate) fn text_mut(&mut self) -> &mut Overlay<TextEditorState> {
         &mut self.text
+    }
+
+    /// The custom terminal glyph dialog, for the tests that say whether it is up.
+    #[cfg(test)]
+    pub(crate) fn glyph(&self) -> &Overlay<GlyphDialogState> {
+        &self.glyph
+    }
+
+    /// The custom terminal glyph dialog, for the frame that paints it, the handler that answers it
+    /// and the actions that open it.
+    pub(crate) fn glyph_mut(&mut self) -> &mut Overlay<GlyphDialogState> {
+        &mut self.glyph
     }
 }
 

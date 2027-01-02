@@ -1576,13 +1576,31 @@ mod tests {
             (
                 '4',
                 Terminal::Symbol {
-                    style: SymbolStyleName::from("ascii"),
+                    style: SymbolStyleName::from("arrow"),
                 },
             ),
             (
                 '5',
-                Terminal::Glyph {
-                    glyph: monospace_core::Glyph::new("◆").unwrap(),
+                Terminal::Symbol {
+                    style: SymbolStyleName::from("solid-pointer"),
+                },
+            ),
+            (
+                '6',
+                Terminal::Symbol {
+                    style: SymbolStyleName::from("small-solid"),
+                },
+            ),
+            (
+                '7',
+                Terminal::Symbol {
+                    style: SymbolStyleName::from("small-outline"),
+                },
+            ),
+            (
+                '8',
+                Terminal::Symbol {
+                    style: SymbolStyleName::from("ascii"),
                 },
             ),
         ];
@@ -1600,7 +1618,7 @@ mod tests {
                     assert_eq!(end, End::From);
                     assert_eq!(terminal, expected_terminal);
                 }
-                _ => panic!("expected SetEndpointTerminal for From"),
+                _ => panic!("expected SetEndpointTerminal for From ({key_char})"),
             }
             assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::From)));
 
@@ -1616,10 +1634,38 @@ mod tests {
                     assert_eq!(end, End::To);
                     assert_eq!(terminal, expected_terminal);
                 }
-                _ => panic!("expected SetEndpointTerminal for To"),
+                _ => panic!("expected SetEndpointTerminal for To ({key_char})"),
             }
             assert_eq!(state.sub_mode(), Some(SubMode::Endpoint(End::To)));
         }
+
+        // Key '9' opens the custom glyph dialog without leaving TerminalSelect yet.
+        state.set_sub_mode(Some(SubMode::TerminalSelect(End::From)));
+        let custom_reply = handle(&key(KeyCode::Char('9')), &mut state, Focus::Region);
+        assert!(matches!(
+            custom_reply,
+            Reply::Act(Action::EditEndpointGlyph)
+        ));
+        assert_eq!(state.sub_mode(), Some(SubMode::TerminalSelect(End::From)));
+    }
+
+    #[test]
+    fn pressing_a_on_attached_endpoint_enters_attach_select_for_direct_rehang() {
+        let mut state = a_state_over(AN_ATTACHED_CONNECTOR);
+        let id3 = ShapeId::new(NonZeroU16::new(3).unwrap());
+        let id1 = ShapeId::new(NonZeroU16::new(1).unwrap());
+        state.select(Some(id3));
+        state.set_sub_mode(Some(SubMode::Endpoint(End::From)));
+
+        let answer = handle(&key(KeyCode::Char('a')), &mut state, Focus::Region);
+        assert!(matches!(answer, Reply::Repaint));
+        assert_eq!(
+            state.sub_mode(),
+            Some(SubMode::AttachSelect {
+                end: End::From,
+                target: id1,
+            })
+        );
     }
 
     #[test]

@@ -42,8 +42,8 @@ pub(crate) enum Condition {
     EndpointAttached,
     /// Active only if the active endpoint is attached and either offset or out is non-zero.
     EndpointReset,
-    /// Active only if the active endpoint is detached and the diagram holds at least one
-    /// attachable shape (a box or a line).
+    /// Active only if the diagram holds at least one attachable shape (a box or a line), allowing
+    /// attaching a detached endpoint or re-hanging an already-attached one.
     AttachableEndpoint,
     /// Active only if the diagram holds at least one figure.
     HasShapes,
@@ -225,14 +225,18 @@ impl Trigger {
     }
 }
 
-/// One of the five discrete terminal options offered by the inline selector.
+/// One of the eight discrete terminal presets offered by the inline selector (`Arm` plus all seven
+/// catalog symbol styles).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TerminalChoice {
     Arm,
     Solid,
     Outline,
+    Arrow,
+    SolidPointer,
+    SmallSolid,
+    SmallOutline,
     Ascii,
-    Diamond,
 }
 
 impl TerminalChoice {
@@ -245,11 +249,20 @@ impl TerminalChoice {
             Self::Outline => Terminal::Symbol {
                 style: monospace_core::SymbolStyleName::from("outline"),
             },
+            Self::Arrow => Terminal::Symbol {
+                style: monospace_core::SymbolStyleName::from("arrow"),
+            },
+            Self::SolidPointer => Terminal::Symbol {
+                style: monospace_core::SymbolStyleName::from("solid-pointer"),
+            },
+            Self::SmallSolid => Terminal::Symbol {
+                style: monospace_core::SymbolStyleName::from("small-solid"),
+            },
+            Self::SmallOutline => Terminal::Symbol {
+                style: monospace_core::SymbolStyleName::from("small-outline"),
+            },
             Self::Ascii => Terminal::Symbol {
                 style: monospace_core::SymbolStyleName::from("ascii"),
-            },
-            Self::Diamond => Terminal::Glyph {
-                glyph: monospace_core::Glyph::new("◆").expect("valid glyph"),
             },
         }
     }
@@ -607,6 +620,7 @@ static STROKE_SELECT: &[ContextBlock] = &[
     },
 ];
 
+// cspell:ignore SmSol SmOut -- compact dock labels for small-solid and small-outline
 static TERMINAL_SELECT: &[ContextBlock] = &[
     ContextBlock {
         category: Some("TERMINAL"),
@@ -614,28 +628,48 @@ static TERMINAL_SELECT: &[ContextBlock] = &[
         actions: &[
             ContextAction {
                 trigger: Trigger::Key(KeyPattern::Char('1')),
-                label: "arm ─",
+                label: "Arm ─",
                 meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::Arm),
             },
             ContextAction {
                 trigger: Trigger::Key(KeyPattern::Char('2')),
-                label: "solid ▶",
+                label: "Solid ▶",
                 meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::Solid),
             },
             ContextAction {
                 trigger: Trigger::Key(KeyPattern::Char('3')),
-                label: "outline ▷",
+                label: "Outline ▷",
                 meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::Outline),
             },
             ContextAction {
                 trigger: Trigger::Key(KeyPattern::Char('4')),
-                label: "ascii >",
-                meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::Ascii),
+                label: "Arrow →",
+                meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::Arrow),
             },
             ContextAction {
                 trigger: Trigger::Key(KeyPattern::Char('5')),
-                label: "diamond ◆",
-                meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::Diamond),
+                label: "Ptr ►",
+                meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::SolidPointer),
+            },
+            ContextAction {
+                trigger: Trigger::Key(KeyPattern::Char('6')),
+                label: "SmSol ▸",
+                meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::SmallSolid),
+            },
+            ContextAction {
+                trigger: Trigger::Key(KeyPattern::Char('7')),
+                label: "SmOut ▹",
+                meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::SmallOutline),
+            },
+            ContextAction {
+                trigger: Trigger::Key(KeyPattern::Char('8')),
+                label: "ASCII >",
+                meaning: ContextMeaning::SetEndpointTerminal(TerminalChoice::Ascii),
+            },
+            ContextAction {
+                trigger: Trigger::Key(KeyPattern::Char('9')),
+                label: "Glyph",
+                meaning: ContextMeaning::Act(Action::EditEndpointGlyph),
             },
         ],
     },
@@ -746,15 +780,6 @@ static ENDPOINT: &[ContextBlock] = &[
         }],
     },
     ContextBlock {
-        category: Some("ATTACH"),
-        condition: Condition::AttachableEndpoint,
-        actions: &[ContextAction {
-            trigger: Trigger::Key(KeyPattern::Char('a')),
-            label: "",
-            meaning: ContextMeaning::EnterAttachSelect,
-        }],
-    },
-    ContextBlock {
         category: Some("OFFSET"),
         condition: Condition::EndpointAttached,
         actions: &[ContextAction {
@@ -795,6 +820,15 @@ static ENDPOINT: &[ContextBlock] = &[
             trigger: Trigger::Key(KeyPattern::Char('0')),
             label: "Detach",
             meaning: ContextMeaning::DetachEndpoint,
+        }],
+    },
+    ContextBlock {
+        category: Some("ATTACH"),
+        condition: Condition::AttachableEndpoint,
+        actions: &[ContextAction {
+            trigger: Trigger::Key(KeyPattern::Char('a')),
+            label: "",
+            meaning: ContextMeaning::EnterAttachSelect,
         }],
     },
     ContextBlock {
@@ -1075,7 +1109,7 @@ pub(crate) fn context_blocks(
         Condition::EndpointDetached => is_endpoint_detached,
         Condition::EndpointAttached => is_endpoint_attached,
         Condition::EndpointReset => is_endpoint_reset,
-        Condition::AttachableEndpoint => is_endpoint_detached && has_attachable_shapes,
+        Condition::AttachableEndpoint => has_attachable_shapes,
         Condition::HasShapes => has_shapes,
         Condition::ActiveEndpointIs(target_end) => active_endpoint == Some(target_end),
     })
@@ -1740,13 +1774,14 @@ mod tests {
             "ORDER: [Home] Front [End] Back [PgUp] Forward [PgDn] Backward · [Esc] Done"
         );
 
+        // cspell:ignore SmSol SmOut -- compact dock labels for small-solid and small-outline
         // Terminal select From / To
         let mut term_from = a_state_over(A_CONNECTOR);
         term_from.select(Some(id1));
         term_from.set_sub_mode(Some(SubMode::TerminalSelect(End::From)));
         assert_eq!(
             format_command_line(&term_from),
-            "TERMINAL: [1] arm ─ [2] solid ▶ [3] outline ▷ [4] ascii > [5] diamond ◆ · [Esc] Cancel"
+            "TERMINAL: [1] Arm ─ [2] Solid ▶ [3] Outline ▷ [4] Arrow → [5] Ptr ► [6] SmSol ▸ [7] SmOut ▹ [8] ASCII > [9] Glyph · [Esc] Cancel"
         );
 
         let mut term_to = a_state_over(A_CONNECTOR);
@@ -1754,7 +1789,7 @@ mod tests {
         term_to.set_sub_mode(Some(SubMode::TerminalSelect(End::To)));
         assert_eq!(
             format_command_line(&term_to),
-            "TERMINAL: [1] arm ─ [2] solid ▶ [3] outline ▷ [4] ascii > [5] diamond ◆ · [Esc] Cancel"
+            "TERMINAL: [1] Arm ─ [2] Solid ▶ [3] Outline ▷ [4] Arrow → [5] Ptr ► [6] SmSol ▸ [7] SmOut ▹ [8] ASCII > [9] Glyph · [Esc] Cancel"
         );
 
         // Leaving select From / To
@@ -1798,22 +1833,22 @@ mod tests {
             "MOVE: ↑↓←→ · LEAVING: [d] · TERMINAL: [t] · [1] From · [Esc] Done"
         );
 
-        // Endpoint From (attached, zero offset/out -> reset hidden)
+        // Endpoint From (attached, zero offset/out -> reset hidden, direct re-hang offered)
         let mut ep_from_att = a_state_over(AN_ATTACHED_CONNECTOR);
         ep_from_att.select(Some(id3));
         ep_from_att.set_sub_mode(Some(SubMode::Endpoint(End::From)));
         assert_eq!(
             format_command_line(&ep_from_att),
-            "OFFSET: ↑↓←→ · OUT: [+] [-] · [0] Detach · TERMINAL: [t] · [2] To · [Esc] Done"
+            "OFFSET: ↑↓←→ · OUT: [+] [-] · [0] Detach · ATTACH: [a] · TERMINAL: [t] · [2] To · [Esc] Done"
         );
 
-        // Endpoint To (attached, non-zero offset/out -> reset shown)
+        // Endpoint To (attached, non-zero offset/out -> reset shown, direct re-hang offered)
         let mut ep_to_att = a_state_over(AN_ATTACHED_CONNECTOR);
         ep_to_att.select(Some(id3));
         ep_to_att.set_sub_mode(Some(SubMode::Endpoint(End::To)));
         assert_eq!(
             format_command_line(&ep_to_att),
-            "OFFSET: ↑↓←→ · OUT: [+] [-] · [r] Reset · [0] Detach · TERMINAL: [t] · [1] From · [Esc] Done"
+            "OFFSET: ↑↓←→ · OUT: [+] [-] · [r] Reset · [0] Detach · ATTACH: [a] · TERMINAL: [t] · [1] From · [Esc] Done"
         );
 
         // Inconsistent
@@ -2214,7 +2249,7 @@ mod tests {
     }
 
     #[test]
-    fn attach_is_offered_only_for_a_detached_endpoint_with_a_candidate() {
+    fn attach_is_offered_whenever_a_candidate_exists_for_detached_or_attached_endpoints() {
         let id1 = ShapeId::new(NonZeroU16::new(1).expect("1 is non-zero"));
 
         // 1. Present with detached connector + box
@@ -2224,13 +2259,16 @@ mod tests {
         let cmd = format_command_line(&state_detached_with_box);
         assert!(cmd.contains("ATTACH: [a]"), "expected ATTACH in {cmd}");
 
-        // 2. Absent with attached connector + box
+        // 2. Present with attached connector + box (direct re-hang)
         let id3 = ShapeId::new(NonZeroU16::new(3).expect("3 is non-zero"));
         let mut state_attached_with_box = a_state_over(AN_ATTACHED_CONNECTOR);
         state_attached_with_box.select(Some(id3));
         state_attached_with_box.set_sub_mode(Some(SubMode::Endpoint(End::From)));
         let cmd = format_command_line(&state_attached_with_box);
-        assert!(!cmd.contains("ATTACH"), "expected no ATTACH in {cmd}");
+        assert!(
+            cmd.contains("ATTACH: [a]"),
+            "expected ATTACH for direct re-hang in {cmd}"
+        );
 
         // 3. Absent with detached connector without box
         let mut state_detached_without_box = a_state_over(A_CONNECTOR);
