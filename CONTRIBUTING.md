@@ -14,9 +14,9 @@ ask; this file governs meanwhile.
 - **[rustup](https://rustup.rs).** Not a Rust toolchain — rustup installs the right one by itself.
   `rust-toolchain.toml` pins the exact compiler along with `rustfmt`, `clippy`, `rust-src` and the
   `wasm32-unknown-unknown` target, and rustup reads that file.
-- **Node.** The version is in `.nvmrc`. Four of the checks are npm packages with no Rust equivalent;
-  this is how a Rust project ended up with a second toolchain, and it is the reason
-  `cargo xtask setup` exists.
+- **Node.** The version is in `.nvmrc`. Six of the checks (`prettier`, `markdownlint`, `mermaid`,
+  `editorconfig`, `cspell`, `types`) rely on npm packages with no Rust equivalent; this is how a
+  Rust project ended up with a second toolchain, and it is the reason `cargo xtask setup` exists.
 - **GitHub CLI** at [cli.github.com](https://cli.github.com). `gh`, authenticated with
   `gh auth login`. Nothing in `cargo xtask setup` installs it: it is authenticated per person, not
   vendored per repository.
@@ -96,6 +96,7 @@ you fix problems one at a time.
 | `fmt`          | Rust formatting, `cargo fmt --check`                                                        |
 | `prettier`     | Formatting of Markdown, JSON and JSONC, including prose width                               |
 | `markdownlint` | Markdown structure: heading levels, duplicate headings, bare URLs, code fences              |
+| `mermaid`      | Every `mermaid` fenced code block in tracked Markdown parses cleanly with Mermaid           |
 | `editorconfig` | Line endings, final newlines and trailing whitespace on every tracked file                  |
 | `hooks`        | Every tracked file under `.githooks/` is mode `100755` in the index and starts `#!/bin/sh`  |
 | `numbering`    | No two entries under `specs/` claim the same number                                         |

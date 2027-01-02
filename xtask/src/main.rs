@@ -23,6 +23,7 @@ use std::process::{Command, ExitCode};
 mod change;
 mod eol;
 mod hooks;
+mod mermaid;
 mod numbering;
 mod pr;
 mod process;
@@ -120,6 +121,14 @@ const GATE: &[Step] = &[
             program: "node_modules/.bin/markdownlint-cli2",
             args: &[],
         },
+    },
+    Step {
+        name: "mermaid",
+        needs_node_tooling: true,
+        // Parses every `mermaid` fenced code block in tracked Markdown through one `node` process
+        // backed by `mermaid` and `jsdom`, so syntax errors and unclosed fences fail the gate
+        // instead of rendering broken diagrams on GitHub.
+        action: Action::Here(|root| crate::report_failure(mermaid::check(root))),
     },
     Step {
         name: "editorconfig",
@@ -916,6 +925,7 @@ mod tests {
         for node_step in [
             "prettier",
             "markdownlint",
+            "mermaid",
             "editorconfig",
             "cspell",
             "types",
@@ -944,8 +954,8 @@ mod tests {
         assert_eq!(
             gate_summary(&selected, &[]).unwrap(),
             format!(
-                "4 of {} checks passed; {} not run: fmt, editorconfig, hooks, numbering, clippy, \
-                 build, wasm, types, test, doc, render\n\
+                "4 of {} checks passed; {} not run: fmt, mermaid, editorconfig, hooks, numbering, \
+                 clippy, build, wasm, types, test, doc, render\n\
                  This was not the gate. Run `cargo xtask check` with no arguments before \
                  committing.",
                 GATE.len(),
