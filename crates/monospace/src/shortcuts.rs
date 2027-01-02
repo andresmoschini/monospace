@@ -18,7 +18,7 @@
 //! column of the table, so the difference between the way out and the forced exit is a row the
 //! reader sees, and the test that the promise holds walks the table rather than naming the key.
 
-use ratatui_crossterm::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+use ratatui_crossterm::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::vocabulary::{Action, Reply};
 
@@ -34,13 +34,57 @@ enum Reach {
     Unclaimed,
 }
 
-/// One shortcut: the key that carries it, what it means, and how far it reaches.
-struct Shortcut {
+/// One key combination: the key code and the exact modifiers that accompany it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct KeyChord {
     /// The key.
     key: KeyCode,
 
     /// The modifiers that go with it, and no others.
     modifiers: KeyModifiers,
+}
+
+impl KeyChord {
+    const fn new(key: KeyCode, modifiers: KeyModifiers) -> Self {
+        Self { key, modifiers }
+    }
+
+    fn matches(self, key: &KeyEvent) -> bool {
+        self.key == key.code && self.modifiers == key.modifiers
+    }
+
+    #[cfg(test)]
+    fn event(self) -> Event {
+        Event::Key(KeyEvent::new(self.key, self.modifiers))
+    }
+
+    #[cfg(test)]
+    fn format(self) -> String {
+        let mut text = String::new();
+        if self.modifiers.contains(KeyModifiers::CONTROL) {
+            text.push_str("Ctrl+");
+        }
+        if self.modifiers.contains(KeyModifiers::SHIFT) {
+            text.push_str("Shift+");
+        }
+        match self.key {
+            KeyCode::Char(character) => {
+                text.push(character.to_ascii_uppercase());
+                text
+            }
+            _ => panic!("a shortcut that is not a character has no notation yet"),
+        }
+    }
+}
+
+/// One shortcut: its primary key combination, optional aliases, what it means, and how far it
+/// reaches.
+struct Shortcut {
+    /// The primary key combination, drawn beside the menu entry.
+    primary: KeyChord,
+
+    /// Optional alternative key combinations that carry the same meaning at the same reach.
+    aliases: &'static [KeyChord],
 
     /// What the key answers.
     ///
@@ -51,6 +95,16 @@ struct Shortcut {
 
     /// How far it reaches into the order the handlers are asked in.
     reach: Reach,
+}
+
+impl Shortcut {
+    fn chords(&self) -> impl Iterator<Item = KeyChord> + '_ {
+        std::iter::once(self.primary).chain(self.aliases.iter().copied())
+    }
+
+    fn matches(&self, key: &KeyEvent) -> bool {
+        self.chords().any(|chord| chord.matches(key))
+    }
 }
 
 /// The shortcuts the application answers to.
@@ -71,38 +125,41 @@ const SHORTCUTS: &[Shortcut] = &[
     // `Control` and `Shift` set, and one that folds the shift reports `Ctrl+Q`, the way out, rather
     // than a dead key.
     Shortcut {
-        key: KeyCode::Char('Q'),
-        modifiers: KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+        primary: KeyChord::new(
+            KeyCode::Char('Q'),
+            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+        ),
+        aliases: &[],
         reply: Reply::force_quit(),
         reach: Reach::Always,
     },
     Shortcut {
-        key: KeyCode::Char('n'),
-        modifiers: KeyModifiers::CONTROL,
+        primary: KeyChord::new(KeyCode::Char('n'), KeyModifiers::CONTROL),
+        aliases: &[],
         reply: Reply::Act(Action::New),
         reach: Reach::Unclaimed,
     },
     Shortcut {
-        key: KeyCode::Char('o'),
-        modifiers: KeyModifiers::CONTROL,
+        primary: KeyChord::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+        aliases: &[],
         reply: Reply::Act(Action::Open),
         reach: Reach::Unclaimed,
     },
     Shortcut {
-        key: KeyCode::Char('s'),
-        modifiers: KeyModifiers::CONTROL,
+        primary: KeyChord::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
+        aliases: &[],
         reply: Reply::Act(Action::Save),
         reach: Reach::Unclaimed,
     },
     Shortcut {
-        key: KeyCode::Char('q'),
-        modifiers: KeyModifiers::CONTROL,
+        primary: KeyChord::new(KeyCode::Char('q'), KeyModifiers::CONTROL),
+        aliases: &[],
         reply: Reply::quit(),
         reach: Reach::Unclaimed,
     },
     Shortcut {
-        key: KeyCode::Char('z'),
-        modifiers: KeyModifiers::CONTROL,
+        primary: KeyChord::new(KeyCode::Char('z'), KeyModifiers::CONTROL),
+        aliases: &[],
         reply: Reply::Act(Action::Undo),
         reach: Reach::Unclaimed,
     },
@@ -111,8 +168,11 @@ const SHORTCUTS: &[Shortcut] = &[
     // set; and one that folds the shift into the control character reports the undo instead, which
     // is the cost D1 of #181 names. The two rows are told apart by the character.
     Shortcut {
-        key: KeyCode::Char('Z'),
-        modifiers: KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+        primary: KeyChord::new(
+            KeyCode::Char('Z'),
+            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+        ),
+        aliases: &[],
         reply: Reply::Act(Action::Redo),
         reach: Reach::Unclaimed,
     },
@@ -150,11 +210,7 @@ fn handle(event: &Event, reach: Reach) -> Reply {
 
     SHORTCUTS
         .iter()
-        .find(|shortcut| {
-            shortcut.reach == reach
-                && shortcut.key == key.code
-                && shortcut.modifiers == key.modifiers
-        })
+        .find(|shortcut| shortcut.reach == reach && shortcut.matches(key))
         .map_or(Reply::Ignored, |shortcut| shortcut.reply.clone())
 }
 
@@ -165,12 +221,11 @@ fn handle(event: &Event, reach: Reach) -> Reply {
 /// would stop covering the next shortcut added to the table.
 #[cfg(test)]
 fn events_at(reach: Reach) -> Vec<Event> {
-    use ratatui_crossterm::crossterm::event::KeyEvent;
-
     SHORTCUTS
         .iter()
         .filter(|shortcut| shortcut.reach == reach)
-        .map(|shortcut| Event::Key(KeyEvent::new(shortcut.key, shortcut.modifiers)))
+        .flat_map(Shortcut::chords)
+        .map(KeyChord::event)
         .collect()
 }
 
@@ -186,7 +241,7 @@ pub(crate) fn events_unclaimed() -> Vec<Event> {
     events_at(Reach::Unclaimed)
 }
 
-/// How the table is written for a reader, which is how the menu draws a shortcut: `Ctrl+` and then
+/// How every active shortcut (primary and alias) is written for a reader: `Ctrl+` and then
 /// `Shift+`, in that order, then the character the key carries in upper case.
 ///
 /// Compiled for tests alone: it is what holds the README's table to this one. A row that is not a
@@ -196,22 +251,8 @@ pub(crate) fn events_unclaimed() -> Vec<Event> {
 pub(crate) fn documented() -> Vec<String> {
     SHORTCUTS
         .iter()
-        .map(|shortcut| {
-            let mut text = String::new();
-            if shortcut.modifiers.contains(KeyModifiers::CONTROL) {
-                text.push_str("Ctrl+");
-            }
-            if shortcut.modifiers.contains(KeyModifiers::SHIFT) {
-                text.push_str("Shift+");
-            }
-            match shortcut.key {
-                KeyCode::Char(character) => {
-                    text.push(character.to_ascii_uppercase());
-                    text
-                }
-                _ => panic!("a shortcut that is not a character has no notation yet"),
-            }
-        })
+        .flat_map(Shortcut::chords)
+        .map(KeyChord::format)
         .collect()
 }
 
@@ -276,18 +317,17 @@ mod tests {
     #[test]
     fn a_shortcut_answers_to_nothing_but_a_press() {
         for shortcut in SHORTCUTS {
-            for kind in [KeyEventKind::Release, KeyEventKind::Repeat] {
-                let event = Event::Key(KeyEvent::new_with_kind(
-                    shortcut.key,
-                    shortcut.modifiers,
-                    kind,
-                ));
+            for chord in shortcut.chords() {
+                for kind in [KeyEventKind::Release, KeyEventKind::Repeat] {
+                    let event =
+                        Event::Key(KeyEvent::new_with_kind(chord.key, chord.modifiers, kind));
 
-                assert!(
-                    matches!(handle_at(&event, shortcut.reach), Reply::Ignored),
-                    "{:?} ({kind:?}) was not ignored",
-                    shortcut.key
-                );
+                    assert!(
+                        matches!(handle_at(&event, shortcut.reach), Reply::Ignored),
+                        "{:?} ({kind:?}) was not ignored",
+                        chord.key
+                    );
+                }
             }
         }
     }
@@ -301,15 +341,17 @@ mod tests {
     #[test]
     fn a_shortcut_is_the_combination_it_shows_and_not_another_one() {
         for shortcut in SHORTCUTS {
-            for modifiers in combinations_but(shortcut.modifiers) {
-                assert!(
-                    matches!(
-                        handle_at(&key(shortcut.key, modifiers), shortcut.reach),
-                        Reply::Ignored
-                    ),
-                    "{:?} with modifiers {modifiers:?} was not ignored",
-                    shortcut.key
-                );
+            for chord in shortcut.chords() {
+                for modifiers in combinations_but(chord.modifiers) {
+                    assert!(
+                        matches!(
+                            handle_at(&key(chord.key, modifiers), shortcut.reach),
+                            Reply::Ignored
+                        ),
+                        "{:?} with modifiers {modifiers:?} was not ignored",
+                        chord.key
+                    );
+                }
             }
         }
 
