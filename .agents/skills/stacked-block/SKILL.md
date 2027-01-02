@@ -110,7 +110,8 @@ Optional file added only when needed: `05-prompt-continuacion.md` (mid-stack res
    order (`prep` → `beh` → `docs`). Amend the owning living docs (`docs/model.md`,
    `docs/diagram-model.md`, `docs/editing-model.md`, or `docs/application-model.md`) in that PR.
    When serving a spec (`specs/NNN-<slug>.md`), resolve `_pending_` and populate `## What proves it`
-   with the tests proving each rule in `## Behavior`, keeping the spec in `status: draft` through
+   with the tests proving each rule in `## Behavior`, keeping a draft spec in `status: draft` (or
+   preserving `status: agreed` and its `decided` PR if already agreed) through
    `gh pr create --base <previous-branch>` (do **not** use `cargo xtask pr open`, which hardcodes
    `--base main`). Once GitHub assigns `#<PR>`, add a closing
    `docs(spec): mark NNN implemented in #<PR>` commit setting `status: implemented`,

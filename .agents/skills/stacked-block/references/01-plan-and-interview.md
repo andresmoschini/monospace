@@ -96,10 +96,10 @@ exact 9 headings: `Why now`, `Scope`, `The decision`, `Model slice`, `Public sur
     sections in `## Model slice`.
   - When a branch creates or serves a spec (`specs/NNN-<slug>.md`), stage new specs with
     `git add specs/...` before running `cargo xtask verify` (`specs`, `numbering`, and `render` read
-    `git ls-files`), keep `status: draft` through `gh pr create --base <previous-branch>`, and
-    schedule a closing `docs(spec): mark NNN implemented in #<PR>` commit setting
-    `status: implemented`, `decided`, and `implemented` with real `#<PR>` numbers once GitHub
-    returns `#<PR>`.
+    `git ls-files`), keep a draft spec in `status: draft` (or preserve `status: agreed` and its
+    `decided` PR if already agreed) through `gh pr create --base <previous-branch>`, and schedule a
+    closing `docs(spec): mark NNN implemented in #<PR>` commit setting `status: implemented`,
+    `decided`, and `implemented` with real `#<PR>` numbers once GitHub returns `#<PR>`.
   - Keep coupled doc-and-test invariants declared by the repo in a single commit when tests assert
     parity between them.
 - Closing `## Al cerrar cada rama` gate checklist (`cargo xtask verify` / `cargo xtask check`) and

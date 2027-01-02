@@ -82,8 +82,9 @@ Every branch follows this exact discipline:
      - `docs:` amend the owning living docs (`docs/model.md`, `docs/diagram-model.md`,
        `docs/editing-model.md`, or `docs/application-model.md`) in the same PR and link the amended
        sections in `## Model slice`; update `## What proves it` and resolve `_pending_` while
-       keeping the spec in `status: draft` until the PR number exists (see below). Preserve
-       historical specs as records of their original changes.
+       keeping a draft spec in `status: draft` (or preserving `status: agreed` and its `decided` PR
+       if already agreed) until the PR number exists (see below). Preserve historical specs as
+       records of their original changes.
    - **Stage new specs before running `verify`:** on any branch creating `specs/NNN-<slug>.md`, run
      `git add specs/...` before `cargo xtask verify` so `specs`, `numbering`, and `render` see the
      new file via `git ls-files`.
@@ -104,12 +105,13 @@ Every branch follows this exact discipline:
      sections of `.github/pull_request_template.md` verbatim (including `## Before / after` and
      `## The sweep`, mirroring `04-plan-de-commits.md` in `## Commit map`). Do **not** use
      `cargo xtask pr open`, which hardcodes `--base main` (`xtask/src/pr.rs`).
-   - **Close the spec after `#<PR>` is assigned:** when serving a spec, keep it in `status: draft`
-     through `gh pr create --base <previous-branch>` (`xtask/src/spec.rs` rejects
-     `status: implemented` without real `#<digits>` PR numbers in both `decided` and `implemented`).
-     Once `#<PR>` is returned, add a closing `docs(spec): mark NNN implemented in #<PR>` commit
-     setting `status: implemented`, `decided: "#<PR>"` (or the merged `-deciding` PR number — never
-     an unmerged Branch 0 draft PR), and `implemented: "#<PR>"`, run `cargo xtask verify`, and push
+   - **Close the spec after `#<PR>` is assigned:** when serving a spec, keep a draft spec in
+     `status: draft` (or preserve `status: agreed` and its `decided` PR if already agreed) through
+     `gh pr create --base <previous-branch>` (`xtask/src/spec.rs` rejects `status: implemented`
+     without real `#<digits>` PR numbers in both `decided` and `implemented`). Once `#<PR>` is
+     returned, add a closing `docs(spec): mark NNN implemented in #<PR>` commit setting
+     `status: implemented`, `decided: "#<PR>"` (or the merged `-deciding` PR number — never an
+     unmerged Branch 0 draft PR), and `implemented: "#<PR>"`, run `cargo xtask verify`, and push
      before cutting the next branch.
 3. **Optional final docs branch (`docs/<wave>-catchup`, when planned):**
    - Update cross-cutting summaries such as the README or overview diagrams. Changes to rules belong
