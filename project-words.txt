@@ -43,6 +43,7 @@ ratatui
 rlib
 rpds
 RUSTFLAGS
+rustls
 safecrlf
 scriptable
 Shipmas
@@ -58,6 +59,7 @@ tview
 typechecks
 underspecification
 unrequested
+ureq
 urlset
 valueonly
 worktree
