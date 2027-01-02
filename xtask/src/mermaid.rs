@@ -249,35 +249,46 @@ fn run_parser(root: &Path, blocks: &[Block]) -> Result<Vec<ParseResult>, String>
         .stdin
         .take()
         .ok_or_else(|| format!("xtask: could not open stdin for `node {PARSER_SCRIPT}`"))?;
-    stdin
-        .write_all(payload.as_bytes())
-        .map_err(|error| format!("xtask: could not write to `node {PARSER_SCRIPT}`: {error}"))?;
+    let write_result = stdin.write_all(payload.as_bytes());
     drop(stdin);
 
     let output = child
         .wait_with_output()
         .map_err(|error| format!("xtask: waiting for `node {PARSER_SCRIPT}` failed: {error}"))?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail = stderr.trim();
-        return Err(if detail.is_empty() {
-            format!(
-                "xtask: `node {PARSER_SCRIPT}` exited with {}",
-                output.status
-            )
-        } else {
-            format!(
-                "xtask: `node {PARSER_SCRIPT}` exited with {}: {detail}",
-                output.status
-            )
-        });
-    }
+    finish_worker_status(
+        write_result,
+        output.status.success(),
+        output.status,
+        &output.stderr,
+    )?;
 
     let stdout = String::from_utf8(output.stdout).map_err(|error| {
         format!("xtask: `node {PARSER_SCRIPT}` returned non-UTF-8 output: {error}")
     })?;
     decode_results(&stdout)
+}
+
+/// Surfaces a non-zero worker exit (with `stderr`) ahead of a `stdin` write failure such as
+/// `BrokenPipe` when the worker exits early.
+fn finish_worker_status(
+    write_result: std::io::Result<()>,
+    exited_ok: bool,
+    status: impl std::fmt::Display,
+    stderr: &[u8],
+) -> Result<(), String> {
+    if !exited_ok {
+        let stderr = String::from_utf8_lossy(stderr);
+        let detail = stderr.trim();
+        return Err(if detail.is_empty() {
+            format!("xtask: `node {PARSER_SCRIPT}` exited with {status}")
+        } else {
+            format!("xtask: `node {PARSER_SCRIPT}` exited with {status}: {detail}")
+        });
+    }
+
+    write_result
+        .map_err(|error| format!("xtask: could not write to `node {PARSER_SCRIPT}`: {error}"))
 }
 
 /// Evaluates parser verdicts against the input block list and formats any failures.
@@ -951,6 +962,42 @@ stateDiagram-v2
         assert!(
             error.contains("returned 0 result(s) for 1 block(s)"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn worker_exit_stderr_takes_precedence_over_stdin_write_error() {
+        let broken_pipe = std::io::Error::new(std::io::ErrorKind::BrokenPipe, "broken pipe");
+        let error = finish_worker_status(
+            Err(broken_pipe),
+            false,
+            "exit status: 1",
+            b"Error: Cannot find module 'mermaid'\n",
+        )
+        .expect_err("non-zero worker exit must fail");
+        assert_eq!(
+            error,
+            "xtask: `node tools/mermaid_parse.mjs` exited with exit status: 1: Error: Cannot find module 'mermaid'"
+        );
+
+        let broken_pipe = std::io::Error::new(std::io::ErrorKind::BrokenPipe, "broken pipe");
+        let write_error = finish_worker_status(Err(broken_pipe), true, "exit status: 0", b"")
+            .expect_err("write error must still fail on zero exit");
+        assert!(
+            write_error.starts_with("xtask: could not write to `node tools/mermaid_parse.mjs`: "),
+            "{write_error}"
+        );
+
+        let empty_stderr = finish_worker_status(Ok(()), false, "exit status: 2", b"  \n")
+            .expect_err("non-zero exit with empty stderr must fail");
+        assert_eq!(
+            empty_stderr,
+            "xtask: `node tools/mermaid_parse.mjs` exited with exit status: 2"
+        );
+
+        assert_eq!(
+            finish_worker_status(Ok(()), true, "exit status: 0", b""),
+            Ok(())
         );
     }
 }
