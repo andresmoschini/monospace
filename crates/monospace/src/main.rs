@@ -33,6 +33,7 @@ mod vocabulary;
 
 use std::process::ExitCode;
 
+use monospace_diagram::Diagram;
 use monospace_editing::Session;
 use rat_salsa::poll::{PollCrossterm, PollRendered};
 use rat_salsa::{RunConfig, run_tui};
@@ -64,13 +65,18 @@ pub(crate) fn empty_session() -> Session {
     Session::new(Default::default())
 }
 
+/// The built-in demonstration diagram, parsed on demand from the embedded description.
+pub(crate) fn demo_diagram() -> Result<Diagram, AppError> {
+    Ok(monospace_description::parse(DEMO)?)
+}
+
 /// A session over the built-in demonstration description.
 ///
 /// **Embedded at compile time and parsed on demand**, so the demonstration takes the same
 /// description reader and produces a fresh session.
+#[cfg(test)]
 pub(crate) fn demo() -> Result<Session, AppError> {
-    let diagram = monospace_description::parse(DEMO)?;
-    Ok(Session::new(diagram))
+    Ok(Session::new(demo_diagram()?))
 }
 
 /// What the application takes on the command line.
@@ -135,14 +141,14 @@ fn start(path: Option<&str>) -> Result<Session, AppError> {
     }
 }
 
-/// The session a description at `path` describes.
+/// The diagram a description at `path` describes.
 ///
 /// **The same reader the path argument and the demonstration use**, and the one the open dialog
 /// asks for: a file that came from the menu and one that came from the command line cannot
 /// disagree about what a description is. **The path is part of both failures**: a file that
 /// cannot be read and a text that does not parse both name it, so the dialog can show the reason
 /// without knowing which of the two went wrong.
-pub(crate) fn load(path: &str) -> Result<Session, AppError> {
+pub(crate) fn load_diagram(path: &str) -> Result<Diagram, AppError> {
     if path.is_empty() {
         return Err("a file name is needed".into());
     }
@@ -150,7 +156,12 @@ pub(crate) fn load(path: &str) -> Result<Session, AppError> {
     let diagram =
         monospace_description::parse(&text).map_err(|error| format!("{path}: {error}"))?;
 
-    Ok(Session::new(diagram))
+    Ok(diagram)
+}
+
+/// The session a description at `path` describes.
+fn load(path: &str) -> Result<Session, AppError> {
+    Ok(Session::new(load_diagram(path)?))
 }
 
 /// Serializes `session`'s current diagram and writes it to `path`.

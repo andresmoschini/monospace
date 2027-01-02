@@ -214,6 +214,16 @@ impl DiagramState {
         self.origin
     }
 
+    /// Resets the scroll origin to `(0, 0)`.
+    ///
+    /// Called on whole-canvas transitions (`New`, `Open`, `Open Demo`) so the viewport returns to
+    /// the top-left corner even when the command itself is a no-op (for instance, `New` on an
+    /// already-empty panned canvas). The next [`Self::redraw`] reconciles the scrollbars with the
+    /// reset origin.
+    pub(crate) fn reset_origin(&mut self) {
+        self.origin = Pos { x: 0, y: 0 };
+    }
+
     /// The identities of the selected figures, in drawing order, and empty while nothing is
     /// selected.
     ///

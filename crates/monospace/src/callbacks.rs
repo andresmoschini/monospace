@@ -21,6 +21,7 @@ use ratatui_crossterm::crossterm::event::{Event, MouseButton, MouseEventKind};
 use crate::about;
 use crate::chrome::Target;
 use crate::context::AppGlobal;
+use crate::diagram_state::PerformResult;
 use crate::diagram_widget;
 use crate::dialog;
 use crate::error;
@@ -39,7 +40,6 @@ use crate::text;
 use crate::text::TextEditorState;
 use crate::vocabulary::{Action, AppError, Reply};
 use monospace_diagram::Shape;
-#[cfg(test)]
 use monospace_editing::Command;
 
 /// The terminal is the framework's: it takes the screen and gives it back, and there is nothing
@@ -195,6 +195,16 @@ fn target_of(event: &Event, state: &AppState) -> Option<Target> {
     Some(state.target_at(Position::new(mouse.column, mouse.row)))
 }
 
+/// Performs `command` on the active session and reports any precondition failure via
+/// [`Action::ShowError`].
+fn perform_command(command: Command, state: &mut AppState) -> PerformResult {
+    let result = state.diagram_mut().perform(command);
+    if let PerformResult::Invalid(ref error) = result {
+        apply(&Action::ShowError(error.to_string()), state);
+    }
+    result
+}
+
 /// Carries a meaning out into the state, and does nothing else.
 ///
 /// **Applying and deciding are two jobs, and the framework's boundary is where they split.**
@@ -214,7 +224,7 @@ fn apply(action: &Action, state: &mut AppState) {
         Action::Redo => state.diagram_mut().redo(),
 
         Action::Command(command) => {
-            state.diagram_mut().perform(command.clone());
+            let _ = perform_command(command.clone(), state);
         }
 
         // **The editor is opened over the selected box and records no step.** The identity and the text
@@ -245,22 +255,46 @@ fn apply(action: &Action, state: &mut AppState) {
         // **The open dialog is the chrome's own too**, and opening it changes no session.
         Action::Open => state.open_mut().show(OpenDialogState::new()),
 
-        // **The path is read and parsed before anything is replaced** (D3 and D4 of #260): a
-        // file that cannot be read or parsed leaves the current session untouched, and reports
-        // the failure in the message dialog through ShowError. A success starts a fresh session.
-        Action::OpenFile(path) => match crate::load(path) {
-            Ok(session) => *state = AppState::new(session),
+        // **The path is read and parsed before anything changes**: a file that cannot be read or
+        // parsed leaves the active session intact and reports the failure via `ShowError`. On
+        // success, the diagram replaces the canvas atomically as one reversible `Affected::Whole`
+        // step (`Batch([Clear, Import])`) and resets the scroll origin to `(0, 0)`.
+        Action::OpenFile(path) => match crate::load_diagram(path) {
+            Ok(diagram) => {
+                let batch = Command::Batch {
+                    commands: vec![Command::Clear, Command::Import { diagram }],
+                };
+                if !matches!(perform_command(batch, state), PerformResult::Invalid(_)) {
+                    state.diagram_mut().reset_origin();
+                }
+            }
             Err(error) => apply(&Action::ShowError(error.to_string()), state),
         },
 
-        // **A fresh blank session is started immediately** (D3 of #273), discarding current work,
-        // selection, and undo history without confirmation.
-        Action::New => *state = AppState::new(crate::empty_session()),
+        // **Clears the active diagram via `Command::Clear`** so `File > New` and `Ctrl+N`
+        // record one `Affected::Whole` step that can be undone when shapes exist, and act as a
+        // no-op on the session when already empty. Always resets the scroll origin to `(0, 0)`.
+        Action::New => {
+            if !matches!(
+                perform_command(Command::Clear, state),
+                PerformResult::Invalid(_)
+            ) {
+                state.diagram_mut().reset_origin();
+            }
+        }
 
-        // **A fresh demonstration session is started immediately** (D3 of #273), discarding current
-        // work, selection, and undo history without confirmation.
-        Action::OpenDemo => match crate::demo() {
-            Ok(session) => *state = AppState::new(session),
+        // **Parses the built-in demonstration and replaces the canvas atomically** as one reversible
+        // `Affected::Whole` step (`Batch([Clear, Import])`), resetting the scroll origin to
+        // `(0, 0)`. On failure, the active session stays intact and reports via `ShowError`.
+        Action::OpenDemo => match crate::demo_diagram() {
+            Ok(diagram) => {
+                let batch = Command::Batch {
+                    commands: vec![Command::Clear, Command::Import { diagram }],
+                };
+                if !matches!(perform_command(batch, state), PerformResult::Invalid(_)) {
+                    state.diagram_mut().reset_origin();
+                }
+            }
             Err(error) => apply(&Action::ShowError(error.to_string()), state),
         },
 
@@ -1141,10 +1175,11 @@ mod tests {
         );
     }
 
-    /// **A file that loads starts a new session**: the diagram is the file's, the selection is
-    /// gone, the history is empty, and no confirmation asked before the old one was discarded.
+    /// **A file that loads replaces the canvas atomically as one reversible `Affected::Whole`
+    /// step**: selection and sub-mode are cleared, `Undo` restores the previous diagram in one
+    /// step, and `Redo` restores the loaded diagram in one step.
     #[test]
-    fn a_file_that_loads_starts_a_new_session() {
+    fn a_file_that_loads_replaces_the_canvas_as_one_reversible_step() {
         let path = write_description(
             "loaded",
             r#"{ "next_id": 2, "shapes": [ { "kind": "box", "id": 1, "at": { "x": 8, "y": 2 },
@@ -1153,14 +1188,14 @@ mod tests {
 
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
+        let _ = send(&key(KeyCode::Char('s')), &mut state);
         assert!(
             state.diagram().selected().is_some(),
             "the box was not selected, so the test proves nothing"
         );
-        let _ = send(&key(KeyCode::Delete), &mut state);
         assert!(
-            state.diagram().can_undo(),
-            "the removal recorded no step, so the test proves nothing"
+            state.diagram().sub_mode().is_some(),
+            "the stroke sub-mode was not active, so the test proves nothing"
         );
 
         open_the_open_dialog(&mut state);
@@ -1174,6 +1209,7 @@ mod tests {
 
         assert!(matches!(outcome, Control::Changed), "{outcome:?}");
         assert!(!state.open().is_up(), "the load left the dialog up");
+        assert!(!state.dialog().is_up(), "a successful load opened a dialog");
         assert_eq!(
             state.chrome().leaf(),
             Focus::Region,
@@ -1182,16 +1218,19 @@ mod tests {
         assert_eq!(
             state.diagram().selected(),
             None,
-            "the new session kept the old selection"
+            "Open kept the old selection"
         );
-        assert!(
-            !state.diagram().can_undo(),
-            "the new session kept the old history"
+        assert_eq!(
+            state.diagram().sub_mode(),
+            None,
+            "Open kept the active sub-mode"
         );
-        assert!(
-            !state.diagram().can_redo(),
-            "the new session kept the old history"
+        assert_eq!(
+            state.diagram().session().affected_by_undo(),
+            Some(monospace_editing::Affected::Whole)
         );
+        assert!(state.diagram().can_undo(), "Open recorded no undo step");
+        assert!(!state.diagram().can_redo(), "Open left a redo step ahead");
 
         let _ = draw(&mut state);
 
@@ -1203,27 +1242,52 @@ mod tests {
             state.diagram().owner(Offset { x: 8, y: 2 }).is_some(),
             "the file's box is not there"
         );
+
+        // One Undo step restores the prior diagram whole.
+        let outcome = send(&undo_key(), &mut state);
+        assert!(matches!(outcome, Control::Changed), "{outcome:?}");
+        let _ = draw(&mut state);
+        assert!(
+            state.diagram().owner(Offset { x: 2, y: 1 }).is_some(),
+            "undo did not restore the previous box"
+        );
+        assert!(
+            state.diagram().owner(Offset { x: 8, y: 2 }).is_none(),
+            "undo left the loaded box behind"
+        );
+        assert!(!state.diagram().can_undo());
+        assert!(state.diagram().can_redo());
+
+        // One Redo step restores the loaded diagram again.
+        let outcome = send(&redo_key(), &mut state);
+        assert!(matches!(outcome, Control::Changed), "{outcome:?}");
+        let _ = draw(&mut state);
+        assert!(state.diagram().owner(Offset { x: 2, y: 1 }).is_none());
+        assert!(state.diagram().owner(Offset { x: 8, y: 2 }).is_some());
+        assert!(state.diagram().can_undo());
+        assert!(!state.diagram().can_redo());
     }
 
-    /// **Taking New resets to an empty diagram immediately** (rule 4 of #273): the current
-    /// session, selection, and undo history are discarded without confirmation.
+    /// **Taking New clears the active diagram via `Command::Clear` as one reversible
+    /// `Affected::Whole` step**, clearing selection and active sub-mode without confirmation.
     #[test]
-    fn taking_new_discards_current_session_and_starts_blank() {
+    fn taking_new_clears_active_diagram_as_one_reversible_step() {
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
+        let _ = send(&key(KeyCode::Char('s')), &mut state);
         assert!(
             state.diagram().selected().is_some(),
             "the box was not selected, so the test proves nothing"
         );
-        let _ = send(&key(KeyCode::Delete), &mut state);
         assert!(
-            state.diagram().can_undo(),
-            "the removal recorded no step, so the test proves nothing"
+            state.diagram().sub_mode().is_some(),
+            "the stroke sub-mode was not active, so the test proves nothing"
         );
 
         let outcome = take_the_entry(&mut state, 'f', "New");
 
         assert!(matches!(outcome, Control::Changed), "{outcome:?}");
+        assert!(!state.dialog().is_up(), "New opened an unexpected dialog");
         assert_eq!(
             state.chrome().leaf(),
             Focus::Region,
@@ -1232,16 +1296,22 @@ mod tests {
         assert_eq!(
             state.diagram().selected(),
             None,
-            "the new session kept the old selection"
+            "New kept the old selection"
+        );
+        assert_eq!(
+            state.diagram().sub_mode(),
+            None,
+            "New kept the active sub-mode"
+        );
+        assert_eq!(
+            state.diagram().session().affected_by_undo(),
+            Some(monospace_editing::Affected::Whole)
         );
         assert!(
-            !state.diagram().can_undo(),
-            "the new session kept the old history"
+            state.diagram().can_undo(),
+            "New did not record a step that can be undone"
         );
-        assert!(
-            !state.diagram().can_redo(),
-            "the new session kept the old history"
-        );
+        assert!(!state.diagram().can_redo(), "New left a redo step ahead");
 
         let _ = draw(&mut state);
 
@@ -1252,29 +1322,103 @@ mod tests {
         assert_eq!(
             state.diagram().session().diagram().shapes().count(),
             0,
-            "the blank diagram is not empty"
+            "the cleared diagram is not empty"
         );
     }
 
-    /// **Taking Open Demo resets to the demonstration diagram immediately** (rule 5 of #273): the
-    /// current session, selection, and undo history are discarded without confirmation.
+    /// **Taking New on a non-empty canvas records one `Affected::Whole` step that Undo restores
+    /// and Redo clears again.**
     #[test]
-    fn taking_open_demo_discards_current_session_and_loads_demo() {
+    fn new_on_non_empty_canvas_can_be_undone_and_redone() {
         let mut state = a_drawn_state_over(A_BOX);
         let _ = send(&click(3, 3), &mut state);
+        let _ = send(&key(KeyCode::Char('s')), &mut state);
+
+        let outcome = send(
+            &key_with(KeyCode::Char('n'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert!(matches!(outcome, Control::Changed), "{outcome:?}");
+        assert_eq!(state.diagram().session().diagram().shapes().count(), 0);
+        assert_eq!(state.diagram().selected(), None);
+        assert_eq!(state.diagram().sub_mode(), None);
+        assert_eq!(
+            state.diagram().session().affected_by_undo(),
+            Some(monospace_editing::Affected::Whole)
+        );
+        assert!(state.diagram().can_undo());
+        assert!(!state.diagram().can_redo());
+
+        // Ctrl+Z restores the cleared diagram.
+        let outcome = send(&undo_key(), &mut state);
+        assert!(matches!(outcome, Control::Changed), "{outcome:?}");
+        let _ = draw(&mut state);
+        assert_eq!(state.diagram().session().diagram().shapes().count(), 1);
+        assert!(
+            state.diagram().owner(Offset { x: 2, y: 1 }).is_some(),
+            "undo did not restore the box"
+        );
+        assert_eq!(state.diagram().selected(), None);
+        assert!(!state.diagram().can_undo());
+        assert!(state.diagram().can_redo());
+
+        // Ctrl+Shift+Z clears the diagram again.
+        let outcome = send(&redo_key(), &mut state);
+        assert!(matches!(outcome, Control::Changed), "{outcome:?}");
+        let _ = draw(&mut state);
+        assert_eq!(state.diagram().session().diagram().shapes().count(), 0);
+        assert!(state.diagram().owner(Offset { x: 2, y: 1 }).is_none());
+        assert!(state.diagram().can_undo());
+        assert!(!state.diagram().can_redo());
+    }
+
+    /// **Taking New on an already-empty canvas is a no-op and records no undo step.**
+    #[test]
+    fn new_on_empty_canvas_is_a_noop_without_recording_undo() {
+        let mut state = a_drawn_state();
+        assert!(!state.diagram().can_undo());
+
+        let outcome = take_the_entry(&mut state, 'f', "New");
+        assert!(matches!(outcome, Control::Changed), "{outcome:?}");
+        assert_eq!(state.diagram().session().diagram().shapes().count(), 0);
+        assert!(
+            !state.diagram().can_undo(),
+            "New on an empty canvas recorded a spurious undo step"
+        );
+        assert!(!state.diagram().can_redo());
+
+        let outcome = send(
+            &key_with(KeyCode::Char('n'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert!(matches!(outcome, Control::Changed), "{outcome:?}");
+        assert!(!state.diagram().can_undo());
+    }
+
+    /// **Taking Open Demo replaces the canvas atomically as one reversible `Affected::Whole`
+    /// step**: selection and sub-mode are cleared, `Undo` restores the prior diagram, and `Redo`
+    /// restores the demonstration.
+    #[test]
+    fn taking_open_demo_replaces_the_canvas_as_one_reversible_step() {
+        let mut state = a_drawn_state_over(A_BOX);
+        let _ = send(&click(3, 3), &mut state);
+        let _ = send(&key(KeyCode::Char('s')), &mut state);
         assert!(
             state.diagram().selected().is_some(),
             "the box was not selected, so the test proves nothing"
         );
-        let _ = send(&key(KeyCode::Delete), &mut state);
         assert!(
-            state.diagram().can_undo(),
-            "the removal recorded no step, so the test proves nothing"
+            state.diagram().sub_mode().is_some(),
+            "the stroke sub-mode was not active, so the test proves nothing"
         );
 
         let outcome = take_the_entry(&mut state, 'f', "Open Demo");
 
         assert!(matches!(outcome, Control::Changed), "{outcome:?}");
+        assert!(
+            !state.dialog().is_up(),
+            "Open Demo opened an unexpected dialog"
+        );
         assert_eq!(
             state.chrome().leaf(),
             Focus::Region,
@@ -1283,22 +1427,161 @@ mod tests {
         assert_eq!(
             state.diagram().selected(),
             None,
-            "the new session kept the old selection"
+            "Open Demo kept the old selection"
+        );
+        assert_eq!(
+            state.diagram().sub_mode(),
+            None,
+            "Open Demo kept the active sub-mode"
+        );
+        assert_eq!(
+            state.diagram().session().affected_by_undo(),
+            Some(monospace_editing::Affected::Whole)
         );
         assert!(
-            !state.diagram().can_undo(),
-            "the new session kept the old history"
+            state.diagram().can_undo(),
+            "Open Demo recorded no undo step"
         );
         assert!(
             !state.diagram().can_redo(),
-            "the new session kept the old history"
+            "Open Demo left a redo step ahead"
         );
 
         let _ = draw(&mut state);
+        let demo_count = state.diagram().session().diagram().shapes().count();
+        assert!(demo_count > 0, "the demonstration has no shapes");
+
+        // One Undo step restores the previous box.
+        let outcome = send(&undo_key(), &mut state);
+        assert!(matches!(outcome, Control::Changed), "{outcome:?}");
+        let _ = draw(&mut state);
+        assert_eq!(state.diagram().session().diagram().shapes().count(), 1);
+        assert!(state.diagram().owner(Offset { x: 2, y: 1 }).is_some());
+        assert!(!state.diagram().can_undo());
+        assert!(state.diagram().can_redo());
+
+        // One Redo step restores the demonstration.
+        let outcome = send(&redo_key(), &mut state);
+        assert!(matches!(outcome, Control::Changed), "{outcome:?}");
+        let _ = draw(&mut state);
+        assert_eq!(
+            state.diagram().session().diagram().shapes().count(),
+            demo_count
+        );
+        assert!(state.diagram().can_undo());
+        assert!(!state.diagram().can_redo());
+    }
+
+    /// **`New`, `Open`, and `Open Demo` reset the scroll origin to `(0, 0)`, including `New` on
+    /// an already-empty panned canvas and `Open` loading another large diagram.**
+    #[test]
+    fn new_open_and_open_demo_reset_scroll_origin_to_zero() {
+        let pan_state = || {
+            let mut state = a_drawn_state_over(A_BOX_TOO_BIG);
+            let _ = send(&wheel(MouseEventKind::ScrollDown, 5, 4), &mut state);
+            let _ = send(&wheel(MouseEventKind::ScrollRight, 5, 4), &mut state);
+            let _ = draw(&mut state);
+            assert_ne!(
+                state.diagram().origin(),
+                Pos { x: 0, y: 0 },
+                "the view did not pan before the action"
+            );
+            state
+        };
+
+        // New on a panned non-empty canvas resets origin to (0, 0).
+        let mut state = pan_state();
+        let _ = send(
+            &key_with(KeyCode::Char('n'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert_eq!(state.diagram().origin(), Pos { x: 0, y: 0 });
+
+        // New on an already-empty panned canvas is a session Noop yet still resets origin.
+        let mut state = pan_state();
+        let _ = send(&click(1, 2), &mut state);
+        let _ = send(&key(KeyCode::Delete), &mut state);
+        assert_eq!(state.diagram().session().diagram().shapes().count(), 0);
+        assert_ne!(state.diagram().origin(), Pos { x: 0, y: 0 });
+        let before_affected = state.diagram().session().affected_by_undo();
+        let _ = send(
+            &key_with(KeyCode::Char('n'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert_eq!(state.diagram().origin(), Pos { x: 0, y: 0 });
+        assert_eq!(
+            state.diagram().session().affected_by_undo(),
+            before_affected,
+            "New on an empty panned canvas must not record a step"
+        );
+
+        // OpenFile loading another large diagram resets origin to (0, 0) instead of keeping pan.
+        let path = write_description("large-loaded", A_BOX_TOO_BIG);
+        let mut state = pan_state();
+        open_the_open_dialog(&mut state);
+        state
+            .open_mut()
+            .get_mut()
+            .expect("the open dialog is up")
+            .set_path(path.to_str().expect("the temp path is UTF-8"));
+        let _ = send(&key(KeyCode::Enter), &mut state);
+        assert_eq!(state.diagram().origin(), Pos { x: 0, y: 0 });
+        let _ = draw(&mut state);
+        assert_eq!(state.diagram().origin(), Pos { x: 0, y: 0 });
+
+        // Open Demo from a panned canvas resets origin to (0, 0).
+        let mut state = pan_state();
+        let _ = take_the_entry(&mut state, 'f', "Open Demo");
+        assert_eq!(state.diagram().origin(), Pos { x: 0, y: 0 });
+        let _ = draw(&mut state);
+        assert_eq!(state.diagram().origin(), Pos { x: 0, y: 0 });
+    }
+
+    /// **A command returning `PerformResult::Invalid(error)` opens `MsgDialogState` with the
+    /// error text and leaves the active session, selection, and history untouched.**
+    #[test]
+    fn invalid_command_opens_error_dialog_and_leaves_session_intact() {
+        let mut state = a_drawn_state_over(A_BOX);
+        let _ = send(&click(3, 3), &mut state);
+        let selected = state.diagram().selected();
+        let missing = ShapeId::new(NonZeroU16::new(99).expect("non-zero"));
+
+        apply(
+            &Action::Command(Command::Remove { id: missing }),
+            &mut state,
+        );
 
         assert!(
-            state.diagram().session().diagram().shapes().count() > 0,
-            "the demonstration has no shapes"
+            state.dialog().is_up(),
+            "an invalid command did not open the error dialog"
+        );
+        assert_eq!(
+            state.diagram().selected(),
+            selected,
+            "an invalid command changed the selection"
+        );
+        assert!(
+            !state.diagram().can_undo(),
+            "an invalid command recorded a step"
+        );
+        assert_eq!(
+            state.diagram().session().diagram().shapes().count(),
+            1,
+            "an invalid command modified the diagram"
+        );
+
+        let expected = monospace_editing::CommandError::ShapeNotFound(missing).to_string();
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 60, 10));
+        crate::dialog::draw(
+            Rect::new(0, 1, 60, 8),
+            &mut buffer,
+            state.dialog_mut(),
+            &Config::default().theme,
+        );
+        let frame = crate::dialog::testing::picture(&buffer);
+        assert!(
+            frame.contains(&expected),
+            "error dialog did not show `{expected}`:\n{frame}"
         );
     }
 

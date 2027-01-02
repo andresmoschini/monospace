@@ -59,6 +59,9 @@ pub(crate) enum Action {
     Redo,
 
     /// A command is performed on the session.
+    ///
+    /// Precondition failures (`CommandError`) leave the session untouched and report via
+    /// [`Self::ShowError`].
     Command(monospace_editing::Command),
 
     /// The text editor is opened over the selected box, and the frame is owed.
@@ -74,16 +77,18 @@ pub(crate) enum Action {
     /// so the drawing and its history are untouched.
     About,
 
-    /// A fresh session with an empty diagram is started.
+    /// Clears the active diagram via [`monospace_editing::Command::Clear`] and resets the scroll
+    /// origin to `(0, 0)`.
     ///
-    /// **Carried out immediately without confirmation** (D3 of #273), discarding current work,
-    /// selection, and undo history.
+    /// **Carried out immediately without confirmation** as one `Affected::Whole` step that can be
+    /// undone when the diagram holds shapes; a no-op on the session when already empty.
     New,
 
-    /// A fresh session with the built-in demonstration description is started.
+    /// Replaces the active diagram with the built-in demonstration via an atomic
+    /// `Command::Batch([Clear, Import])` step and resets the scroll origin to `(0, 0)`.
     ///
-    /// **Carried out immediately without confirmation** (D3 of #273), discarding current work,
-    /// selection, and undo history.
+    /// **Carried out immediately without confirmation** as one `Affected::Whole` step that can be
+    /// undone; a failure leaves the active session untouched and reports via [`Self::ShowError`].
     OpenDemo,
 
     /// The open dialog is opened, and the frame is owed.
@@ -92,12 +97,13 @@ pub(crate) enum Action {
     /// step, and the path it is given is read only when [`Self::OpenFile`] is taken.
     Open,
 
-    /// A description is read from disk and starts a fresh session.
+    /// A description is read from disk and replaces the active diagram via an atomic
+    /// `Command::Batch([Clear, Import])` step, resetting the scroll origin to `(0, 0)`.
     ///
-    /// **The path is carried by the action**, and reading and parsing are done when the action is
-    /// carried out. **A failure changes no session**: the error is reported via
-    /// [`Self::ShowError`] and the current session is untouched. **A success starts a fresh
-    /// session**, discarding the previous one without confirmation.
+    /// **The path is carried by the action**, and reading and parsing are done before any
+    /// mutation. **A failure changes no session**: the error is reported via [`Self::ShowError`]
+    /// and the current session is untouched. **A success records one `Affected::Whole` step**
+    /// that can be undone.
     OpenFile(String),
 
     /// The save dialog is opened, and the frame is owed.
