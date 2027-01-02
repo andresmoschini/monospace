@@ -21,7 +21,7 @@ use ratatui_crossterm::crossterm::event::{Event, MouseButton, MouseEventKind};
 use crate::about;
 use crate::chrome::Target;
 use crate::context::AppGlobal;
-use crate::diagram_state::{End, PerformResult, SubMode};
+use crate::diagram_state::{DuplicateOutcome, End, PerformResult, SubMode};
 use crate::diagram_widget;
 use crate::dialog;
 use crate::error;
@@ -230,6 +230,18 @@ fn apply(action: &Action, state: &mut AppState) {
         Action::Command(command) => {
             let _ = perform_command(command.clone(), state);
         }
+
+        Action::Duplicate => match state.diagram_mut().duplicate_selected() {
+            DuplicateOutcome::Duplicated(_) | DuplicateOutcome::NoSelection => {}
+            DuplicateOutcome::AttachedConnector => {
+                apply(
+                    &Action::ShowError(
+                        "Cannot duplicate a connector with attached endpoints".to_owned(),
+                    ),
+                    state,
+                );
+            }
+        },
 
         // **The editor is opened over the selected box and records no step.** The identity and the text
         // are read together, so the title and the buffer cannot name different figures.
@@ -5578,14 +5590,14 @@ mod tests {
         assert!(matches!(send(&bare_d, &mut state), Control::Continue));
         assert_eq!(state.diagram().session().diagram().shape_count(), 1);
 
-        // Pressing 'Ctrl+D' duplicates Box #1 into Box #2 and selects #2.
+        // Pressing 'Ctrl+D' duplicates Box #1 into Box #2 displaced by (+2, +1) and selects #2.
         let dup_outcome = send(&ctrl_d, &mut state);
         assert!(matches!(dup_outcome, Control::Changed));
         assert_eq!(state.diagram().session().diagram().shape_count(), 2);
         assert_eq!(state.diagram().selected(), Some(id2));
         assert_eq!(
             crate::status::status_line(state.diagram()),
-            "Box #2 \"API\" · Pos: (1, 1) · Size: 6×3 · Stroke: double · Fill: None"
+            "Box #2 \"API\" · Pos: (3, 2) · Size: 6×3 · Stroke: double · Fill: None"
         );
 
         // Undo (Ctrl+z) removes the duplicate in a single step and reconciles selection.
@@ -5802,5 +5814,63 @@ mod tests {
         );
         assert!(!state.diagram().can_undo());
         assert_eq!(state.diagram().sub_mode(), None);
+    }
+
+    #[test]
+    fn pressing_ctrl_d_on_attached_connector_rejects_with_error_dialog() {
+        let half_attached = r#"{
+            "next_id": 3,
+            "shapes": [
+                { "kind": "box", "id": 1, "at": { "x": 0, "y": 0 }, "size": { "width": 4, "height": 3 }, "stroke": "light" },
+                { "kind": "connector", "id": 2,
+                  "from": { "at": { "kind": "reference", "shape": 1, "anchor": "right", "offset": { "dx": 0, "dy": 0 }, "out": 0 }, "terminal": { "kind": "arm" } },
+                  "to": { "at": { "kind": "point", "x": 10, "y": 1 }, "leaving": "left", "terminal": { "kind": "arm" } },
+                  "stroke": "light" }
+            ]
+        }"#;
+
+        for (fixture, conn_id_num) in [(A_BOX_AND_WHAT_HANGS_FROM_IT, 3), (half_attached, 2)] {
+            let mut state = a_drawn_state_over(fixture);
+            let conn_id = ShapeId::new(NonZeroU16::new(conn_id_num).unwrap());
+            state.diagram_mut().select(Some(conn_id));
+            let count_before = state.diagram().session().diagram().shape_count();
+
+            let ctrl_d = Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+            let outcome = send(&ctrl_d, &mut state);
+
+            assert!(matches!(outcome, Control::Changed));
+            assert_eq!(
+                state.diagram().session().diagram().shape_count(),
+                count_before,
+                "attached connector should not be duplicated"
+            );
+            assert!(
+                !state.diagram().can_undo(),
+                "rejected duplication should record no step"
+            );
+            assert_eq!(state.diagram().selected(), Some(conn_id));
+            assert!(
+                state.dialog().is_up(),
+                "rejected duplication should open MsgDialogState"
+            );
+
+            // Render the dialog into a frame to verify the error text is surfaced.
+            let global = a_global();
+            let area = Rect::new(0, 0, 80, 24);
+            let mut buf = Buffer::empty(area);
+            frame::draw(area, &mut buf, &mut state, &global);
+            let screen: String = (0..area.height)
+                .map(|y| {
+                    (0..area.width)
+                        .map(|x| buf[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                screen.contains("attached endpoints"),
+                "error dialog should explain attached-connector rejection: {screen}"
+            );
+        }
     }
 }

@@ -64,6 +64,10 @@ pub(crate) enum Action {
     /// [`Self::ShowError`].
     Command(monospace_editing::Command),
 
+    /// Duplicates the selected figure displaced by `(+2, +1)`, or opens the error dialog when the
+    /// selected connector has an attached endpoint.
+    Duplicate,
+
     /// The text editor is opened over the selected box, and the frame is owed.
     ///
     /// **The chrome's own and no session**, as [`Self::About`] is: it opens an overlay and records no

@@ -2298,7 +2298,7 @@ mod tests {
         box_state.select(Some(ShapeId::new(NonZeroU16::new(1).unwrap())));
         assert!(matches!(
             handle(&ctrl_d, &mut box_state, Focus::Region),
-            Reply::Repaint
+            Reply::Act(Action::Duplicate)
         ));
         assert!(matches!(
             handle(&key(KeyCode::Char('d')), &mut box_state, Focus::Region),

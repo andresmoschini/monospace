@@ -335,8 +335,6 @@ pub(crate) enum ContextMeaning {
     CreateLine,
     /// Creates a detached connector at viewport center and selects it.
     CreateConnector,
-    /// Clones the selected figure in place and selects the duplicate.
-    Duplicate,
     /// Answered by the region's click, never by a key.
     Pick,
 }
@@ -553,7 +551,7 @@ static SELECTION: &[ContextBlock] = &[
         actions: &[ContextAction {
             trigger: Trigger::Key(KeyPattern::CtrlChar('d')),
             label: "Duplicate",
-            meaning: ContextMeaning::Duplicate,
+            meaning: ContextMeaning::Act(Action::Duplicate),
         }],
     },
     ContextBlock {
@@ -1389,13 +1387,6 @@ fn execute_meaning(meaning: &ContextMeaning, state: &mut DiagramState, key: &Key
         ContextMeaning::CreateConnector => {
             state.create_connector();
             Reply::Repaint
-        }
-        ContextMeaning::Duplicate => {
-            if state.duplicate_selected().is_some() {
-                Reply::Repaint
-            } else {
-                Reply::Ignored
-            }
         }
         ContextMeaning::Pick => Reply::Ignored,
         ContextMeaning::MoveEndpoint => {
